@@ -18,6 +18,14 @@
 #include "tex.h"
 #include "shadow.h"
 
+/* An image on a face (dr_img), a polygon's own texture axes (dr_tex) and
+   the eye's travel (tex_motion), unless the game says it draws none of
+   them (game.h's RD_PLAIN): compiled in, a game that drew none of them
+   paid 1 to 2 M a tick for them in its towns (floplib 7578bb9), in the
+   registers of dr_poly_any, which every polygon, triangle, row and texel
+   passes through. */
+#define MORE (!RD_PLAIN)
+
 static int32_t sun[3];                 /* towards the sun, Q14, unit length */
 static int32_t cast[3];                /* towards the light every shadow is cast from (shadow.h), Q14 */
 static int32_t far;
@@ -270,7 +278,7 @@ static int32_t lg4(uint32_t x)
    a whole span at once, or a fifth of a floor's stones together (the
    city's steady walk and blinks); by lg8 each span and stone crosses
    at its own depth. */
-static inline __attribute__((always_inline)) int32_t lg8(uint32_t x)
+static int32_t lg8(uint32_t x)
 {
     int k = 31 - __builtin_clz(x | 1);
 
@@ -286,7 +294,7 @@ static inline __attribute__((always_inline)) int32_t lg8(uint32_t x)
    For the far tone of a stone, past its joints; a pale stone's step goes
    by spans, which by stones flickered as the eye walked (an
    avenue: 157 a frame, where by spans 130). */
-static inline __attribute__((always_inline)) int32_t piece_thin(const struct tp *tp, uint32_t pu, uint32_t pv)
+static int32_t piece_thin(const struct tp *tp, uint32_t pu, uint32_t pv)
 {
     i64 du = (int32_t)(pu + 0x2000u - tp->eu), dv = (int32_t)(pv + 0x2000u - tp->ev);
     i64 d = (i64)fx_sqrt((uint64_t)(du * du + dv * dv)) * 16 >> tp->sh;   /* Q12 metres along the face */
@@ -340,9 +348,8 @@ static const uint8_t bayer4[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 
    buffer keeps it: its whole part, wrapped to 32 bits. */
 #define ZI(z) ((int32_t)(uint32_t)((uint64_t)(z) >> 16))
 
-static inline __attribute__((always_inline)) void span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int xe, int y,
-                                                      uint32_t base, uint32_t z, uint32_t l, uint32_t f, i64 s, i64 t,
-                                                      const int32_t *d3, i64 ds, i64 dt, i64 zq, i64 zqx, const int full)
+static void span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int xe, int y, uint32_t base,
+                 uint32_t z, uint32_t l, uint32_t f, i64 s, i64 t, const int32_t *d3, i64 ds, i64 dt, i64 zq, i64 zqx)
 {
     /* s and t wrap: only their place in the tile counts, and a wall
        kilometres long passes 64 bits. */
@@ -363,7 +370,7 @@ static inline __attribute__((always_inline)) void span(const struct tp *tp, uint
            pixel's span, its sample and its share of the pattern (the level
            of detail's, the stretch's) moved with it, and the texture
            flickered under a steady eye. */
-        if (full && tp->grid && n > SPAN - (x & (SPAN - 1)))
+        if (MORE && tp->grid && n > SPAN - (x & (SPAN - 1)))
             n = SPAN - (x & (SPAN - 1));
         /* A piece wholly behind what is drawn writes nothing: passed
            over before its texture is worked out (the ground behind the
@@ -460,7 +467,7 @@ static inline __attribute__((always_inline)) void span(const struct tp *tp, uint
         r = TX_LOG - m;
         w = (1 << r) - 1;
         tex = tp->tile + mip[m];
-        if (full && (tp->ku | tp->kv)) {   /* each axis stretched by the eye's travel along it (tex.h's tex_motion):
+        if (MORE && (tp->ku | tp->kv)) {   /* each axis stretched by the eye's travel along it (tex.h's tex_motion):
                                           its coordinate and step shifted down, from where the tile's
                                           coordinates start, so that the stretch is anchored in the world (the
                                           span ends by setting u and v afresh); and no grain, eight times finer,
@@ -708,7 +715,7 @@ static i64 along(const struct sv *p, const struct sv *q, i64 y)
    every way: the least and most x it has at any height within r of the
    row's centre line, less and more r, in Q16 pixels. left: 1 when the
    long edge, a to c, is the left one. 0 if the row misses it. */
-static inline __attribute__((always_inline)) int reach(const struct sv *a, const struct sv *b, const struct sv *c, int left, int y, int r, i64 *xa, i64 *xb)
+static int reach(const struct sv *a, const struct sv *b, const struct sv *c, int left, int y, int r, i64 *xa, i64 *xb)
 {
     i64 y0 = y * ONE + HALF - r, y1 = y * ONE + HALF + r, l0, l1, s0, s1, lo, hi;
 
@@ -741,7 +748,7 @@ static inline __attribute__((always_inline)) int reach(const struct sv *a, const
    edges are walked within 1/128 pixel of true, which a pixel just
    outside can add a 64th of a gradient to. A gradient past 30 bits
    (a sliver) is not bounded so: such a triangle is drawn. */
-static inline __attribute__((always_inline)) int hidden(const struct sv *a, const struct sv *b, const struct sv *c, i64 qx, i64 qy)
+static int hidden(const struct sv *a, const struct sv *b, const struct sv *c, i64 qx, i64 qy)
 {
     int32_t x0 = a->x, x1 = a->x, y0 = a->y, y1 = c->y, tx, ty, t0, t1, u0, u1;
     i64 most = a->z;
@@ -798,8 +805,8 @@ static inline __attribute__((always_inline)) i64 per_px(i64 num, i64 area)
 /* One triangle, a row at a time. The attributes are planes over the
    picture, so only the two edges are walked; a pixel is in when its centre
    is, which makes edges shared by two triangles exact. */
-static inline __attribute__((always_inline)) void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint32_t base,
-                                               const struct tp *tp, const int full)
+static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint32_t base,
+                const struct tp *tp)
 {
     const struct sv *t;
     struct edge L, S = { 0, 0 };
@@ -989,10 +996,10 @@ static inline __attribute__((always_inline)) void tri(const struct sv *a, const 
             i64 s0 = a->s + (((hx[0] >> 4) * ex + (hy[0] >> 4) * ey) >> (SUB - 4));
             i64 t0 = a->t + (((hx[1] >> 4) * ex + (hy[1] >> 4) * ey) >> (SUB - 4));
             i64 zq = ((i64)a->z << 16) + (((zx >> 4) * ex + (zy >> 4) * ey) >> (SUB - 4));
-            if (full && tp->img)
+            if (MORE && tp->img)
                 img_span(tp->img, fr_g + y * FR_W, fr_z + y * FR_W, x, xe, y, base, z, l, f, s0, t0, gx, hx[0], hx[1], zq, zx);
             else
-                span(tp, fr_g + y * FR_W, fr_z + y * FR_W, x, xe, y, base, z, l, f, s0, t0, gx, hx[0], hx[1], zq, zx, full);
+                span(tp, fr_g + y * FR_W, fr_z + y * FR_W, x, xe, y, base, z, l, f, s0, t0, gx, hx[0], hx[1], zq, zx);
         }
     }
 }
@@ -1001,7 +1008,7 @@ static inline __attribute__((always_inline)) void tri(const struct sv *a, const 
    picture holds a surface within tol of its depth, which it steps in Q16,
    and within LAY_REACH of its outline (reach()). Kept apart from tri(),
    which every other triangle takes as it was. */
-static inline __attribute__((always_inline)) void lay_tri(const struct sv *a, const struct sv *b, const struct sv *c, uint32_t base)
+static void lay_tri(const struct sv *a, const struct sv *b, const struct sv *c, uint32_t base)
 {
     const struct sv *t;
     i64 area, dx1, dy1, dx2, dy2, zx, zy, tol;
@@ -1199,10 +1206,9 @@ static i64 axis(const i64 *g, i64 k, const i64 *o, i64 x, i64 y, i64 z, int sh)
     return ((x - o[0]) * g[0] + (y - o[1]) * g[1] + (z - o[2]) * g[2] + (k << 16)) >> (20 - sh);
 }
 
-static inline __attribute__((always_inline)) const struct tp *texture(struct tp *tp, const struct dv *v, int n, int ramp, struct sv *s,
-                                                              const int full)
+static const struct tp *texture(struct tp *tp, const struct dv *v, int n, int ramp, struct sv *s)
 {
-    const struct dr_tex *dt = full ? dr_tex : 0;
+    const struct dr_tex *dt = MORE ? dr_tex : 0;
     int i, m = dt && dt->mat >= 0 ? (int)dt->mat : (flat ? tx_flat : tx_of)[ramp & (FR_RAMPS - 1)], sh;
     int32_t near = TX_FAR;
     i64 w[DR_MAXN + 5][3], nx = 0, ny = 0, nz = 0, d, len, os, ot;
@@ -1270,7 +1276,7 @@ static inline __attribute__((always_inline)) const struct tp *texture(struct tp 
         tp->gone = t < 128 ? -1000 : lg4(t) - 32 + 4;   /* a joint is passed, as the eye sees it, at half its width a tick */
     }
     tp->ku = tp->kv = 0;
-    tp->grid = full && !flat && (tex_motion[0] | tex_motion[1] | tex_motion[2]);
+    tp->grid = MORE && !flat && (tex_motion[0] | tex_motion[1] | tex_motion[2]);
     if (tp->grid) {
         tp->ku = stretch(gu, sh);
         tp->kv = stretch(gv, sh);
@@ -1298,7 +1304,7 @@ static inline __attribute__((always_inline)) const struct tp *texture(struct tp 
 int dr_none;
 #endif
 
-static inline __attribute__((always_inline)) void poly(const struct dv *in, int n, int ramp, int cull, int any, const int full)
+void dr_poly_any(const struct dv *in, int n, int ramp, int cull, int any)
 {
     struct dv buf[2][DR_MAXN + 5];
     struct sv s[DR_MAXN + 5];
@@ -1350,13 +1356,8 @@ static inline __attribute__((always_inline)) void poly(const struct dv *in, int 
         for (m = 0, i = 0; i < n; i++) {
             const struct dv *p = v + i, *q = v + (i + 1 < n ? i + 1 : 0);
             i64 dp = inside(p->c, k), dq = inside(q->c, k);
-            if (dp >= 0 && full)
+            if (dp >= 0)
                 o[m++] = *p;
-            else if (dp >= 0) {        /* without an image, its coordinates are not read (draw.h) */
-                o[m].c = p->c;
-                o[m].l = p->l;
-                o[m++].f = p->f;
-            }
             if ((dp >= 0) != (dq >= 0)) {
                 /* From the corner inside, so that two polygons sharing the
                    edge, which go along it opposite ways, cut it at the
@@ -1367,7 +1368,7 @@ static inline __attribute__((always_inline)) void poly(const struct dv *in, int 
                 o[m].c.u = mix(w->c.u, x->c.u, t);
                 o[m].c.a = mix(w->c.a, x->c.a, t);
                 o[m].l = mix(w->l, x->l, t);
-                if (full && dr_img) {
+                if (MORE && dr_img) {
                     o[m].u = mix(w->u, x->u, t);
                     o[m].v = mix(w->v, x->v, t);
                 }
@@ -1409,7 +1410,7 @@ static inline __attribute__((always_inline)) void poly(const struct dv *in, int 
             return;
     }
     tp.img = 0;
-    if (full && dr_img) {              /* an image's coordinates, in 1/256 texel, times the inverse depth over 256 */
+    if (MORE && dr_img) {              /* an image's coordinates, in 1/256 texel, times the inverse depth over 256 */
         tp.img = dr_img;
         tx = &tp;
         for (i = 0; i < n; i++) {
@@ -1417,41 +1418,16 @@ static inline __attribute__((always_inline)) void poly(const struct dv *in, int 
             s[i].t = ((i64)v[i].v << dr_img->hlog >> 8) * s[i].z >> 8;
         }
     } else
-        tx = glow || (cull & DR_FLAT) || dr_decal || dr_lay ? 0 : texture(&tp, v, n, ramp, s, full);
+        tx = glow || (cull & DR_FLAT) || dr_decal || dr_lay ? 0 : texture(&tp, v, n, ramp, s);
     {
         /* the light's share, for the shadows (shadow.h): the caller's, or
            while they are on, what dr_light last gave, unless it glows */
         uint32_t sp = (uint32_t)(dr_s >= 0 ? dr_s : sh_on && !glow ? dr_sun : 0);
         for (i = 1; i + 1 < n; i++)
-            if (dr_lay && !tx && !(full && dr_img))
+            if (dr_lay && !tx && !(MORE && dr_img))
                 lay_tri(s, s + i, s + i + 1, FR_WORD(ramp, 0, RP_SKY, 0) | sp << 24);
             else
-                tri(s, s + i, s + i + 1, FR_WORD(ramp, 0, RP_SKY, 0) | sp << 24, tx, full);
+                tri(s, s + i, s + i + 1, FR_WORD(ramp, 0, RP_SKY, 0) | sp << 24, tx);
     }
     dr_sun = DR_SOME;
-}
-
-/* A polygon with an image (dr_img), its own texture axes (dr_tex) or the
-   eye's travel (tex_motion): poly() with all of it, apart. */
-static __attribute__((noinline)) void poly_full(const struct dv *in, int n, int ramp, int cull, int any)
-{
-    poly(in, n, ramp, cull, any, 1);
-}
-
-/* The polygon, compiled twice (poly's full). A polygon with no image, no
-   axes of its own and no travel, as most are drawn, takes the copy
-   without them: with them in it, the registers of the one function every
-   polygon, triangle, row and texel passes through went elsewhere, and a
-   game that drew none of them paid 1 to 2 M more a tick for them (a
-   town's walls: the image, floplib 7578bb9, and the travel's tests in
-   each span). What gcc inlined into the one copy, lg8, piece_thin,
-   hidden, reach and lay_tri, is always inlined into both: two copies
-   spent its budget, and lg8 alone, once a span, out of line, cost as
-   much again. The full copy is the code as it was, bit for bit. */
-void dr_poly_any(const struct dv *in, int n, int ramp, int cull, int any)
-{
-    if (dr_img || dr_tex || (tex_motion[0] | tex_motion[1] | tex_motion[2]))
-        poly_full(in, n, ramp, cull, any);
-    else
-        poly(in, n, ramp, cull, any, 0);
 }

@@ -20,6 +20,11 @@
      game draws itself: dr_poly hands each polygon to
      RD_INDOOR_POLY(v, n, ramp, cull), unfogged, and no shadow is cast.
      Default 0.
+   - RD_PLAIN: 1 when the game draws no image on a face (draw.h's
+     dr_img), gives no polygon its own texture axes (dr_tex) and no
+     travel to stretch the texture by (tex.h's tex_motion): dr_poly is
+     compiled without them, and costs what it did before them; set, they
+     are not read. Default 0.
    - RD_HEARING and RD_HEAR_SIDE(w, n): while RD_HEARING, each face
      dr_poly is given, its n corners back in the world (int32_t [n][3],
      Q12 m), for a check of what stands where. Default none.
@@ -67,6 +72,9 @@
 #ifndef RD_INDOORS
 #define RD_INDOORS 0
 #define RD_INDOOR_POLY(v, n, ramp, cull) ((void)0)
+#endif
+#ifndef RD_PLAIN
+#define RD_PLAIN 0
 #endif
 #ifndef RD_OWN_GIVEN
 #define RD_OWN_GIVEN 0xffffffffu
