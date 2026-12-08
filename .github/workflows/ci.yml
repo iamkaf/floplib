@@ -31,9 +31,11 @@ jobs:
           python-version: "3.14.10"
       # The image's package lists usually suffice; refreshing them can take
       # minutes on a slow mirror, so that happens only if they are stale.
-      - name: Install LLVM 22 and liblzma
+      # flite and espeak-ng: Yapper's phrase compiler, in pack/words.c, runs
+      # them (tests/makers.py).
+      - name: Install LLVM 22, liblzma, flite and espeak-ng
         run: |
-          packages="clang-22 lld-22 llvm-22 liblzma-dev"
+          packages="clang-22 lld-22 llvm-22 liblzma-dev flite espeak-ng"
           sudo rm -f /var/lib/man-db/auto-update
           sudo apt-get install -y --no-install-recommends $packages ||
             { sudo apt-get update && sudo apt-get install -y --no-install-recommends $packages; }
@@ -42,6 +44,7 @@ jobs:
       - run: gcc --version && clang --version && ld.lld --version
       - run: python3 tests/test.py
       - run: python3 tests/pack.py
+      - run: python3 tests/makers.py
       - name: The renderer's image on a face
         run: |
           mkdir -p build

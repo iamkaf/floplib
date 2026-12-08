@@ -1,0 +1,6 @@
+# tests/words/cast.txt: a cast of every kind of line pack/words.py and
+# pack/words.c read (tests/makers.py): a preset as it is, one with fields
+# changed, and white space and comments where a writer puts them.
+keeper  elder                          | The Keeper | keeps the light  | c8a050
+pilot   woman pitch=230 pace=90 radio=2 | Ana Vell   | flies the mail   | 4080ff   # over the radio
+  boy   child tremor=0 style=9          |   Tam      | runs the errands | 30 c0 60

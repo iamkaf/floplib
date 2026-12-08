@@ -1,0 +1,291 @@
+"""tests/makers.py: floplib's makers in C (pack/tunes.c, pack/words.c)
+held to the Python (pack/tunes.py, pack/words.py), the reference, byte for
+byte. Run from the repository's root:
+
+  python3 tests/makers.py [--game DIR ...]
+
+Each maker, built by gcc and by clang with every warning an error, makes,
+alike from both and alike with the Python's section:
+- TUNE of tests/tunes/tunes.txt at the example's rate and four others, and
+  of texts made at random from every word the text has (comments, sharps
+  and flats, bars, repeats, each line's end, Unicode's white space, the
+  ways Python writes a number), each at a rate of its own; and refuses
+  what the Python refuses, among them texts of each fault it names;
+- WORD of tests/words/, as it is and with each of Python's line ends,
+  which runs Yapper's compiler, so flite and espeak-ng are needed; and
+  refuses the casts and lines the Python refuses;
+- nothing of an empty --tunes or --cast, as the Python's pack() makes
+  nothing when it is not asked for.
+
+--game DIR holds them to a game's own: DIR/manifest.h, its music
+(DIR/content/music/tunes.txt) and its cast and lines (DIR/content/words/),
+whichever it has.
+
+Python here is only the test and its reference: the makers are C, and
+need none."""
+import os
+import random
+import subprocess
+import sys
+import types
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, "build", "tests", "makers")
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(ROOT, "pack"))
+import tunes  # noqa: E402  pack/tunes.py
+import words  # noqa: E402  pack/words.py
+fails = []
+SPACES = [" ", "  ", "\t", "  ", "　", "   "]
+
+
+def check(what, ok, why=""):
+    if not ok:
+        print(f"  FAIL {what}: {why}")
+        fails.append(what)
+    return ok
+
+
+def build():
+    """{cc: {maker: program}}, each built with every warning an error."""
+    made = {}
+    for cc in ("gcc", "clang"):
+        made[cc] = {}
+        for name, sources in (("tunes", ["pack/tunes.c"]), ("words", ["pack/words.c", "yapper/yapper.c"])):
+            exe = os.path.join(OUT, f"{name}-{cc}")
+            r = subprocess.run([cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", *sources, "-o", exe, "-lm"],
+                               cwd=ROOT, capture_output=True, text=True)
+            if not check(f"{name}.c built by {cc}", r.returncode == 0, r.stderr):
+                sys.exit(1)
+            made[cc][name] = exe
+    return made
+
+
+def python(module, **args):
+    """The module's section as a maker writes it, or None if it refuses."""
+    try:
+        return b"".join(f"{tag} {len(b)}\n".encode() + b for tag, b in module.pack(types.SimpleNamespace(**args)))
+    except (SystemExit, Exception):
+        return None
+
+
+def c(prog, *args):
+    r = subprocess.run([prog, *args], capture_output=True)
+    return r.stdout if r.returncode == 0 else None
+
+
+def alike(what, module, made, name, refuse=False, **args):
+    """The Python's and each compiler's C's output of args, the same."""
+    want = python(module, **args)
+    flags = [x for k, v in args.items() for x in (f"--{k}", v)]
+    for cc, progs in made.items():
+        got = c(progs[name], *flags)
+        if not check(f"{what} ({cc})", got == want, "the C refuses it" if got is None else
+                     "the Python refuses it" if want is None else f"{len(got)} bytes against {len(want)}"):
+            return False
+    return check(what, (want is None) == refuse, "refused" if want is None else "made")
+
+
+def write(path, text, newline="\n"):
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text.replace("\n", newline))
+    return path
+
+
+def rate(r):
+    return write(os.path.join(OUT, f"rate-{r}.h"), f"#define GAME_NAME \"x\"\n  #define  GAME_RATE {r}\n")
+
+
+# ---- TUNE ----
+
+def number(rnd, lo, hi, whole=False):
+    """A number from lo to hi, written as Python takes it, in any of its ways."""
+    v = rnd.uniform(lo, hi)
+    if whole or rnd.random() < 0.3:
+        s = str(int(round(v)))
+        if len(s) > 3 and rnd.random() < 0.3:
+            s = s[:-3] + "_" + s[-3:]
+        return s
+    return rnd.choice([f"{v:.3f}", f"{v:.1f}", f"{v:e}", f"{v}", f"{v:.2f}".rstrip("0")])
+
+
+def note(rnd):
+    return rnd.choice("abcdefg") + rnd.choice(["", "", "#", "b"]) + str(rnd.randint(0, 8))
+
+
+def text(rnd):
+    """A text of tunes.py's words, at random, every word it knows."""
+    keys = {"wave": lambda: rnd.choice(tunes.WAVES), "gain": lambda: number(rnd, 0, 2),
+            "attack": lambda: number(rnd, 0, 500), "decay": lambda: number(rnd, 0, 2000),
+            "sustain": lambda: number(rnd, 0, 1), "release": lambda: number(rnd, 1, 2000),
+            "ratio": lambda: number(rnd, 0.5, 8), "index": lambda: number(rnd, 0, 6),
+            "detune": lambda: number(rnd, -20, 20), "lo": lambda: number(rnd, 50, 8000),
+            "hi": lambda: number(rnd, 50, 12000), "vibrato": lambda: number(rnd, 0, 40),
+            "vrate": lambda: number(rnd, 0.5, 9)}
+    sp = lambda: rnd.choice(SPACES)                     # noqa: E731
+    lines, names = [f"# a text at random{sp()}# and its comment"], []
+    for i in range(rnd.randint(1, 6)):
+        names.append(f"i{i}")
+        w = rnd.sample(sorted(keys), rnd.randint(0, len(keys)))
+        if "index" in w and "ratio" not in w:
+            w.append("ratio")
+        lines.append(sp().join([rnd.choice(["instrument", " instrument"]), names[-1]] +
+                               [f"{k}={keys[k]()}" for k in w]) + rnd.choice(["", f"{sp()}# a note"]))
+    for p in range(rnd.randint(1, 4)):
+        head = {"bpm": number(rnd, 40, 200), "steps": number(rnd, 1, 8, True),
+                "echo": f"{number(rnd, 20, 600)},{number(rnd, 20, 600)}", "feedback": number(rnd, 0, 0.9),
+                "wet": number(rnd, 0, 1), "damp": number(rnd, 200, 9000)}
+        lines.append(sp().join(["piece", f"p{p}"] + [f"{k}={v}" for k, v in head.items() if rnd.random() < 0.7]))
+        for _ in range(rnd.randint(1, 4)):
+            opts = {"gain": number(rnd, 0, 1.5), "pan": number(rnd, -1.2, 1.2), "layer": str(rnd.randint(0, 7))}
+            lines.append(sp().join(["channel", rnd.choice(names)] +
+                                   [f"{k}={v}" for k, v in opts.items() if rnd.random() < 0.6]))
+            for _ in range(rnd.randint(1, 3)):
+                steps = [rnd.choice([note(rnd), note(rnd), "-", ".", "|"]) for _ in range(rnd.randint(1, 20))]
+                if not [s for s in steps if s != "|"]:
+                    steps.append("c4")
+                tail = rnd.choice(["", "", f"x{rnd.randint(1, 4)}"])
+                lines.append("  " + sp().join(steps + ([tail] if tail else [])) +
+                             rnd.choice(["", f"{sp()}#comment", f"{sp()}# f#4 in a comment"]))
+            if rnd.random() < 0.2:
+                lines.append("")
+    return "\n".join(lines) + rnd.choice(["", "\n"])
+
+
+BAD_TUNES = {
+    "a key it does not know": "instrument a wave=sine colour=red\npiece p\nchannel a\n c4\n",
+    "a wave it does not know": "instrument a wave=organ\npiece p\nchannel a\n c4\n",
+    "an index with no ratio": "instrument a index=1\npiece p\nchannel a\n c4\n",
+    "an index of 2 pi": "instrument a ratio=1 index=6.3\npiece p\nchannel a\n c4\n",
+    "a word with no value": "instrument a gain\npiece p\nchannel a\n c4\n",
+    "a number that is none": "instrument a gain=loud\npiece p\nchannel a\n c4\n",
+    "a hexadecimal number": "instrument a gain=0x1\npiece p\nchannel a\n c4\n",
+    "an instrument twice": "instrument a\ninstrument a\npiece p\nchannel a\n c4\n",
+    "an instrument with no name": "instrument\npiece p\nchannel a\n c4\n",
+    "a piece with no name": "instrument a\npiece\nchannel a\n c4\n",
+    "steps before a channel": "instrument a\npiece p\n c4\n",
+    "a channel of no instrument": "instrument a\npiece p\nchannel b\n c4\n",
+    "a channel before a piece": "instrument a\nchannel a\n c4\n",
+    "a layer of 8": "instrument a\npiece p\nchannel a layer=8\n c4\n",
+    "a note past MIDI": "instrument a\npiece p\nchannel a\n a9\n",
+    "a note that is none": "instrument a\npiece p\nchannel a\n h4\n",
+    "a repeat not last": "instrument a\npiece p\nchannel a\n c4 x2 d4\n",
+    "one echo": "instrument a\npiece p echo=300\nchannel a\n c4\n",
+    "three echoes": "instrument a\npiece p echo=300,200,100\nchannel a\n c4\n",
+    "an echo of 0": "instrument a\npiece p echo=0,200\nchannel a\n c4\n",
+    "an echo too long": "instrument a\npiece p echo=900,200\nchannel a\n c4\n",
+    "a piece with no channels": "instrument a\npiece p\n",
+    "a channel with no steps": "instrument a\npiece p\nchannel a\n",
+    "17 instruments": "".join(f"instrument i{i}\n" for i in range(17)) + "piece p\nchannel i0\n c4\n",
+    "17 pieces": "instrument a\n" + "".join(f"piece p{i}\nchannel a\n c4\n" for i in range(17)),
+    "9 channels": "instrument a\npiece p\n" + "channel a\n c4\n" * 9,
+    "a channel of 65536 steps": "instrument a\npiece p\nchannel a\n" + " c4" * 256 + " x256\n",
+    "a text that is not UTF-8": b"instrument a\xff\npiece p\nchannel a\n c4\n",
+}
+
+
+def check_tunes(made):
+    count = 0
+    for r in (48000, 44100, 22050, 11025, 8000):
+        count += alike(f"tests/tunes/tunes.txt at {r}", tunes, made, "tunes",
+                       tunes=os.path.join(ROOT, "tests/tunes/tunes.txt"), manifest=rate(r))
+    rnd, made_some = random.Random(1), 0
+    for i in range(300):
+        path = write(os.path.join(OUT, f"random-{i % 8}.txt"), text(rnd), rnd.choice(["\n", "\r\n", "\r"]))
+        r = rnd.choice([8000, 11025, 22050, 32000, 44100, 48000])
+        want = python(tunes, tunes=path, manifest=rate(r))
+        made_some += want is not None
+        count += alike(f"a text at random (seed 1, number {i}, at {r})", tunes, made, "tunes",
+                       refuse=want is None, tunes=path, manifest=rate(r))
+    check("most texts at random are music", made_some >= 200, f"{made_some} of 300")
+    for what, t in BAD_TUNES.items():
+        path = os.path.join(OUT, "bad.txt")
+        with open(path, "wb") as f:
+            f.write(t if isinstance(t, bytes) else t.encode())
+        count += alike(f"refused: {what}", tunes, made, "tunes", refuse=True, tunes=path, manifest=rate(48000))
+    count += alike("a manifest with no GAME_RATE", tunes, made, "tunes", refuse=True,
+                   tunes=os.path.join(ROOT, "tests/tunes/tunes.txt"), manifest=os.path.join(ROOT, "tests/makers.py"))
+    count += alike("nothing of no text", tunes, made, "tunes", tunes="", manifest=rate(48000))
+    print(f"  ok   TUNE: {count} texts alike from the Python, gcc and clang, "
+          f"{made_some} of 300 at random music and the rest refused by all three")
+
+
+# ---- WORD ----
+
+CAST = os.path.join(ROOT, "tests/words/cast.txt")
+LINES = os.path.join(ROOT, "tests/words/lines.txt")
+
+BAD_CAST = {
+    "a speaker of three parts": "a man | A | a man\n",
+    "a speaker of five parts": "a man | A | a man | 102030 | more\n",
+    "a preset it does not know": "a wizard | A | a man | 102030\n",
+    "no preset": "a | A | a man | 102030\n",
+    "a field it does not know": "a man colour=3 | A | a man | 102030\n",
+    "a field with no value": "a man pitch | A | a man | 102030\n",
+    "a field's value twice": "a man pitch=1=2 | A | a man | 102030\n",
+    "a field's value past its byte": "a man pace=256 | A | a man | 102030\n",
+    "a field's value under 0": "a man pace=-1 | A | a man | 102030\n",
+    "a field's value that is none": "a man pace=fast | A | a man | 102030\n",
+    "a colour that is not hex": "a man | A | a man | 1020zz\n",
+    "a colour of an odd number of digits": "a man | A | a man | 10203\n",
+}
+BAD_LINES = {
+    "a line of no text": "hi a\n",
+    "a line of no one in the cast": "hi b Hello.\n",
+    "an id twice": "hi a Hello.\nhi a Hello again.\n",
+}
+
+
+def check_words(made):
+    count = alike("tests/words/", words, made, "words", cast=CAST, lines=LINES)
+    with open(LINES, encoding="utf-8") as f:
+        lines = f.read()
+    for end, name in (("\r\n", "CRLF"), ("\r", "CR")):
+        count += alike(f"tests/words/ with {name} line ends", words, made, "words", cast=CAST,
+                       lines=write(os.path.join(OUT, f"lines-{name}.txt"), lines, end))
+    one = write(os.path.join(OUT, "one.txt"), "hi a Hello.\n")
+    for what, t in BAD_CAST.items():
+        count += alike(f"refused: {what}", words, made, "words", refuse=True,
+                       cast=write(os.path.join(OUT, "bad-cast.txt"), t), lines=one)
+    good = write(os.path.join(OUT, "cast.txt"), "a man | A | a man | 102030\n")
+    for what, t in BAD_LINES.items():
+        count += alike(f"refused: {what}", words, made, "words", refuse=True, cast=good,
+                       lines=write(os.path.join(OUT, "bad-lines.txt"), t))
+    count += alike("nothing of no cast", words, made, "words", cast="", lines=LINES)
+    print(f"  ok   WORD: {count} casts and lines alike from the Python, gcc and clang")
+
+
+def check_game(made, root):
+    manifest, music = os.path.join(root, "manifest.h"), os.path.join(root, "content/music/tunes.txt")
+    cast, lines = os.path.join(root, "content/words/cast.txt"), os.path.join(root, "content/words/lines.txt")
+    if os.path.isfile(music):
+        if alike(f"{music}", tunes, made, "tunes", tunes=music, manifest=manifest):
+            print(f"  ok   {music}: TUNE alike")
+    if os.path.isfile(cast):
+        if alike(f"{cast} and lines.txt", words, made, "words", cast=cast, lines=lines):
+            print(f"  ok   {cast} and lines.txt: WORD alike")
+
+
+def main():
+    games = []
+    args = sys.argv[1:]
+    while args:
+        if args[0] == "--game" and len(args) > 1:
+            games.append(os.path.abspath(args[1]))
+            args = args[2:]
+        else:
+            sys.exit(__doc__)
+    os.makedirs(OUT, exist_ok=True)
+    made = build()
+    print("  ok   tunes.c and words.c built by gcc and clang")
+    check_tunes(made)
+    check_words(made)
+    for g in games:
+        check_game(made, g)
+    if fails:
+        sys.exit(f"tests/makers.py: {len(fails)} failed")
+    print("tests/makers.py: the makers in C make the Python's bytes")
+
+
+if __name__ == "__main__":
+    main()

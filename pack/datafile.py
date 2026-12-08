@@ -41,6 +41,14 @@ not ask for them. What else a module may have:
     TUNE        {tag: LZMA1 options}: how its sections pack, against
                 stream()'s, or None for a section stored whole
     index(a, sections)  {key: value} to add to FILE.index
+    C           [source, ...]: the same maker in C, of these files beside
+                the module, which pack.c packs by (main(c=True)) and
+                --python does not ask for: the sections are then its
+                program's, built once (maker()) and run from the game's
+                root with --manifest and each of OPTIONS, an option not
+                given as an empty value. floplib's tunes and words have
+                theirs (tunes.c, words.c), which the module is the
+                reference of, byte for byte (tests/makers.py).
 
 With no arguments the packer packs what ships: every option at its
 default, into BUILD/GAME_DATA. With -o FILE it packs only what the options
@@ -159,6 +167,84 @@ def packer():
         return os.environ["FLOP_PACK"]
     import member
     return member.split.built(member.BIN, "flop-pack", [os.path.join(HERE, "pack.c"), os.path.join(HERE, "heddle.c")])
+
+
+def maker(sources):
+    """A maker in C of sources, built for this machine once and kept beside
+    the packer (member.BIN) by a hash of the compiler and every file the
+    sources include by a quoted name, so every checkout on the machine
+    runs the same one; with C's maths, which is a library of its own (-lm)
+    but under MSVC. $CC, else gcc; clang on Windows."""
+    import hashlib
+    import subprocess
+    import tempfile
+    from member import BIN
+    cc = os.environ.get("CC") or ("clang" if os.name == "nt" else "gcc")
+    msvc = os.path.splitext(os.path.basename(cc))[0].lower() == "cl"
+    key, seen = hashlib.sha256(cc.encode()), []
+    todo = [os.path.abspath(s) for s in sources]
+    while todo:
+        path = todo.pop(0)
+        if path in seen:
+            continue
+        seen.append(path)
+        with open(path, "rb") as f:
+            text = f.read()
+        key.update(len(text).to_bytes(8, "little") + text)
+        for name in re.findall(rb'^\s*#\s*include\s+"([^"]+)"', text, re.M):
+            p = os.path.abspath(os.path.join(os.path.dirname(path), name.decode()))
+            if os.path.isfile(p):
+                todo.append(p)
+    exe = ".exe" if os.name == "nt" else ""
+    name = os.path.splitext(os.path.basename(sources[0]))[0]
+    tool = os.path.join(BIN, f"{name}-{key.hexdigest()[:16]}{exe}")
+    if os.path.isfile(tool):
+        return tool
+    os.makedirs(BIN, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=BIN) as tmp:
+        made = os.path.join(tmp, name + exe)
+        cmd = ([cc, "/nologo", "/O2", *sources, f"/Fo{tmp}\\", f"/Fe{made}"] if msvc
+               else [cc, "-std=c11", "-O2", "-o", made, *sources, "-lm"])
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode:
+            sys.exit(f"floplib pack: {' '.join(cmd)} failed:\n{r.stdout}{r.stderr}")
+        try:
+            os.replace(made, tool)      # whole or not at all, whoever else builds it
+        except OSError:                 # Windows: another made it and runs it now
+            if not os.path.isfile(tool):
+                raise
+    return tool
+
+
+def taken(data, what):
+    """[(tag, raw bytes)] of a maker's output, as pack.c's take() reads it."""
+    out, at = [], 0
+    while at < len(data):
+        end = data.find(b"\n", at)
+        w = data[at:end].split() if end >= 0 else []
+        if len(w) < 2 or len(w[0]) != 4 or not w[1].isdigit():
+            sys.exit(f"floplib pack: {what}: a section's line is TAG SIZE")
+        at, size = end + 1, int(w[1])
+        if at + size > len(data):
+            sys.exit(f"floplib pack: {what}: section {w[0].decode()} is shorter than its {size} bytes")
+        out.append((w[0].decode(), data[at:at + size]))
+        at += size
+    return out
+
+
+def made_by_c(m, a):
+    """Module m's sections, made by its maker in C (m.C), as the docstring
+    says."""
+    import subprocess
+    here = os.path.dirname(os.path.abspath(m.__file__))
+    args = ["--manifest", a.manifest]
+    for flag, *_ in getattr(m, "OPTIONS", []):
+        args += [flag, getattr(a, flag[2:].replace("-", "_")) or ""]
+    r = subprocess.run([maker([os.path.join(here, s) for s in m.C]), *args], capture_output=True)
+    sys.stderr.write(r.stderr.decode(errors="replace"))
+    if r.returncode:
+        sys.exit(f"floplib pack: {m.__name__}'s maker in C failed")
+    return taken(r.stdout, m.__name__)
 
 
 def write_c(c, out, sections, under, weigh, tunes, extra):
@@ -361,7 +447,7 @@ def main(manifest_path="manifest.h", game=None, apart=None, prog="floplib pack",
 
     def one(m):
         n = len(a.report)
-        return m.pack(a), a.report[n:]
+        return (made_by_c(m, a) if c and not a.python and hasattr(m, "C") else m.pack(a)), a.report[n:]
     sections = []
     run = apart or (lambda calls: [f() for f in calls])
     for made, said in run([lambda m=m: one(m) for m in mods]):

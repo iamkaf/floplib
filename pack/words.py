@@ -25,7 +25,12 @@ The section, little-endian:
     u16 lines, then each:
         the id, NUL-ended; u8 who (a speaker); u8 flags (1: a placeholder,
         marked ?); the text, NUL-ended
-    u32 the phrase table's size, then the table (yapper/FORMAT.md)"""
+    u32 the phrase table's size, then the table (yapper/FORMAT.md)
+
+words.c is the same maker in C, with Yapper's compiler in it, which a game
+needs no Python for, and this is its reference, byte for byte
+(tests/makers.py): datafile.py runs it in place of pack() when pack.c
+packs (C)."""
 import os
 import struct
 import subprocess
@@ -33,6 +38,7 @@ import sys
 import tempfile
 
 OPTIONS = [("--cast", "content/words/cast.txt"), ("--lines", "content/words/lines.txt")]
+C = ["words.c", "../yapper/yapper.c"]
 TOOL = "build/tools/yapper"
 YAPPER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "yapper")
 SOURCES = ["cli.c", "yapper.c", "compile.c", "pitch.c"]

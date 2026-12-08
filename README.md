@@ -108,6 +108,15 @@ Then run it from your game's root:
 
 At run time, the core passes the bytes it gets in `flop_load` to `flop_data_load` (`base/data.c`) and finds each section by its tag. `pack/datafile.py` documents the format.
 
+floplib has two makers of its own, each one C file and C's library:
+
+| Maker | Makes | Build it |
+|---|---|---|
+| `pack/tunes.c` | TUNE, your music for `sound/synth.c`, from a text of instruments and pieces (`pack/tunes.py` says how it is written) | `cc -O2 floplib/pack/tunes.c -o tunes -lm` |
+| `pack/words.c` | WORD, your cast and their lines for `sound/talk.c`, with a table of the lines made by Yapper's phrase compiler, which needs flite and espeak-ng installed (`pack/words.py` says how they are written) | `cc -O2 floplib/pack/words.c floplib/yapper/yapper.c -o words -lm` |
+
+Run from your game's root, each reads its files where the Python says (`content/music/tunes.txt`, `content/words/cast.txt` and `lines.txt`) or where `--tunes`, `--cast` and `--lines` name them. Put the programs beside your sections file and list them there. MSVC builds them too (`cl /O2 floplib\pack\tunes.c /Fe:tunes.exe`).
+
 A Python packer, `pack/pack`, is the reference, for makers written as Python modules. It compresses with liblzma, so its bytes differ from `flop-pack`'s by a few per section. Build `flop-pack` with `-DHEDDLE_LIBLZMA` and `-llzma` and it makes the Python's bytes exactly.
 
 **5. Add a check (optional).** floplib's check runs your game's tests and remembers each result by the files it read, so only what a change touches runs again. A headless harness of the core plays scripted input and hashes every tick, and recorded play sessions can be replayed on new code. `check/README.md` shows how to set it up, and `example/check/` is a working one.
@@ -125,13 +134,13 @@ A Python packer, `pack/pack`, is the reference, for makers written as Python mod
 | `model/` | `flm.c`, which reads models into the core: nodes, sockets, colliders, meshes, materials, textures, animations and skins; and `clip.c`, which plays a model's clips, looping or holding, faded one into the next. `render/model.c` draws them with the renderer, at rest or posed by a clip (`MD_POSED`), and casts their shadows. |
 | `tools/loud/` | The sound standard (`standard.txt`): a class for each kind of sound, its loudness and its ceilings on peak and harshness, and the meter that holds a sound to it by BS.1770 (`loud.h` for a game's harness, `loud.c` on a WAV). It builds with one `cc` line. |
 | `tools/glb/` | `glb.c`, which converts glTF binaries (`.glb`) to floplib's model format (`FORMAT.md`). It builds with one `cc` line. |
-| `pack/` | The data-file packer, in C, with a Python version used as a byte-for-byte reference. `tunes.py` makes a game's music (TUNE) from a text of instruments and pieces, and `words.py` its cast and lines (WORD), with Yapper's phrase compiler. |
+| `pack/` | The data-file packer, in C, with a Python version used as a byte-for-byte reference. `tunes.c` makes a game's music (TUNE) from a text of instruments and pieces, and `words.c` its cast and lines (WORD), with Yapper's phrase compiler; `tunes.py` and `words.py` are their references, and the Python packer runs the C ones when the C packer packs. |
 | `check/` | The test runner, its result cache, the headless harness and session replay. |
 | `heddle/` | [Heddle](https://github.com/iamkaf/heddle), the code filter and LZMA codec that compress the executables and the core. It is pinned in `heddle/heddle.sha256`. |
 | `ds5/` | [ds5-native](https://github.com/iamkaf/ds5-native)'s DualSense protocol in freestanding C. It is pinned in `ds5/ds5.sha256`, and `ds5/pin` updates it. |
 | `yapper/` | [Yapper](https://github.com/iamkaf/yapper), a tiny speech synthesizer in freestanding C, for a game whose people talk: `yapper.c` goes in the core, and its phrase compiler (`cli.c`, `compile.c`, `pitch.c`) runs in the game's build to say known lines better. It speaks at 44.1 kHz, so a game at another rate resamples it. It is pinned in `yapper/yapper.sha256`, and `yapper/pin` updates it. |
 | `example/` | The example game and its checks. |
-| `tests/` | Tests for the models, the packer, the renderer and the sound. Run `python3 tests/test.py` and `python3 tests/pack.py`. |
+| `tests/` | Tests for the models, the packer, the renderer and the sound. Run `python3 tests/test.py`, `python3 tests/pack.py` and `python3 tests/makers.py`. |
 
 ## Contributing and security
 

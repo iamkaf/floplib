@@ -27,11 +27,13 @@
    Each line of the sections file names a maker, a program run from the
    game's root, in the file's order: NAME beside the sections file, if it is
    a program (a script with its #! too, in any language); else NAME.c
-   beside it, compiled with $CC (cc if not set) into makers/ beside the data
-   file; else floplib's own, core (CORE: GAME_CORE, if the manifest names
-   it, run as CMD DIR, then DIR/CORE, of --core DIR, build/core if not
-   named). A maker writes its sections to its standard output, each a line
-   and then its bytes:
+   beside it, compiled with $CC (cc if not set), with C's maths (-lm, but
+   for MSVC), into makers/ beside the data file; else floplib's own, core
+   (CORE: GAME_CORE, if the manifest names it, run as CMD DIR, then
+   DIR/CORE, of --core DIR, build/core if not named). floplib's music
+   and lines are made by makers in C (tunes.c, words.c, each saying how it
+   is built). A maker writes its sections to its standard output, each a
+   line and then its bytes:
 
        TAG SIZE [stored | KEY=VALUE ...]
        SIZE bytes
@@ -578,7 +580,7 @@ static void makers(const char *list, const char *out, const char *core_dir)
             if (!strcmp(base, "cl") || !strcmp(base, "cl.exe") || !strcmp(base, "CL.EXE"))   /* MSVC's words */
                 line_ = text("%s /nologo /O2 /Fo%s /Fe%s %s", cc, quoted(text("%s/makers/", dir)), quoted(bin), quoted(src));
             else
-                line_ = text("%s -O2 -o %s %s", cc, quoted(bin), quoted(src));
+                line_ = text("%s -O2 -o %s %s -lm", cc, quoted(bin), quoted(src));
             made_dirs(bin);
             if (system(line_))
                 stop("%s does not compile", src);

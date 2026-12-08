@@ -38,13 +38,18 @@ each keyword:
         rest; '|' is a bar line and counts for nothing. A line ending in
         xN is said N times. The channel loops at its own length.
 
-The section, little-endian, is sound/synth.c's header comment."""
+The section, little-endian, is sound/synth.c's header comment.
+
+tunes.c is the same maker in C, which a game needs no Python for, and
+this is its reference, byte for byte (tests/makers.py): datafile.py runs
+it in place of pack() when pack.c packs (C)."""
 import math
 import re
 import struct
 import sys
 
 OPTIONS = [("--tunes", "content/music/tunes.txt")]
+C = ["tunes.c"]
 WAVES = ["sine", "triangle", "square", "saw", "noise"]
 NOTES = {"c": 0, "d": 2, "e": 4, "f": 5, "g": 7, "a": 9, "b": 11}
 CHANNELS, PIECES, INSTRUMENTS, ECHO = 8, 16, 16, 32768

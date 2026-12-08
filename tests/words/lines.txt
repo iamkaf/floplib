@@ -1,0 +1,10 @@
+# tests/words/lines.txt: lines of every kind pack/words.py and
+# pack/words.c read (tests/makers.py).
+# ID WHO ? TEXT
+
+hello    keeper ? Welcome back. The lamp is lit.
+weather  pilot  Wind from the west, twelve knots; clear to land!
+errand   boy    ?Can I go now?   
+  # an indented comment
+last     keeper The night is long, and the sea is calm.
+bye      pilot  Over and out.

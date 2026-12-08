@@ -166,3 +166,7 @@ A mesh's vertices are numbered in the order its triangles first use them, each o
 ## What it leaves out
 
 The importer names what it drops as it drops it: lines and points, morph targets, tangents, a second set of texture coordinates or colours, the metallic-roughness, normal, occlusion and emission maps (their factors are kept), texture transforms, cameras and lights (their nodes are kept), a sphere, capsule or cylinder collider, and any extension but KHR_materials_unlit, KHR_materials_emissive_strength, OMI_physics_shape and OMI_physics_body. A triangle whose corners are not three once quantized is left out and counted.
+
+## Beside the models
+
+A model is one kind of what a game's data file holds. Two more are floplib's own, each made by a maker in C held to its Python byte for byte (`tests/makers.py`): TUNE, a game's music, made by `pack/tunes.c` and laid out in `sound/synth.c`'s header comment; and WORD, its cast and lines, made by `pack/words.c` and laid out in `pack/words.py`'s docstring. The data file around them is `pack/datafile.py`'s.
