@@ -63,6 +63,7 @@ int flm_open(struct flm *m, const void *data, uint32_t size)
     uint32_t at = HEAD;
     int i;
 
+    m->shared = 0;
     if (size < HEAD || b[0] != 'F' || b[1] != 'L' || b[2] != 'M' || b[3] != 'D' || u16(b + 4) != 1 || u16(b + 6) > 1)
         return -1;
     m->wide = u16(b + 6) & 1;
@@ -92,7 +93,7 @@ int flm_open(struct flm *m, const void *data, uint32_t size)
         const uint8_t *r = rec(m, S_NODE, 44, i);
         uint32_t p = u16(r + 4), me = u16(r + 6), sk = u16(r + 8);
         if (!ok_name(m, r) || (p != NONE16 && (int)p >= i) || (me != NONE16 && (int)me >= m->meshes) ||
-            (sk != NONE16 && (int)sk >= m->skins))
+            (sk != NONE16 && (int)sk >= m->skins) || r[10] > FLM_BOX || r[11] > 7 || (r[10] && me == NONE16))
             return -3;
     }
     for (i = 0; i < m->meshes; i++)
@@ -107,10 +108,10 @@ int flm_open(struct flm *m, const void *data, uint32_t size)
         const uint8_t *r = rec(m, S_TEXR, 24, i);
         uint32_t w = u16(r + 4), h = u16(r + 6), pal = u16(r + 10), want;
         want = r[8] == 1 ? pal * 4 + w * h : w * h * (r[9] ? 4u : 3u);
-        if (!ok_name(m, r) || r[8] > 1 || (r[8] == 1 && (pal < 1 || pal > 256)) || u32(r + 16) != want ||
-            !fits(u32(r + 12), want, m->len[S_PIX]))
+        if (!ok_name(m, r) || r[8] > 1 || (r[8] == 1 && (pal < 1 || pal > 256)) || u32(r + 16) != want || r[23] > 1 ||
+            (!r[23] && !fits(u32(r + 12), want, m->len[S_PIX])))
             return -6;
-        if (r[8] == 1) {               /* every texel names a colour of the palette */
+        if (r[8] == 1 && !r[23]) {     /* every texel names a colour of the palette (a shared texture's: in its file) */
             const uint8_t *px = m->s[S_PIX] + u32(r + 12) + pal * 4;
             uint32_t k;
             for (k = 0; k < w * h; k++)
@@ -154,6 +155,7 @@ void flm_node(const struct flm *m, int i, struct flm_node *n)
 
     n->name = name(m, r);
     n->parent = none16(u16(r + 4)), n->mesh = none16(u16(r + 6)), n->skin = none16(u16(r + 8));
+    n->collider = r[10], n->motion = r[11];
     for (k = 0; k < 3; k++) n->rest.t[k] = (int32_t)u32(r + 12 + 4 * k);
     for (k = 0; k < 4; k++) n->rest.r[k] = (int16_t)u16(r + 24 + 2 * k);
     for (k = 0; k < 3; k++) n->rest.s[k] = (int32_t)u32(r + 32 + 4 * k);
@@ -218,6 +220,7 @@ void flm_texture(const struct flm *m, int i, struct flm_texture *o)
     o->palette = r[8] == 1 ? (int)u16(r + 10) : 0;
     o->alpha = r[9];
     o->wrap_s = r[20], o->wrap_t = r[21], o->filter = r[22];
+    o->shared = r[23];
 }
 
 void flm_anim(const struct flm *m, int i, struct flm_anim *o)
@@ -315,13 +318,44 @@ int flm_next(struct flm_walk *w, uint32_t v[3])
 
 /* ---------------------------------------------------------------- textures */
 
+/* a texture's pixels: its model's, or the shared file's texture its record
+   names; 0 while no shared file is given */
+static const uint8_t *pixels(const struct flm *m, const uint8_t *r)
+{
+    if (!r[23])
+        return m->s[S_PIX] + u32(r + 12);
+    if (!m->shared)
+        return 0;
+    return m->shared->s[S_PIX] + u32(rec(m->shared, S_TEXR, 24, (int)u32(r + 12)) + 12);
+}
+
+int flm_share(struct flm *m, const struct flm *shared)
+{
+    int i;
+
+    for (i = 0; i < m->textures; i++) {
+        const uint8_t *r = rec(m, S_TEXR, 24, i), *t;
+        if (!r[23])
+            continue;
+        if (u32(r + 12) >= (uint32_t)shared->textures)
+            return -1;
+        t = rec(shared, S_TEXR, 24, (int)u32(r + 12));
+        if (t[23] || u32(t + 4) != u32(r + 4) || u32(t + 8) != u32(r + 8))   /* its size, kind and colours */
+            return -1;
+    }
+    m->shared = shared;
+    return 0;
+}
+
 uint32_t flm_texel(const struct flm *m, int tex, int x, int y)
 {
-    const uint8_t *r = rec(m, S_TEXR, 24, tex), *px = m->s[S_PIX] + u32(r + 12);
+    const uint8_t *r = rec(m, S_TEXR, 24, tex), *px = pixels(m, r);
     uint32_t w = u16(r + 4), h = u16(r + 6), pal = u16(r + 10), c, k;
     uint8_t ch[4] = { 0, 0, 0, 255 };
     int i;
 
+    if (!px)
+        return 0;
     if (r[8] == 1) {
         c = u32(px + 4 * px[pal * 4 + (uint32_t)y * w + (uint32_t)x]);   /* R, G, B, A in its bytes */
         return (c & 0xff00ff00) | (c & 0xff) << 16 | (c >> 16 & 0xff);
@@ -338,11 +372,11 @@ uint32_t flm_texel(const struct flm *m, int tex, int x, int y)
 
 void flm_pixels(const struct flm *m, int tex, uint32_t *out)
 {
-    const uint8_t *r = rec(m, S_TEXR, 24, tex), *px = m->s[S_PIX] + u32(r + 12);
+    const uint8_t *r = rec(m, S_TEXR, 24, tex), *px = pixels(m, r);
     uint32_t w = u16(r + 4), h = u16(r + 6), x, y;
     int i;
 
-    if (r[8] == 1) {
+    if (r[8] == 1 || !px) {
         for (y = 0; y < h; y++)
             for (x = 0; x < w; x++)
                 out[y * w + x] = flm_texel(m, tex, (int)x, (int)y);

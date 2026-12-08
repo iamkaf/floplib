@@ -25,6 +25,11 @@
      each call given a number in range does what it says.
    - Nodes come parents first: a node's parent has a smaller number, so
      one pass in order sees every parent before its children (flm_world).
+     A node is found by name (flm_find): a socket_* empty's matrix from
+     flm_world is where a part goes, whose own origin is its mount point.
+   - A node with a collider names its shape's mesh, which is not drawn.
+   - A texture is in its model, or, with glb -t, in a file that many
+     models share, each texture once: flm_share gives it.
    - A mesh's triangles are its parts', one part a material. flm_walk
      starts on a part and flm_next gives each triangle as three of its
      mesh's vertex numbers; flm_vertex reads any vertex by number.
@@ -45,6 +50,8 @@ enum { FLM_OPAQUE, FLM_MASK, FLM_BLEND };                      /* a material's a
 enum { FLM_DOUBLE_SIDED = 1, FLM_UNLIT = 2 };                  /* its flags */
 enum { FLM_TRANSLATION, FLM_ROTATION, FLM_SCALE };             /* what a channel moves */
 enum { FLM_STEP, FLM_LINEAR, FLM_CUBIC };                      /* and how between keys */
+enum { FLM_CONVEX = 1, FLM_TRIMESH, FLM_BOX };                 /* a node's collider */
+enum { FLM_STATIC = 1, FLM_KINEMATIC, FLM_DYNAMIC, FLM_TRIGGER = 4 };   /* and how it moves */
 #define FLM_NONE (-1)
 
 #define FLM_SECTIONS 19
@@ -55,6 +62,7 @@ struct flm {
     int nodes, meshes, parts, materials, textures, animations, channels, skins;
     uint32_t vertices, indices, keys;  /* in every mesh, part and channel */
     int wide;                          /* indices in three planes, not two */
+    const struct flm *shared;          /* the shared textures' file (flm_share), or 0 */
 };
 
 struct flm_trs { int32_t t[3]; int16_t r[4]; int32_t s[3]; };
@@ -62,6 +70,8 @@ struct flm_trs { int32_t t[3]; int16_t r[4]; int32_t s[3]; };
 struct flm_node {
     const char *name;
     int parent, mesh, skin;            /* FLM_NONE if none */
+    int collider;                      /* 0, or its mesh is a collider, not drawn: FLM_CONVEX, _TRIMESH, _BOX */
+    int motion;                        /* a collider's: 0 not said, FLM_STATIC, _KINEMATIC, _DYNAMIC; + FLM_TRIGGER */
     struct flm_trs rest;
 };
 
@@ -94,6 +104,7 @@ struct flm_texture {
     int alpha;                         /* 1 if a texel is not opaque */
     int wrap_s, wrap_t;                /* 0 repeat, 1 clamp, 2 mirror */
     int filter;                        /* magnification: 0 not said, 1 nearest, 2 linear */
+    int shared;                        /* 1 if its pixels are in the shared file */
 };
 
 struct flm_anim { const char *name; int first, channels; uint32_t length; };
@@ -111,6 +122,10 @@ struct flm_vertex {
 struct flm_walk { const uint8_t *lo, *hi, *top; uint32_t at, end, hw; };
 
 int  flm_open(struct flm *m, const void *data, uint32_t size);   /* 0, or < 0: not a model, or damaged */
+/* the file of textures that models made with glb -t share, opened by
+   flm_open: 0, or < 0 if a texture of m is not there as m says. Until it
+   is given, a shared texture's texels read as 0. */
+int  flm_share(struct flm *m, const struct flm *shared);
 
 void flm_node(const struct flm *m, int i, struct flm_node *n);
 int  flm_find(const struct flm *m, const char *name);            /* the first node of that name, or FLM_NONE */

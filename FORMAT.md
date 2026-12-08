@@ -65,12 +65,15 @@ A header of 84 bytes, then 19 sections, one after another in this order, each as
 | 4 u16 | parent, or none |
 | 6 u16 | mesh, or none |
 | 8 u16 | skin, or none |
-| 10 u16 | 0 |
+| 10 u8 | collider: 0 none, 1 convex hull, 2 triangle mesh, 3 box |
+| 11 u8 | a collider's motion: 0 not said, 1 static, 2 kinematic, 3 dynamic; plus 4 for a trigger (an area, not solid) |
 | 12 i32 × 3 | translation |
 | 24 i16 × 4 | rotation |
 | 32 i32 × 3 | scale |
 
-A glTF node given as a matrix is taken apart into these three.
+A glTF node given as a matrix is taken apart into these three. Empties come through as nodes with their names, so a part goes where a `socket_*` node is, at its matrix; a part's own origin is its mount point.
+
+A node with a collider (`OMI_physics_body`) names its shape's mesh (`OMI_physics_shape`), which is not drawn: a convex hull's or a triangle mesh's is the glTF's mesh; a box's is a mesh of its own after the glTF's, named `box`: its 8 corners about the node's origin and 12 triangles facing out, no material.
 
 **Mesh** (56). Its vertices are its own: a part's indices number them from 0.
 
@@ -128,9 +131,11 @@ A face's colour is the base colour times its texture's texel times its vertices'
 | 12 u32, 16 u32 | its bytes in the pixels: where, and how many |
 | 20 u8, 21 u8 | wrap across and down: 0 repeat, 1 clamp, 2 mirror |
 | 22 u8 | magnification: 0 not said, 1 nearest, 2 linear |
-| 23 u8 | 0 |
+| 23 u8 | 1 if its pixels are in the shared file: then 12 is that file's texture number, 16 its bytes' count |
 
-With 256 colours or fewer it is a palette, exact: the colours, 4 bytes each (R, G, B, A), in the order they first appear, then a byte a texel. With more, planes: red, green, blue and, if any texel is not opaque, alpha, each width × height bytes, rows from the top, each byte the texel less the one left of it (mod 256), the row's first as it is.
+Each image's pixels are in a file once, however many textures use them, and two textures alike in every byte of their record are one. With 256 colours or fewer it is a palette, exact: the colours, 4 bytes each (R, G, B, A), in the order they first appear, then a byte a texel. With more, planes: red, green, blue and, if any texel is not opaque, alpha, each width × height bytes, rows from the top, each byte the texel less the one left of it (mod 256), the row's first as it is.
+
+**The shared file.** `glb -t FILE` puts every texture's pixels in FILE instead, a model of its own with nothing but strings, textures and pixels, each texture once however many models use it (alike in size, kind and pixels), and adds to it on each run. Each model's records keep their own name, wrap and magnification; a reader is given the file (`flm_share`) and checks that each texture it names is there alike in size, kind and colours.
 
 **Animation** (12): u32 name; u16 its first channel and u16 how many; u32 its length, its last key's time.
 
@@ -160,4 +165,4 @@ A mesh's vertices are numbered in the order its triangles first use them, each o
 
 ## What it leaves out
 
-The importer names what it drops as it drops it: lines and points, morph targets, tangents, a second set of texture coordinates or colours, the metallic-roughness, normal, occlusion and emission maps (their factors are kept), texture transforms, cameras and lights (their nodes are kept), and any extension but KHR_materials_unlit and KHR_materials_emissive_strength. A triangle whose corners are not three once quantized is left out and counted.
+The importer names what it drops as it drops it: lines and points, morph targets, tangents, a second set of texture coordinates or colours, the metallic-roughness, normal, occlusion and emission maps (their factors are kept), texture transforms, cameras and lights (their nodes are kept), a sphere, capsule or cylinder collider, and any extension but KHR_materials_unlit, KHR_materials_emissive_strength, OMI_physics_shape and OMI_physics_body. A triangle whose corners are not three once quantized is left out and counted.

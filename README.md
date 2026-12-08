@@ -24,8 +24,8 @@ It is being drawn out of [Pinion](https://github.com/iamkaf/pinion), an open-wor
 | `heddle/` | the code filter and LZMA codec that pack the executables and the core, Python and C ([iamkaf/heddle](https://github.com/iamkaf/heddle), pinned in `heddle/heddle.sha256`) |
 | `ds5/` | the DualSense's protocol in freestanding C, from [iamkaf/ds5-native](https://github.com/iamkaf/ds5-native), pinned in `ds5/ds5.sha256` (`ds5/pin` copies it again) |
 | `example/` | a whole game in one file: a square, a tone, the keys and the pads, and a data file of one section, its colours; `feel/check` holds the shells' DualSense reports to the Rust crate's |
-| `model/` | `flm.c`, the reader of a model: the node tree with its names, the triangles, materials, textures, animations and skins, freestanding, for a core |
-| `tools/glb/` | `glb.c`, a glTF 2.0 binary (`.glb`) into a model (`FORMAT.md`), built with one `cc` line; it names what it drops |
+| `model/` | `flm.c`, the reader of a model: the node tree with its names (sockets among them) and colliders, the triangles, materials, textures, animations and skins, freestanding, for a core |
+| `tools/glb/` | `glb.c`, a glTF 2.0 binary (`.glb`) into a model (`FORMAT.md`), built with one `cc` line; it names what it drops. With `-t FILE`, the textures many models share go in one file, each once |
 | `tests/` | the models' tests: `python3 tests/test.py`, and the test models, made by headless Blender (`tests/models/make.py`) |
 
 ## How a game uses floplib

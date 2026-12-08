@@ -2,14 +2,16 @@
    gives, as text, for tests/test.py to hold to tests/reference.py's
    reading of the .glb, and to the same walk built by another compiler.
 
-     walk MODEL.flm [TEXDIR]
+     walk [-s SHARED.flm] MODEL.flm [TEXDIR]
 
-   With TEXDIR, each texture's pixels go to TEXDIR/N.rgba, R G B A bytes,
+   With -s, the model's shared textures are read from SHARED.flm, which
+   glb -t made (flm_share). With TEXDIR, each texture's pixels go to TEXDIR/N.rgba, R G B A bytes,
    rows from the top. The walk is hosted, the reader is not: it includes
    model/flm.c as a game's core would compile it. */
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "../model/flm.c"
 
 static uint32_t fnv(uint32_t h, const void *p, size_t n)
@@ -31,22 +33,52 @@ static void mat(const char *pre, const int32_t m[12])
     printf("\n");
 }
 
-int main(int argc, char **argv)
+static int load(const char *path, uint8_t *data, size_t cap, struct flm *m)
 {
-    static uint8_t data[64 << 20];
-    FILE *f = argc > 1 ? fopen(argv[1], "rb") : 0;
+    FILE *f = fopen(path, "rb");
     size_t n;
-    struct flm m;
-    int i, k, e, r;
+    int r;
 
     if (!f) {
-        fprintf(stderr, "usage: walk MODEL.flm [TEXDIR]\n");
+        fprintf(stderr, "walk: cannot read %s\n", path);
+        exit(2);
+    }
+    n = fread(data, 1, cap, f);
+    fclose(f);
+    if ((r = flm_open(m, data, (uint32_t)n)))
+        printf("open %d\n", r);
+    return r;
+}
+
+int main(int argc, char **argv)
+{
+    static uint8_t data[64 << 20], sdata[16 << 20];
+    struct flm m, shared;
+    int i, k, e, r;
+
+    if (argc > 2 && !strcmp(argv[1], "-s")) {
+        if (load(argv[2], sdata, sizeof sdata, &shared))
+            return 1;
+        argv += 2, argc -= 2;
+    } else
+        argv[0] = 0;
+    if (argc < 2) {
+        fprintf(stderr, "usage: walk [-s SHARED.flm] MODEL.flm [TEXDIR]\n");
         return 2;
     }
-    n = fread(data, 1, sizeof data, f);
-    fclose(f);
-    if ((r = flm_open(&m, data, (uint32_t)n))) {
-        printf("open %d\n", r);
+    if (load(argv[1], data, sizeof data, &m))
+        return 1;
+    if (!argv[0])
+        for (i = 0; i < m.textures; i++) {
+            struct flm_texture tx;
+            flm_texture(&m, i, &tx);
+            if (tx.shared) {
+                printf("texture %d is shared: walk -s SHARED.flm\n", i);
+                return 1;
+            }
+        }
+    if (argv[0] && (r = flm_share(&m, &shared))) {
+        printf("share %d\n", r);
         return 1;
     }
     printf("model nodes %d meshes %d parts %d materials %d textures %d animations %d channels %d skins %d\n",
@@ -54,8 +86,8 @@ int main(int argc, char **argv)
     for (i = 0; i < m.nodes; i++) {
         struct flm_node nd;
         flm_node(&m, i, &nd);
-        printf("node %d \"%s\" parent %d mesh %d skin %d t %d %d %d r %d %d %d %d s %d %d %d\n", i, nd.name, nd.parent,
-               nd.mesh, nd.skin, nd.rest.t[0], nd.rest.t[1], nd.rest.t[2], nd.rest.r[0], nd.rest.r[1], nd.rest.r[2],
+        printf("node %d \"%s\" parent %d mesh %d skin %d collider %d motion %d t %d %d %d r %d %d %d %d s %d %d %d\n", i,
+               nd.name, nd.parent, nd.mesh, nd.skin, nd.collider, nd.motion, nd.rest.t[0], nd.rest.t[1], nd.rest.t[2], nd.rest.r[0], nd.rest.r[1], nd.rest.r[2],
                nd.rest.r[3], nd.rest.s[0], nd.rest.s[1], nd.rest.s[2]);
         if (flm_find(&m, nd.name) > i)
             printf("find %d wrong\n", i);

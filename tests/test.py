@@ -8,9 +8,12 @@ built always, and run under Wine with FLOPLIB_WINE=1: Wine's first
 setting up of a prefix can take minutes, or spin, so it is asked for;
 FLOPLIB_WINEPREFIX names a prefix already set up); the reader, built by gcc and by clang,
 walks it to the same lines, and to tests/reference.py's reading of the
-.glb: the same nodes, triangles, materials, textures (a JPEG's pixels
-near, not the same), keys and skins, and poses within a hair of the
-reference's floats. model/flm.c builds freestanding for Linux and
+.glb: the same nodes (sockets and colliders among them), triangles,
+materials (cutout and double-sided among them), textures (a JPEG's
+pixels near, not the same), keys and skins, and poses within a hair of
+the reference's floats; each texture's pixels are in it once. Then all
+of them imported again with one shared texture file (glb -t): each walks
+as before, and the file holds each texture once. model/flm.c builds freestanding for Linux and
 Windows with nothing undefined. Last, what each model costs: its .glb,
 the model, and the model after LZMA as Heddle packs a game's data.
 
@@ -170,17 +173,55 @@ def check_model(name, winexe):
     if worst_t > 4 or worst_r > 3:
         fail(f"{name}: a pose is {worst_t:.1f} / 65536 or {worst_r:.1f} / 16384 from the reference's")
 
+    # each texture's pixels once in the model
+    seen, want = set(), 0
+    for line in exact:
+        if line.startswith("texture "):
+            f = line.split('"')[-1].split()
+            w, h, pal, alpha, px = int(f[0]), int(f[2]), int(f[4]), int(f[6]), f[-1]
+            if (w, h, pal, alpha, px) not in seen:
+                seen.add((w, h, pal, alpha, px))
+                want += 4 * pal + w * h if pal else w * h * (4 if alpha else 3)
+    if section(first, 18) != want:
+        fail(f"{name}: {section(first, 18)} bytes of pixels, not {want}: a texture's are in it twice")
+
     packed = len(lzma.compress(first, format=lzma.FORMAT_RAW, filters=LZMA))
     print(f"  {name}: {len(exact) + len(rest) + len(pose)} lines as the reference's; "
           f"{os.path.getsize(os.path.join(ROOT, glb))} bytes of .glb, {len(first)} of model, {packed} after LZMA")
-    return len(first), packed
+    return exact, seen
+
+
+def section(flm, k):
+    """the length of a model's section k (FORMAT.md)"""
+    return int.from_bytes(flm[8 + 4 * k:12 + 4 * k], "little")
+
+
+def check_shared(walked):
+    """every model imported again into one shared texture file: each walks as before, and the file holds each texture once"""
+    lib = f"{OUT}/shared.flm"
+    if os.path.exists(os.path.join(ROOT, lib)):
+        os.remove(os.path.join(ROOT, lib))
+    models = alone = 0
+    for name in MODELS:
+        flm = f"{OUT}/{name}.shared.flm"
+        run(f"{OUT}/glb-gcc", "-q", "-t", lib, f"tests/models/{name}.glb", flm, cwd=ROOT)
+        exact = walk_lines(run(f"{OUT}/walk-gcc", "-s", lib, flm, cwd=ROOT).stdout.decode())[0]
+        if exact != walked[name][0]:
+            fail(f"{name}: walked with the shared file, it is not as it was alone")
+        models += os.path.getsize(os.path.join(ROOT, flm))
+        alone += os.path.getsize(os.path.join(ROOT, f"{OUT}/{name}.flm"))
+    every = set().union(*(seen for _, seen in walked.values()))
+    data = open(os.path.join(ROOT, lib), "rb").read()
+    if section(data, 5) // 24 != len(every):
+        fail(f"the shared file holds {section(data, 5) // 24} textures, not the {len(every)} there are")
+    print(f"  shared: {len(every)} textures once in {len(data)} bytes, beside {models} of models; {alone} alone")
 
 
 def main():
     winexe = build()
     print(f"models: {', '.join(MODELS)}" + ("" if winexe else " (no Windows' clang run)"))
-    for name in MODELS:
-        check_model(name, winexe)
+    walked = {name: check_model(name, winexe) for name in MODELS}
+    check_shared(walked)
     if fails:
         print(f"{len(fails)} failed")
         sys.exit(1)

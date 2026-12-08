@@ -175,6 +175,46 @@ def textures(g):
     return out, seen
 
 
+BOX_TRI = [4, 6, 2, 4, 2, 0, 1, 3, 7, 1, 7, 5, 0, 1, 5, 0, 5, 4, 6, 7, 3, 6, 3, 2, 2, 3, 1, 2, 1, 0, 4, 5, 7, 4, 7, 6]
+
+
+def shapes(g):
+    return g.j.get("extensions", {}).get("OMI_physics_shape", {}).get("shapes", [])
+
+
+def box_meshes(g):
+    """each box shape's mesh number, after the glTF's meshes"""
+    out, nm = {}, len(g.get("meshes"))
+    for i, sh in enumerate(shapes(g)):
+        if sh.get("type") == "box":
+            out[i] = nm
+            nm += 1
+    return out
+
+
+def collider(g, n, boxof):
+    """a node's mesh, collider and motion, as glb.c's collider() makes them"""
+    b = n.get("extensions", {}).get("OMI_physics_body")
+    mesh = n.get("mesh", -1)
+    if b is None:
+        return mesh, 0, 0
+    motion = {"static": 1, "kinematic": 2, "dynamic": 3}.get(b.get("motion", {}).get("type"), 0)
+    c = b.get("collider")
+    if c is None and "trigger" in b:
+        c, motion = b["trigger"], motion | 4
+    if c is None:
+        return mesh, 0, motion
+    if mesh >= 0:
+        return mesh, 0, 0
+    sh = shapes(g)[c["shape"]]
+    ty = sh.get("type")
+    if ty in ("convex", "trimesh"):
+        return sh[ty]["mesh"], 1 if ty == "convex" else 2, motion
+    if ty == "box":
+        return boxof[c["shape"]], 3, motion
+    return mesh, 0, 0
+
+
 def decode(g, ti):
     from PIL import Image
     img = g.j["images"][g.j["textures"][ti]["source"]]
@@ -183,6 +223,39 @@ def decode(g, ti):
     fmt = im.format
     im = im.convert("RGBA")
     return im.width, im.height, list(im.getdata()), fmt, img.get("name", "")
+
+
+def texture_lines(g, near):
+    """each texture's line, those alike once, in the order the materials first use them; and each glTF texture's number"""
+    texlist, _ = textures(g)
+    samplers = g.get("samplers")
+    lines_, keys, texof = [], [], {}
+    for ti in texlist:
+        w, h, px, fmt, name = decode(g, ti)
+        cols = []
+        for c in px:
+            if c not in cols:
+                cols.append(c)
+                if len(cols) > 256:
+                    break
+        alpha = int(any(c[3] != 255 for c in px))
+        smp = samplers[g.j["textures"][ti]["sampler"]] if "sampler" in g.j["textures"][ti] else {}
+        wrap = lambda v: {33071: 1, 33648: 2}.get(v, 0)
+        words = [c[3] << 24 | c[0] << 16 | c[1] << 8 | c[2] for c in px]
+        line = 'texture %d "%s" %d x %d palette %d alpha %d wrap %d %d filter %d pixels %08x' % (
+            len(lines_), name, w, h, len(cols) if len(cols) <= 256 else 0, alpha, wrap(smp.get("wrapS", 10497)),
+            wrap(smp.get("wrapT", 10497)), {9728: 1, 9729: 2}.get(smp.get("magFilter"), 0), fnv(words))
+        key = line.split(" ", 2)[2] if fmt != "JPEG" else (line.split(" ", 2)[2].rsplit(" palette", 1)[0], tuple(px))
+        if key in keys:
+            texof[ti] = keys.index(key)
+            continue
+        texof[ti] = len(lines_)
+        keys.append(key)
+        if fmt == "JPEG":              # near, not the same: the test holds the pixels near, the rest exact
+            near["jpeg"][len(lines_)] = (line.rsplit(" palette", 1)[0], px)
+            line = None
+        lines_.append(line)
+    return lines_, texof
 
 
 def fnv(words):
@@ -199,12 +272,15 @@ def lines(path):
     out, near = [], {"jpeg": {}, "trs": {}, "anims": []}
     order, newof, parent = node_order(g)
     nodes, meshes = g.get("nodes"), g.get("meshes")
-    texlist, texof = textures(g)
+    boxof = box_meshes(g)
+    texlines, texof = texture_lines(g, near)
     nparts = sum(sum(1 for p in m["primitives"] if 4 <= p.get("mode", 4) <= 6 and "POSITION" in p["attributes"]) for m in meshes)
+    nparts += len(boxof)
     chans = sum(sum(1 for c in a["channels"] if c["target"].get("path") in ("translation", "rotation", "scale")
                     and "node" in c["target"]) for a in g.get("animations"))
     out.append("model nodes %d meshes %d parts %d materials %d textures %d animations %d channels %d skins %d" % (
-        len(nodes), len(meshes), nparts, len(g.get("materials")), len(texlist), len(g.get("animations")), chans, len(g.get("skins"))))
+        len(nodes), len(meshes) + len(boxof), nparts, len(g.get("materials")), len(texlines), len(g.get("animations")), chans,
+        len(g.get("skins"))))
 
     names = []
     for k, o in enumerate(order):
@@ -212,8 +288,9 @@ def lines(path):
         t, r, s = trs_of(n)
         near["trs"][k] = (t, r, s)
         names.append(n.get("name", ""))
-        out.append('node %d "%s" parent %d mesh %d skin %d t %d %d %d r %d %d %d %d s %d %d %d' % (
-            k, n.get("name", ""), parent[k], n.get("mesh", -1), n.get("skin", -1), *t, *r, *s))
+        mesh, kind, motion = collider(g, n, boxof)
+        out.append('node %d "%s" parent %d mesh %d skin %d collider %d motion %d t %d %d %d r %d %d %d %d s %d %d %d' % (
+            k, n.get("name", ""), parent[k], mesh, n.get("skin", -1), kind, motion, *t, *r, *s))
     near["parent"] = parent
 
     for mi, m in enumerate(meshes):
@@ -296,6 +373,19 @@ def lines(path):
         out.append('mesh %d "%s" parts %d vertices %d has %d' % (mi, m.get("name", ""), len(prims), len(nverts), has))
         out += body
 
+    for si, mi in sorted(boxof.items(), key=lambda e: e[1]):
+        size = [float(v) for v in shapes(g)[si].get("box", {}).get("size", [1, 1, 1])]
+        q = [q_fix(rnd(-v / 2.0 * 65536.0), rnd(v / 2.0 * 65536.0), POS_SH) for v in size]
+        sh = max(e[1] for e in q)
+        his = [rnd(v / 2.0 * 65536.0) for v in size]
+
+        def corner(c):
+            return " %d %d %d" % tuple(q[k][0] + ((((his[k] if c >> k & 1 else q[k][0]) - q[k][0] + ((1 << sh) >> 1)) >> sh) << sh)
+                                       for k in range(3))
+        out.append('mesh %d "box" parts 1 vertices 8 has 0' % mi)
+        out.append("part mesh %d material -1 triangles 12" % mi)
+        out += ["tri" + "".join(" |" + corner(c) for c in BOX_TRI[3 * t:3 * t + 3]) for t in range(12)]
+
     for i, m in enumerate(g.get("materials")):
         pbr = m.get("pbrMetallicRoughness", {})
         base = [float(v) for v in pbr.get("baseColorFactor", [1, 1, 1, 1])]
@@ -310,26 +400,7 @@ def lines(path):
             unit8(float(pbr.get("roughnessFactor", 1.0))), int(m.get("doubleSided", False)) | (2 if "KHR_materials_unlit" in ext else 0),
             texof[bt["index"]] if bt else -1))
 
-    samplers = g.get("samplers")
-    for k, ti in enumerate(texlist):
-        w, h, px, fmt, name = decode(g, ti)
-        cols = []
-        for c in px:
-            if c not in cols:
-                cols.append(c)
-                if len(cols) > 256:
-                    break
-        alpha = int(any(c[3] != 255 for c in px))
-        smp = samplers[g.j["textures"][ti]["sampler"]] if "sampler" in g.j["textures"][ti] else {}
-        wrap = lambda v: {33071: 1, 33648: 2}.get(v, 0)
-        words = [c[3] << 24 | c[0] << 16 | c[1] << 8 | c[2] for c in px]
-        line = 'texture %d "%s" %d x %d palette %d alpha %d wrap %d %d filter %d pixels %08x' % (
-            k, name, w, h, len(cols) if len(cols) <= 256 else 0, alpha, wrap(smp.get("wrapS", 10497)),
-            wrap(smp.get("wrapT", 10497)), {9728: 1, 9729: 2}.get(smp.get("magFilter"), 0), fnv(words))
-        if fmt == "JPEG":              # near, not the same: the test holds the pixels near, the rest exact
-            near["jpeg"][k] = (line.rsplit(" palette", 1)[0], px)
-            line = None
-        out.append(line)
+    out += texlines
 
     for ai, a in enumerate(g.get("animations")):
         chs, length = [], 0

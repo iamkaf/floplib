@@ -1,17 +1,22 @@
 /* glb.c: a glTF 2.0 binary (.glb) into a floplib model (FORMAT.md).
 
      cc -O2 -o glb tools/glb/glb.c -lm
-     glb [-q] [-p BITS] [-u BITS] IN.glb OUT.flm
+     glb [-q] [-p BITS] [-u BITS] [-t SHARED.flm] IN.glb OUT.flm
 
    It keeps what a game can use: the node tree with its names, the meshes
    as triangles (positions, normals, texture coordinates, vertex colours,
-   joints and weights), the materials' base colour, emission and alpha,
-   their base-colour textures decoded to pixels, the animations by node,
-   and the skins. Everything else it names as it drops it, and why. It
-   warns on what is large, and never refuses for size.
+   joints and weights), the materials' base colour, emission, alpha and
+   sides, their base-colour textures decoded to pixels (each image's
+   once), the animations by node, the skins, and the colliders
+   (OMI_physics_body, OMI_physics_shape). Everything else it names as it
+   drops it, and why. It warns on what is large, and never refuses for
+   size.
 
    -p BITS  a position's step is 1 / 2^BITS metre at finest (10: 1 mm)
    -u BITS  a texture coordinate's step is 1 / 2^BITS of the texture (12)
+   -t FILE  the textures' pixels go in FILE, each once, however many
+            models made with it use them; it is made if not there and
+            added to otherwise (one glb at a time)
    -q       nothing but warnings and errors
 
    The same input gives the same bytes from any compiler on any system:
@@ -761,20 +766,22 @@ static const char *const sname[S_COUNT] = { "strings", "nodes", "meshes", "parts
     "skinning", "indices", "key times", "key values", "pixels" };
 static struct buf sec[S_COUNT];
 
-static uint32_t string(const char *s)
+static uint32_t string_in(struct buf *b, const char *s)
 {
     size_t i, n = 0;
 
     if (!s || !*s)
         return 0;
     while (s[n]) n++;
-    for (i = 1; i + n < sec[S_STRS].n; i++)   /* the same name twice is written once */
-        if (!memcmp(sec[S_STRS].d + i, s, n + 1) && sec[S_STRS].d[i - 1] == 0)
+    for (i = 1; i + n < b->n; i++)     /* the same name twice is written once */
+        if (!memcmp(b->d + i, s, n + 1) && b->d[i - 1] == 0)
             return (uint32_t)i;
-    i = sec[S_STRS].n;
-    put(&sec[S_STRS], s, n + 1);
+    i = b->n;
+    put(b, s, n + 1);
     return (uint32_t)i;
 }
+
+static uint32_t string(const char *s) { return string_in(&sec[S_STRS], s); }
 
 static int pos_sh = 6, uv_sh = 4;      /* the finest steps: 1 / 1024 m, 1 / 4096 of a texture */
 
@@ -1040,9 +1047,94 @@ static void do_mesh(int mi, struct mesh_out *mo)
     gl_free(keep);
 }
 
+/* A box collider as a mesh: its 8 corners, size[k] across each axis about
+   the node's origin, and 12 triangles facing out, in this order. */
+static const uint8_t box_tri[36] = { 4, 6, 2, 4, 2, 0, 1, 3, 7, 1, 7, 5, 0, 1, 5, 0, 5, 4,
+                                     6, 7, 3, 6, 3, 2, 2, 3, 1, 2, 1, 0, 4, 5, 7, 4, 7, 6 };
+
+static void do_box(const double size[3], struct mesh_out *mo)
+{
+    struct quant qp[3];
+    int k, e, nv = 0, id[8];
+    uint32_t ifirst = (uint32_t)(idx_vals.n / 4), hw = 0;
+
+    memset(mo, 0, sizeof *mo);
+    for (k = 0; k < 3; k++) {
+        qp[k].lo = rnd(-size[k] / 2.0 * 65536.0), qp[k].hi = rnd(size[k] / 2.0 * 65536.0);
+        q_fix(&qp[k], pos_sh);
+    }
+    mo->psh = q_join(qp, 3);
+    for (k = 0; k < 3; k++) mo->porg[k] = clamp32(qp[k].lo);
+    mo->v = alloc(sizeof *mo->v * 8);
+    for (k = 0; k < 8; k++) id[k] = -1;
+    for (k = 0; k < 36; k++) {
+        int c = box_tri[k];
+        if (id[c] < 0) {
+            for (e = 0; e < 3; e++)
+                mo->v[nv].p[e] = q_of(&qp[e], c >> e & 1 ? qp[e].hi : qp[e].lo);
+            id[c] = nv++;
+        }
+        put32(&idx_vals, hw - (uint32_t)id[c]);
+        if ((uint32_t)id[c] == hw)
+            hw++;
+    }
+    put16(&sec[S_PART], 0xffff);
+    put16(&sec[S_PART], 0);
+    put32(&sec[S_PART], ifirst);
+    put32(&sec[S_PART], 36);
+    put32(&sec[S_PART], 0);
+    mo->vcount = 8;
+    tris_total += 12;
+}
+
 /* ---------------------------------------------------------------- nodes */
 
 static int nnodes, *order, *newof, *parent_of;
+static int nmesh_in, *box_of;          /* the glTF's meshes; a box shape's mesh, after them, or -1 */
+
+/* A node's collider (OMI_physics_body and OMI_physics_shape): its shape's
+   kind (1 convex, 2 triangle mesh, 3 box), and how it moves (1 static,
+   2 kinematic, 3 dynamic) plus 4 for a trigger, which is not solid. A
+   shape is a mesh, which becomes the node's; a box is a mesh of its 8
+   corners (do_box). */
+static void collider(struct js *n, int *mesh, int *kind, int *motion)
+{
+    struct js *b = get(get(n, "extensions"), "OMI_physics_body"), *c = get(b, "collider"), *tr = get(b, "trigger");
+    struct js *shapes = get(get(get(root, "extensions"), "OMI_physics_shape"), "shapes"), *sh;
+    const char *name = str(get(n, "name"), ""), *mt = str(get(get(b, "motion"), "type"), ""), *ty;
+    int si;
+
+    *kind = *motion = 0;
+    if (!b)
+        return;
+    *motion = streq(mt, "static") ? 1 : streq(mt, "kinematic") ? 2 : streq(mt, "dynamic") ? 3 : 0;
+    if (c && tr)
+        drop("node \"%s\": its trigger (it has a collider too, which is kept)", name);
+    if (!c && tr)
+        c = tr, *motion |= 4;
+    if (!c)
+        return;
+    si = inum(get(c, "shape"), -1);
+    if (!(sh = at(shapes, si)))
+        die(": node \"%s\": its collider's shape %d is not there", name, si);
+    ty = str(get(sh, "type"), "");
+    if (*mesh >= 0) {
+        drop("node \"%s\": its collider (the node draws a mesh: put the collider on a node of its own)", name);
+        *motion = 0;
+        return;
+    }
+    if (streq(ty, "convex") || streq(ty, "trimesh")) {
+        *mesh = inum(get(get(sh, ty), "mesh"), -1);
+        if (*mesh < 0 || *mesh >= nmesh_in)
+            die(": shape %d's mesh is not there", si);
+        *kind = ty[0] == 'c' ? 1 : 2;
+    } else if (streq(ty, "box"))
+        *mesh = box_of[si], *kind = 3;
+    else {
+        drop("node \"%s\": its collider, a %s (only a box, a convex hull or a triangle mesh is kept)", name, ty);
+        *motion = 0;
+    }
+}
 
 static void visit(int n, int parent, int depth)
 {
@@ -1113,7 +1205,7 @@ static void do_nodes(void)
     for (k = 0; k < nnodes; k++) {
         struct js *n = at(nodes, order[k + 1]), *mx = get(n, "matrix");
         double t[3] = { 0, 0, 0 }, r[4] = { 0, 0, 0, 1 }, s[3] = { 1, 1, 1 }, l;
-        int mesh = inum(get(n, "mesh"), -1), skin = inum(get(n, "skin"), -1);
+        int mesh = inum(get(n, "mesh"), -1), skin = inum(get(n, "skin"), -1), kind, motion;
         struct buf *b = &sec[S_NODE];
         if (len(mx) == 16) {           /* a matrix, taken apart: translation, scale and rotation */
             double m[3][3];
@@ -1145,11 +1237,13 @@ static void do_nodes(void)
             drop("node \"%s\": its camera (the node is kept, to find it by name)", str(get(n, "name"), ""));
         if (mesh >= len(get(root, "meshes")) || skin >= len(get(root, "skins")))
             die(": node %d names a mesh or skin that is not there", order[k + 1]);
+        collider(n, &mesh, &kind, &motion);
         put32(b, string(str(get(n, "name"), "")));
         put16(b, parent_of[k] < 0 ? 0xffff : (uint32_t)parent_of[k]);
         put16(b, mesh < 0 ? 0xffff : (uint32_t)mesh);
         put16(b, skin < 0 ? 0xffff : (uint32_t)skin);
-        put16(b, 0);
+        put8(b, (uint32_t)kind);
+        put8(b, (uint32_t)motion);
         for (i = 0; i < 3; i++) put32(b, (uint32_t)clamp32(rnd(t[i] * 65536.0)));
         for (i = 0; i < 4; i++) {
             int64_t q = rnd(r[i] * 16384.0);
@@ -1180,15 +1274,86 @@ static int *tex_of;                    /* a glTF texture's number here, -1 not y
 static int ntex;
 static long texels_total;
 
+/* The shared file (-t): its strings, textures and pixels, which every
+   model imported with it shares, each texture once. */
+static const char *lib_path;
+static struct buf lib_str, lib_tex, lib_pix;
+static int lib_added, lib_existed;
+
+static uint32_t rd16(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
+static uint32_t rd32(const uint8_t *p) { return rd16(p) | rd16(p + 2) << 16; }
+
+/* a texture record in tex, its pixels in pix, with the same size, kind and
+   pixels as these (key: a record's bytes 4 .. 11), or -1 */
+static int find_tex(const struct buf *tex, const struct buf *pix, const uint8_t key[8], const struct buf *px)
+{
+    size_t r;
+
+    for (r = 0; r + 24 <= tex->n; r += 24) {
+        const uint8_t *t = tex->d + r;
+        if (!t[23] && !memcmp(t + 4, key, 8) && rd32(t + 16) == px->n && rd32(t + 12) <= pix->n &&
+            px->n <= pix->n - rd32(t + 12) && !memcmp(pix->d + rd32(t + 12), px->d, px->n))
+            return (int)(r / 24);
+    }
+    return -1;
+}
+
+static void lib_load(void)
+{
+    size_t n, at = 8 + 4 * S_COUNT;
+    uint8_t *d = gl_read(lib_path, &n);
+    int i;
+
+    put8(&lib_str, 0);
+    if (!(lib_existed = d != 0))       /* not there yet: made new */
+        return;
+    if (n < at || memcmp(d, "FLMD", 4) || rd16(d + 4) != 1)
+        die(": %s is not a floplib model", lib_path);
+    for (i = 0; i < S_COUNT; i++) {
+        uint32_t l = rd32(d + 8 + 4 * i);
+        if (l > n - at || (l && i != S_STRS && i != S_TEXR && i != S_PIX))
+            die(": %s is not a shared texture file (textures and their names alone)", lib_path);
+        if (i == S_STRS) lib_str.n = 0, put(&lib_str, d + at, l);
+        if (i == S_TEXR) put(&lib_tex, d + at, l);
+        if (i == S_PIX) put(&lib_pix, d + at, l);
+        at += l;
+    }
+    if (lib_tex.n % 24 || !lib_str.n || lib_str.d[0] || lib_str.d[lib_str.n - 1])
+        die(": %s is damaged", lib_path);
+    gl_free(d);
+}
+
+static void lib_save(void)
+{
+    struct buf f;
+    int i;
+
+    if (!lib_added && lib_existed)
+        return;
+    memset(&f, 0, sizeof f);
+    put(&f, "FLMD", 4);
+    put16(&f, 1);
+    put16(&f, 0);
+    for (i = 0; i < S_COUNT; i++)
+        put32(&f, i == S_STRS ? (uint32_t)lib_str.n : i == S_TEXR ? (uint32_t)lib_tex.n : i == S_PIX ? (uint32_t)lib_pix.n : 0);
+    put(&f, lib_str.d, lib_str.n);
+    put(&f, lib_tex.d, lib_tex.n);
+    put(&f, lib_pix.d, lib_pix.n);
+    if (!gl_write(lib_path, f.d, f.n))
+        die(": cannot write %s", lib_path);
+    say("%s: %z textures, %z bytes", lib_path, lib_tex.n / 24, f.n);
+}
+
 static int texture(int ti, const char *mname)
 {
     struct js *t = at(get(root, "textures"), ti), *im, *smp;
-    int src, w, h, comp, i, x, y, ncol = 0, alpha = 0, tn;
+    int src, w, h, comp, i, x, y, ncol = 0, alpha = 0, k;
     const uint8_t *data;
     size_t n;
-    uint8_t *px;
-    uint32_t *pal, off = (uint32_t)sec[S_PIX].n, ht[1024];
-    struct buf *b = &sec[S_TEXR], *pb = &sec[S_PIX];
+    uint8_t *px, key[8], rec[24];
+    uint32_t *pal, off, ht[1024];
+    struct buf pxb, rb;
+    const char *iname;
 
     if (!t) {
         drop("material \"%s\": its texture %d, which is not there", mname, ti);
@@ -1209,6 +1374,7 @@ static int texture(int ti, const char *mname)
         drop("image %d: it is a file beside the .glb (%s): its material keeps its colour", src, str(get(im, "uri"), "?"));
         return -1;
     }
+    iname = str(get(im, "name"), "");
     data = view(inum(get(im, "bufferView"), -1), &n, 0);
     px = stbi_load_from_memory(data, (int)n, &w, &h, &comp, 4);
     if (!px) {
@@ -1216,14 +1382,11 @@ static int texture(int ti, const char *mname)
         return -1;
     }
     if (w > 65535 || h > 65535) die(": image %d is %d x %d: at most 65535 a side", src, w, h);
-    texels_total += (long)w * h;
-    if ((long)w * h > 256 * 256)
-        warn("image \"%s\" is %d x %d, %d texels: over 65536, worth knowing on a floppy",
-             str(get(im, "name"), ""), w, h, w * h);
 
     /* its colours, by first appearance, up to 257 */
     pal = alloc(sizeof *pal * 257);
     memset(ht, 0, sizeof ht);
+    memset(&pxb, 0, sizeof pxb);
     for (i = 0; i < w * h && ncol <= 256; i++) {
         uint32_t c = (uint32_t)px[4 * i] | (uint32_t)px[4 * i + 1] << 8 | (uint32_t)px[4 * i + 2] << 16 | (uint32_t)px[4 * i + 3] << 24;
         uint32_t hh = (c * 2654435761u) >> 22;
@@ -1234,41 +1397,77 @@ static int texture(int ti, const char *mname)
     for (; i < w * h; i++)
         alpha |= px[4 * i + 3] != 255;
     if (ncol <= 256) {                 /* a palette and a byte a texel: exact */
-        for (i = 0; i < ncol; i++) put32(pb, pal[i]);
+        for (i = 0; i < ncol; i++) put32(&pxb, pal[i]);
         for (i = 0; i < w * h; i++) {
             uint32_t c = (uint32_t)px[4 * i] | (uint32_t)px[4 * i + 1] << 8 | (uint32_t)px[4 * i + 2] << 16 | (uint32_t)px[4 * i + 3] << 24;
             uint32_t hh = (c * 2654435761u) >> 22;
             while (pal[ht[hh] - 1] != c) hh = (hh + 1) & 1023;
-            put8(pb, ht[hh] - 1);
+            put8(&pxb, ht[hh] - 1);
         }
     } else                             /* planes of red, green, blue and alpha, each texel less the one left of it */
         for (i = 0; i < (alpha ? 4 : 3); i++)
             for (y = 0; y < h; y++)
                 for (x = 0; x < w; x++)
-                    put8(pb, (uint32_t)(px[4 * (y * w + x) + i] - (x ? px[4 * (y * w + x - 1) + i] : 0)));
-    smp = at(get(root, "samplers"), inum(get(t, "sampler"), -1));
-    put32(b, string(str(get(im, "name"), "")));
-    put16(b, (uint32_t)w);
-    put16(b, (uint32_t)h);
-    put8(b, ncol <= 256 ? 1 : 0);
-    put8(b, (uint32_t)alpha);
-    put16(b, ncol <= 256 ? (uint32_t)ncol : 0);
-    put32(b, off);
-    put32(b, (uint32_t)sec[S_PIX].n - off);
-    {
-        int ws = inum(get(smp, "wrapS"), 10497), wt = inum(get(smp, "wrapT"), 10497), mag = inum(get(smp, "magFilter"), 0);
-        put8(b, ws == 33071 ? 1 : ws == 33648 ? 2 : 0);
-        put8(b, wt == 33071 ? 1 : wt == 33648 ? 2 : 0);
-        put8(b, mag == 9728 ? 1 : mag == 9729 ? 2 : 0);
-        put8(b, 0);
-    }
-    say("texture \"%s\": %d x %d, %s", str(get(im, "name"), ""), w, h,
-        ncol <= 256 ? (alpha ? "a palette with alpha" : "a palette") : (alpha ? "RGBA" : "RGB"));
+                    put8(&pxb, (uint32_t)(px[4 * (y * w + x) + i] - (x ? px[4 * (y * w + x - 1) + i] : 0)));
     gl_free(pal);
     stbi_image_free(px);
-    tn = ntex++;
+    key[0] = (uint8_t)w, key[1] = (uint8_t)(w >> 8), key[2] = (uint8_t)h, key[3] = (uint8_t)(h >> 8);
+    key[4] = ncol <= 256 ? 1 : 0, key[5] = (uint8_t)alpha;
+    key[6] = ncol <= 256 ? (uint8_t)ncol : 0, key[7] = ncol <= 256 ? (uint8_t)(ncol >> 8) : 0;
+
+    /* its pixels: once in this model, or once in the shared file */
+    if (lib_path) {
+        if ((k = find_tex(&lib_tex, &lib_pix, key, &pxb)) < 0) {
+            k = (int)(lib_tex.n / 24);
+            if (k > 0xfffe) die(": %s has too many textures", lib_path);
+            put32(&lib_tex, string_in(&lib_str, iname));
+            put(&lib_tex, key, 8);
+            put32(&lib_tex, (uint32_t)lib_pix.n);
+            put32(&lib_tex, (uint32_t)pxb.n);
+            put32(&lib_tex, 0);        /* wrap and filter: each model's own record says */
+            put(&lib_pix, pxb.d, pxb.n);
+            lib_added = 1;
+            texels_total += (long)w * h;
+            say("texture \"%s\": %d x %d, added to %s", iname, w, h, lib_path);
+        }
+        off = (uint32_t)k;
+    } else if ((k = find_tex(&sec[S_TEXR], &sec[S_PIX], key, &pxb)) >= 0)
+        off = rd32(sec[S_TEXR].d + 24 * (size_t)k + 12);
+    else {
+        off = (uint32_t)sec[S_PIX].n;
+        put(&sec[S_PIX], pxb.d, pxb.n);
+        texels_total += (long)w * h;
+    }
+    if ((long)w * h > 256 * 256)
+        warn("image \"%s\" is %d x %d, %d texels: over 65536, worth knowing on a floppy", iname, w, h, w * h);
+
+    smp = at(get(root, "samplers"), inum(get(t, "sampler"), -1));
+    memset(&rb, 0, sizeof rb);
+    put32(&rb, string(iname));
+    put(&rb, key, 8);
+    put32(&rb, off);
+    put32(&rb, (uint32_t)pxb.n);
+    {
+        int ws = inum(get(smp, "wrapS"), 10497), wt = inum(get(smp, "wrapT"), 10497), mag = inum(get(smp, "magFilter"), 0);
+        put8(&rb, ws == 33071 ? 1 : ws == 33648 ? 2 : 0);
+        put8(&rb, wt == 33071 ? 1 : wt == 33648 ? 2 : 0);
+        put8(&rb, mag == 9728 ? 1 : mag == 9729 ? 2 : 0);
+        put8(&rb, lib_path ? 1 : 0);
+    }
+    memcpy(rec, rb.d, 24);
+    gl_free(rb.d);
+    gl_free(pxb.d);
+
+    /* a record the same as one before is that one */
+    for (k = 0; k < ntex; k++)
+        if (!memcmp(sec[S_TEXR].d + 24 * (size_t)k, rec, 24))
+            return tex_of[ti] = k;
+    put(&sec[S_TEXR], rec, 24);
+    say("texture \"%s\": %d x %d, %s%s", iname, w, h,
+        ncol <= 256 ? (alpha ? "a palette with alpha" : "a palette") : (alpha ? "RGBA" : "RGB"), lib_path ? ", shared" : "");
+    k = ntex++;
     if (ntex > 0xfffe) die(": too many textures");
-    return tex_of[ti] = tn;
+    return tex_of[ti] = k;
 }
 
 /* ---------------------------------------------------------------- materials */
@@ -1481,6 +1680,7 @@ static int glb_main(int argc, char **argv)
 
     for (ai = 1; ai < argc; ai++) {
         if (streq(argv[ai], "-q")) quiet = 1;
+        else if (streq(argv[ai], "-t") && ai + 1 < argc) lib_path = argv[++ai];
         else if ((streq(argv[ai], "-p") || streq(argv[ai], "-u")) && ai + 1 < argc) {
             const char *a = argv[ai + 1];
             int v = 0;
@@ -1494,9 +1694,10 @@ static int glb_main(int argc, char **argv)
         else in = 0, ai = argc;
     }
     if (!in || !outp || pos_sh < 0 || pos_sh > 16 || uv_sh < 0 || uv_sh > 16) {
-        static const char use[] = "usage: glb [-q] [-p BITS] [-u BITS] IN.glb OUT.flm\n"
+        static const char use[] = "usage: glb [-q] [-p BITS] [-u BITS] [-t SHARED.flm] IN.glb OUT.flm\n"
                                   "  -p BITS  finest position step 1/2^BITS m (0 .. 16, 10 = 1 mm)\n"
-                                  "  -u BITS  finest texcoord step 1/2^BITS (0 .. 16, 12)\n";
+                                  "  -u BITS  finest texcoord step 1/2^BITS (0 .. 16, 12)\n"
+                                  "  -t FILE  textures' pixels into FILE, shared by every model made with it, each once\n";
         gl_err(use, sizeof use - 1);
         return 2;
     }
@@ -1525,7 +1726,8 @@ static int glb_main(int argc, char **argv)
                 die(": it requires %s, which I cannot read", str(at(req, i), ""));
         req = get(root, "extensionsUsed");
         for (i = 0; i < len(req); i++)
-            if (!streq(str(at(req, i), ""), "KHR_materials_unlit") && !streq(str(at(req, i), ""), "KHR_materials_emissive_strength"))
+            if (!streq(str(at(req, i), ""), "KHR_materials_unlit") && !streq(str(at(req, i), ""), "KHR_materials_emissive_strength") &&
+                !streq(str(at(req, i), ""), "OMI_physics_shape") && !streq(str(at(req, i), ""), "OMI_physics_body"))
                 drop("%s, which it uses (what it adds is left out)", str(at(req, i), ""));
         if (get(root, "cameras")) drop("its cameras (their nodes are kept)");
         if (get(get(root, "extensions"), "KHR_lights_punctual")) drop("its lights (their nodes are kept)");
@@ -1533,17 +1735,34 @@ static int glb_main(int argc, char **argv)
     load_buffers(bin, binlen);
     put8(&sec[S_STRS], 0);
 
+    nmesh_in = len(get(root, "meshes"));
+    {   /* each box shape's mesh, after the glTF's */
+        struct js *shapes = get(get(get(root, "extensions"), "OMI_physics_shape"), "shapes");
+        box_of = alloc(sizeof(int) * (size_t)(len(shapes) + 1));
+        for (i = 0, nm = nmesh_in; i < len(shapes); i++)
+            box_of[i] = streq(str(get(at(shapes, i), "type"), ""), "box") ? nm++ : -1;
+    }
     do_nodes();
     nmat_in = len(get(root, "materials"));
+    if (lib_path) lib_load();
     do_materials();
-    nm = len(get(root, "meshes"));
     if (nm > 0xfffe) die(": too many meshes");
     mo = alloc(sizeof *mo * (size_t)(nm + 1));
     for (i = 0; i < nm; i++) {
         uint32_t parts0 = (uint32_t)(sec[S_PART].n / 16);
         struct buf *b = &sec[S_MESH];
         int k;
-        do_mesh(i, &mo[i]);
+        if (i < nmesh_in)
+            do_mesh(i, &mo[i]);
+        else {
+            struct js *shapes = get(get(get(root, "extensions"), "OMI_physics_shape"), "shapes"), *sz;
+            double size[3];
+            for (k = 0; box_of[k] != i; k++)
+                ;
+            sz = get(get(at(shapes, k), "box"), "size");
+            for (k = 0; k < 3; k++) size[k] = num(at(sz, k), 1.0);
+            do_box(size, &mo[i]);
+        }
         mo[i].vfirst = (uint32_t)nvert;
         mo[i].nfirst = mo[i].has & HAS_N ? (uint32_t)nvn : 0xffffffff;
         mo[i].tfirst = mo[i].has & HAS_T ? (uint32_t)nvt : 0xffffffff;
@@ -1554,7 +1773,7 @@ static int glb_main(int argc, char **argv)
         if (mo[i].has & HAS_T) nvt += (int)mo[i].vcount;
         if (mo[i].has & HAS_C) nvc += (int)mo[i].vcount;
         if (mo[i].has & HAS_S) nvs += (int)mo[i].vcount;
-        put32(b, string(str(get(at(get(root, "meshes"), i), "name"), "")));
+        put32(b, i < nmesh_in ? string(str(get(at(get(root, "meshes"), i), "name"), "")) : string("box"));
         put16(b, parts0);
         put16(b, (uint32_t)(sec[S_PART].n / 16) - parts0);
         put32(b, mo[i].vfirst);
@@ -1586,6 +1805,8 @@ static int glb_main(int argc, char **argv)
             put(&file, sec[i].d, sec[i].n);
     if (!gl_write(outp, file.d, file.n))
         die(": cannot write %s", outp);
+    if (lib_path)
+        lib_save();
 
     say("%s: %d nodes, %d meshes, %z parts, %d materials, %d textures, %d animations, %d skins", in, nnodes, nm,
         sec[S_PART].n / 16, len(get(root, "materials")), ntex, len(get(root, "animations")), len(get(root, "skins")));

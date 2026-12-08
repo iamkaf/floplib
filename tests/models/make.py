@@ -7,7 +7,11 @@
 # used four times), textured.glb (a PNG livery, a JPEG roof and a
 # roughness map the importer drops), painted.glb (vertex colours),
 # animated.glb (the wheels spin, the body bobs, the lights blink: linear,
-# cubic and step keys) and skinned.glb (an aerial bent by two bones).
+# cubic and step keys), skinned.glb (an aerial bent by two bones), and
+# kit-body.glb and kit-wheel.glb, two parts of a kit sharing one atlas:
+# socket_* empties, a cutout card, a texture used twice, colliders
+# (OMI_physics_shape and OMI_physics_body, written into the JSON after
+# Blender, which has no exporter for them).
 import bpy, bmesh, math, os, sys
 
 out = sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else "."
@@ -44,8 +48,8 @@ def texture(m, img, socket="Base Color", noncolor=False):
     m.node_tree.links.new(t.outputs["Color"], p.inputs[socket])
 
 
-def image(name, w, h, paint, fmt):
-    img = bpy.data.images.new(name, w, h)
+def image(name, w, h, paint, fmt, alpha=False):
+    img = bpy.data.images.new(name, w, h, alpha=alpha)
     px = []
     for y in range(h):
         for x in range(w):
@@ -303,6 +307,110 @@ for f, a in ((1, 0.0), (13, 0.5), (25, 0.0)):
 bpy.ops.object.mode_set(mode="OBJECT")
 rig.animation_data.action.name = "sway"
 export("skinned.glb", export_animations=True, export_force_sampling=False, export_skins=True)
+
+# ---------------------------------------------------------------- kit-body.glb, kit-wheel.glb
+import json, struct
+
+
+def atlas_px(x, y):   # 32 x 16: four opaque blocks on the left; a diamond on clear on the right
+    if x < 16:
+        return [[0.8, 0.1, 0.1, 1], [0.95, 0.95, 0.9, 1], [0.1, 0.2, 0.7, 1], [0.1, 0.1, 0.1, 1]][(x >> 3) + 2 * (y >> 3)]
+    d = abs(x - 23.5) + abs(y - 7.5)
+    return [1.0, 0.8, 0.1, 1] if d < 5 else [0.2, 0.2, 0.2, 1] if d < 7 else [0, 0, 0, 0]
+
+
+def uv_all(me, u0, u1):
+    """box_uvs squeezed into u0 .. u1 of the atlas"""
+    box_uvs(me)
+    for d in me.uv_layers[0].data:
+        d.uv = (u0 + d.uv[0] * (u1 - u0), d.uv[1])
+
+
+def kit_material(name, img, alpha=False):
+    m = material(name, (1, 1, 1, 1), rough=1.0)
+    t = m.node_tree.nodes.new("ShaderNodeTexImage")
+    t.image = img
+    t.interpolation = "Closest"
+    p = m.node_tree.nodes["Principled BSDF"]
+    m.node_tree.links.new(t.outputs["Color"], p.inputs["Base Color"])
+    if alpha:
+        m.node_tree.links.new(t.outputs["Alpha"], p.inputs["Alpha"])
+    m.use_backface_culling = False
+    return m
+
+
+def patch(name, fix):
+    """the .glb's JSON, changed by fix(json), written back"""
+    path = os.path.join(out, name)
+    b = open(path, "rb").read()
+    jl = struct.unpack_from("<I", b, 12)[0]
+    j = json.loads(b[20:20 + jl])
+    rest = b[20 + jl:]
+    fix(j)
+    js = json.dumps(j, separators=(",", ":")).encode()
+    js += b" " * (-len(js) % 4)
+    open(path, "wb").write(b"glTF" + struct.pack("<II", 2, 20 + len(js) + len(rest)) + struct.pack("<I", len(js)) + b"JSON" + js + rest)
+
+
+def physics(j, shapes, bodies):
+    j.setdefault("extensionsUsed", []).extend(["OMI_physics_shape", "OMI_physics_body"])
+    j.setdefault("extensions", {})["OMI_physics_shape"] = {"shapes": shapes}
+    for name, body, t in bodies:
+        j["nodes"].append({"name": name, "translation": t, "extensions": {"OMI_physics_body": body}})
+        j["scenes"][0]["nodes"].append(len(j["nodes"]) - 1)
+
+
+fresh()
+atlas = image("kit atlas", 32, 16, atlas_px, "PNG", alpha=True)
+paint, trim, card = kit_material("kit paint", atlas), kit_material("kit trim", atlas), kit_material("kit card", atlas, alpha=True)
+me = body_mesh([paint, trim])
+uv_all(me, 0.0, 0.5)
+root = obj("kit body", me)
+cm = bpy.data.meshes.new("card")
+cm.materials.append(card)
+bm = bmesh.new()
+vs = [bm.verts.new(v) for v in ((-0.4, 0.2, 1.25), (0.4, 0.2, 1.25), (0.4, 0.2, 1.65), (-0.4, 0.2, 1.65))]
+bm.faces.new(vs)
+bm.to_mesh(cm)
+bm.free()
+uv = cm.uv_layers.new(name="UVMap")
+for li, (u, v) in enumerate(((0.5, 0.0), (1.0, 0.0), (1.0, 1.0), (0.5, 1.0))):
+    uv.data[li].uv = (u, v)
+obj("kit card", cm, root)
+for name, x, y, turn in (("socket_wheel_FL", 0.85, -1.3, math.pi), ("socket_wheel_FR", -0.85, -1.3, 0.0),
+                         ("socket_roof", 0.0, 0.3, 0.0)):
+    e = obj(name, None, root, (x, y, 0.34 if "wheel" in name else 1.25))
+    e.rotation_euler = (0, 0, turn)
+export("kit-body.glb", export_animations=False, export_image_format="AUTO")
+
+
+def fix_body(j):
+    mats = {m["name"]: m for m in j["materials"]}
+    c = mats["kit card"]
+    c["alphaMode"], c["alphaCutoff"], c["doubleSided"] = "MASK", 0.5, True
+    src = j["textures"][c["pbrMetallicRoughness"]["baseColorTexture"]["index"]]
+    j["samplers"].append({"magFilter": 9728, "minFilter": 9728, "wrapS": 33071, "wrapT": 33071})
+    j["textures"].append({"source": src["source"], "sampler": len(j["samplers"]) - 1})   # the same pixels, clamped
+    c["pbrMetallicRoughness"]["baseColorTexture"]["index"] = len(j["textures"]) - 1
+    t = mats["kit trim"]["pbrMetallicRoughness"]["baseColorTexture"]
+    j["textures"].append(dict(j["textures"][t["index"]]))                                # the same texture again
+    t["index"] = len(j["textures"]) - 1
+    body = next(i for i, m in enumerate(j["meshes"]) if m["name"] == "body")
+    physics(j, [{"type": "convex", "convex": {"mesh": body}}, {"type": "box", "box": {"size": [0.6, 0.4, 0.8]}}],
+            [("Collision", {"motion": {"type": "static"}, "collider": {"shape": 0}}, [0, 0, 0]),
+             ("Pit trigger", {"trigger": {"shape": 1}}, [0, 0.2, 2.5])])
+
+
+patch("kit-body.glb", fix_body)
+
+fresh()
+atlas = image("kit atlas", 32, 16, atlas_px, "PNG", alpha=True)
+w = wheel_mesh(kit_material("kit tyre", atlas), kit_material("kit rim", atlas))
+uv_all(w, 0.0, 0.5)
+obj("kit wheel", w)
+export("kit-wheel.glb", export_animations=False, export_image_format="AUTO")
+patch("kit-wheel.glb", lambda j: physics(j, [{"type": "box", "box": {"size": [0.25, 0.68, 0.68]}}],
+                                         [("Collision", {"motion": {"type": "kinematic"}, "collider": {"shape": 0}}, [0, 0, 0])]))
 
 import shutil
 shutil.rmtree(tmp, ignore_errors=True)
