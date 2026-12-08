@@ -9,7 +9,7 @@ The SDK for making whole games that ship on one 1.44 MB floppy disk and run nati
 
 A game is a freestanding C core that never calls the OS: each tick it takes the player's input and gives back one picture and one slice of sound, the same every time for the same inputs. floplib gives it the thin shells that own the window, the sound and the pads on each system, and the tools that pack, check, replay and put the game on a disk.
 
-It is being drawn out of [Pinion](https://github.com/iamkaf/pinion), an open-world RPG on a floppy, for [Racing Stars](https://github.com/iamkaf/racing-stars), a 3D racing game. So far it holds the contract, the shells and the data file's packer.
+It is being drawn out of [Pinion](https://github.com/iamkaf/pinion), an open-world RPG on a floppy, for [Racing Stars](https://github.com/iamkaf/racing-stars), a 3D racing game. So far it holds the contract, the shells, the data file's packer and the renderer.
 
 ## What is here
 
@@ -18,7 +18,8 @@ It is being drawn out of [Pinion](https://github.com/iamkaf/pinion), an open-wor
 | `floplib.h` | the contract between a core and a shell, all of it: read it first |
 | `linux/` | the Linux shell: a static x86-64 program with no C library, X11 and PulseAudio spoken by hand, evdev pads and a DualSense through hidraw; its build and packer |
 | `windows/` | the Windows shell: Win32, waveOut, XInput, a DualSense through HID and another Sony pad through winmm, cross-built on Linux with clang and lld-link; its build and packer |
-| `base/` | `rt.c`, the four functions compilers call; `data.c`, a core's sections of the data file; `image.c`, a core loaded from the data file; `card.c`, the picture shown while the data file is read; `keys.h`, the shells' key tables; `ds5.c`, the DualSense's state and `flop_feel` in its reports, which both shells include |
+| `render/` | the software 3D renderer: convex polygons clipped and rasterized into one depth buffer, lit by a sun and fogged (`draw.c`); the view (`view.c`); the frame and its dithered finish (`frame.c`); generated textures (`tex.c`); the ground as a clipmap (`terrain.c`); the sky (`sky.c`); every shadow by one light (`shadow.c`, `cast.c`); Pixzip's picture reader (`pixzip.c`). A game says what it is to draw in its own `render-game.h` (`render/game.h` says what) |
+| `base/` | `rt.c`, the four functions compilers call; `fix.c`, the fixed-point maths; `sse.h`, SSE2 on any machine; `data.c`, a core's sections of the data file; `image.c`, a core loaded from the data file; `card.c`, the picture shown while the data file is read; `keys.h`, the shells' key tables; `ds5.c`, the DualSense's state and `flop_feel` in its reports, which both shells include |
 | `pack/` | the data file's packer (`pack`, `datafile.py`, which says the format), the core's image packed into its section (`image`, `image.ld`, `core.py`) and the card's section (`card.py`) |
 | `heddle/` | the code filter and LZMA codec that pack the executables and the core, Python and C ([iamkaf/heddle](https://github.com/iamkaf/heddle), pinned in `heddle/heddle.sha256`) |
 | `ds5/` | the DualSense's protocol in freestanding C, from [iamkaf/ds5-native](https://github.com/iamkaf/ds5-native), pinned in `ds5/ds5.sha256` (`ds5/pin` copies it again) |

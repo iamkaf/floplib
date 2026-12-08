@@ -1,0 +1,1296 @@
+/* draw.c: clip, project and fill polygons (draw.h), with texture near
+   the eye (tex.h). */
+
+/* At -O2, by gcc, not a core's -Os: every polygon of
+   every drawn tick passes here, and under -Os gcc's code ran 17% longer in
+   dr_poly_any than clang's in the town; at -O2 it is faster than both
+   (27 Nov). Clang, which compiles the core for
+   the checks' second opinion and the web, does not read it. */
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("O2")
+#endif
+
+#include "game.h"
+#include "../base/sse.h"
+#include "draw.h"
+#include "frame.h"
+#include "place.h"
+#include "tex.h"
+#include "shadow.h"
+
+static int32_t sun[3];                 /* towards the sun, Q14, unit length */
+static int32_t cast[3];                /* towards the light every shadow is cast from (shadow.h), Q14 */
+static int32_t far;
+static uint32_t lit_frame = 1;         /* dr_light's: which frame its kept lights are of */
+static int flat;                       /* a city's finish (frame.h's look.flat) */
+static int32_t pave_step(int ramp);
+static int32_t pave_tab[FR_RAMPS];     /* pave_step of each ramp, this frame */
+int32_t dr_sun, dr_s;
+int dr_decal;
+int dr_soft;
+int dr_lay;
+int dr_both;
+uint8_t *dr_mark;
+uint8_t dr_markv = 1;
+int32_t dr_box[4];
+const int32_t *dr_hide;
+uint16_t dr_dirty[(FR_W / 8) * (FR_H / 8)];
+uint8_t dr_seen[(FR_W / 8) * (FR_H / 8)];
+int dr_ndirty;
+int32_t (*dr_lamp)(int32_t x, int32_t y, int32_t z, int32_t l);
+int32_t dr_nw[3];
+int32_t dr_nat[3];
+int dr_nflat;
+uint32_t dr_npoly;
+int dr_nown;
+
+/* Row y from x to xe, written: its tiles listed (draw.h). */
+static void dirty(int y, int x, int xe)
+{
+    int t = (y >> 3) * (FR_W / 8) + (x >> 3), e = (y >> 3) * (FR_W / 8) + ((xe - 1) >> 3);
+
+    for (; t <= e; t++)
+        if (!dr_seen[t]) {
+            dr_seen[t] = 1;
+            dr_dirty[dr_ndirty++] = (uint16_t)t;
+        }
+}
+
+/* This frame's view, for texture: what turns a point in the eye's frame
+   back into the world. */
+static struct view vw;
+static int seen;                       /* tex_view was called this frame */
+static i64 ky, kp;                     /* sy22^2 + cy22^2 and sp22^2 + cp22^2, Q44, over 2^22: one, nearly, Q22 */
+
+void tex_view(const struct view *v)
+{
+    vw = *v;
+    ky = ((i64)v->sy22 * v->sy22 + (i64)v->cy22 * v->cy22) >> 22;
+    kp = ((i64)v->sp22 * v->sp22 + (i64)v->cp22 * v->cp22) >> 22;
+    seen = 1;
+}
+
+/* vw_cam backwards: from the eye's frame to the world, less the eye. The
+   sines are within 0.002 of the truth, so each turn is divided by its own
+   scale; otherwise texture would slide across a wall as the view turns.
+   By vw_cam's own sines, Q22: by Q14's, rounded otherwise every frame of
+   a slow turn, the ground's pattern slid to and fro under the eye. */
+static void unturn(i64 r, i64 u, i64 a, i64 w[3])
+{
+    i64 h;
+
+    if (vw.zoom != 256) {              /* the view narrowed, or widened: its right and up back to the world's */
+        r = r * 256 / vw.zoom;
+        u = u * 256 / vw.zoom;
+    }
+    h = (a * vw.cp22 - u * vw.sp22) / kp;
+
+    w[1] = (u * vw.cp22 + a * vw.sp22) / kp;
+    w[0] = (r * vw.cy22 + h * vw.sy22) / ky;
+    w[2] = (h * vw.cy22 - r * vw.sy22) / ky;
+}
+
+void dr_begin(void)
+{
+    int32_t c = fx_cos((uint32_t)place->sun_up);
+
+    sun[0] = (int32_t)((i64)fx_sin(place->sun_yaw) * c >> 14);
+    sun[1] = fx_sin((uint32_t)place->sun_up);
+    sun[2] = (int32_t)((i64)fx_cos(place->sun_yaw) * c >> 14);
+    far = place->far;
+    flat = place->look.flat;
+    {                                  /* the paving's step, each ramp's, for the frame (pave_step) */
+        int r;
+        for (r = 0; r < FR_RAMPS; r++)
+            pave_tab[r] = pave_step(r);
+    }
+    lit_frame++;                       /* the light may be another: no face's is kept (dr_light) */
+    seen = 0;
+    dr_s = -1;
+    dr_sun = DR_SOME;
+    sh_dir(cast);
+    sh_on = 0;                         /* the world's drawing sets it after (sh_begin) */
+}
+
+/* A face's light is its normal's and the place's, and a street's faces
+   have a few normals between them (a city's boxes, a stair's treads): the
+   last asked are kept for the frame, by the normal as given, each with
+   the light's share it left in dr_sun. dr_begin forgets them. */
+#define LIT 64
+static struct { i64 n[3]; int32_t l, sun; uint32_t frame; } lit_kept[LIT];
+static int32_t light(i64 nx, i64 ny, i64 nz);
+
+int32_t dr_light(i64 nx, i64 ny, i64 nz)
+{
+    uint32_t h = ((uint32_t)nx * 0x9e3779b1u ^ (uint32_t)ny * 0x85ebca6bu ^ (uint32_t)nz * 0xc2b2ae35u) >> 26;
+
+    _Static_assert(LIT == 1 << 6, "h is six bits");
+    if (RD_INDOORS)                    /* indoors the game lights it (game.h) */
+        return 128;
+    if (lit_kept[h].frame != lit_frame || lit_kept[h].n[0] != nx || lit_kept[h].n[1] != ny || lit_kept[h].n[2] != nz) {
+        lit_kept[h].n[0] = nx;
+        lit_kept[h].n[1] = ny;
+        lit_kept[h].n[2] = nz;
+        lit_kept[h].frame = lit_frame;
+        lit_kept[h].l = light(nx, ny, nz);
+        lit_kept[h].sun = dr_sun;
+    }
+    dr_sun = lit_kept[h].sun;
+    return lit_kept[h].l;
+}
+
+static int32_t light(i64 nx, i64 ny, i64 nz)
+{
+    i64 d, len, m = nx < 0 ? -nx : nx;
+
+    /* Each halved until none passes 30000, as dividing by two that many
+       times does: a face's normal can be 2^40, and halving it a step at
+       a time was most of what lighting it cost. */
+    m = ny > m ? ny : -ny > m ? -ny : m;
+    m = nz > m ? nz : -nz > m ? -nz : m;
+    if (m > 30000) {
+        int k = 49 - __builtin_clzll((uint64_t)m);   /* m >> k is 2^14 .. 2^15 - 1 */
+        k += m >> k > 30000;
+        nx = nx < 0 ? -(-nx >> k) : nx >> k;
+        ny = ny < 0 ? -(-ny >> k) : ny >> k;
+        nz = nz < 0 ? -(-nz >> k) : nz >> k;
+    }
+    if (flat) {
+        /* A city's hard light: out of the sun a face takes its level
+           from the sky alone, 0 facing down, 64 a wall, 128 facing up; the
+           sun adds 191 to a face turned well towards it and 128 to one
+           turned partly away, so a lit side is one of two flat tones, and
+           less only where it grazes. */
+        i64 sky, sn;
+        len = fx_len(nx, ny, nz);
+        dr_sun = 0;
+        if (!len)
+            return place->shade;
+        sky = place->shade * (len + ny) / (2 * len);
+        d = (nx * sun[0] + ny * sun[1] + nz * sun[2]) / len;
+        sn = d <= 0 ? 0 : d >= 7000 ? 191 : d >= 2000 ? 128 : d * 128 / 2000;
+        sn = sky + sn > 255 ? 255 - sky : sn;
+        dr_sun = (int32_t)sn;
+        return (int32_t)(sky + sn);
+    }
+    len = fx_sqrt((uint64_t)(nx * nx + ny * ny + nz * nz));
+    if (!len)
+        return place->shade;
+    /* The sky lights what faces up: a wall gets half the shade a field
+       does, a ceiling none. The sun adds by Lambert's law. */
+    d = (nx * sun[0] + ny * sun[1] + nz * sun[2]) / len;    /* Q14 */
+    d = d < 0 ? 0 : d;
+    {
+        /* the share a shadow takes (shadow.h): what the light gives a
+           face, as it would from the height every shadow is cast from */
+        i64 sky = place->shade * (len + ny) / (2 * len), c = (nx * cast[0] + ny * cast[1] + nz * cast[2]) / len;
+        i64 l = sky + (d * (255 - place->shade) >> 14);
+        c = c < 0 ? 0 : c * (255 - place->shade) >> 14;
+        c = c > l ? l : c;
+        dr_sun = (int32_t)(c > 253 ? 253 : c);
+        return (int32_t)l;
+    }
+}
+
+/* Fog by the square of the distance: what is near stays clear, and each
+   range farther off is fogged more than the one before it, so that they
+   stand apart. */
+int32_t dr_fog(struct cam c)
+{
+    i64 d = fx_len_inline(c.r, c.u, c.a), t = RD_INDOORS ? 0 : d * 255 / far;
+
+    if (RD_INDOORS)
+        return 0;
+    /* The finish: haze, half at place->haze, so that what is far is paler
+       than what is near. */
+    if (flat)
+        return (int32_t)(d * 255 / (d + place->haze));
+    return t > 255 ? 255 : (int32_t)(t * t / 255);
+}
+
+/* Where a corner lands on the picture: SUB bits under a pixel. In 16ths
+   (Q4), a corner rounded afresh every frame of a slow turn, and with it
+   the planes of depth, light and texture drawn through it, which moved
+   to and fro by up to a 32nd of a pixel: an edge, or a paving's joint
+   running along the turn, that lay at a pixel's centre went over, back
+   and over again, frame after frame (a city's blinks). In 256ths
+   (Q8) it is sixteen times less. */
+#define SUB  8
+#define ONE  (1 << SUB)
+#define HALF (1 << (SUB - 1))
+#define TO16 (65536 / ONE)             /* from SUB bits to Q16 */
+
+/* A projected corner: SUB pixels, inverse depth (fr_z's), light and fog
+   in Q16, and texture coordinates, in 1/256 texel, times the inverse
+   depth over 256, so that they stay straight in perspective. */
+struct sv { int32_t x, y, z, l, f; i64 s, t; };
+
+/* A textured polygon: its material's tile, and what picks a texel's
+   level of detail. */
+struct tp {
+    const uint8_t *tile;
+    int32_t contrast;
+    int32_t lod;                       /* Q8, doubled: see texture() */
+    int32_t lal;                       /* Q8: texels a pixel along the slope, less 2 lg8(depth) */
+    int32_t joint;                     /* Q2: log2 of a joint's width in texels, in the finish */
+    int32_t gone;                      /* Q2: log2 of the texels the eye travels this tick (tex.h's tex_travel);
+                                          far below any level where it stands */
+    int32_t step;                      /* the finish: a step of its ramp, which a lighter stone stands above
+                                          the paving (pave_step) */
+    uint32_t ou, ov;                   /* where its texture's coordinates start, a whole tile under its first
+                                          corner: added back, a stone's name (span's piece) is the world's, mod
+                                          2^32. Without, it was the corner's: a turn that took the corner, cut at
+                                          the picture's edge, over a tile's edge renamed every stone of the face,
+                                          and a fifth of them went up a step or down, frame by frame (a city's
+                                          blinks and steady walk) */
+    uint32_t eu, ev;                   /* the eye in the same coordinates, */
+    int32_t dd, sh;                    /* and its distance from the face, Q12 metres; 2^sh texels a metre */
+};
+
+/* log2, in Q2, of x, from its top three bits. Below 4 it has fewer, and
+   is still answered (0 as 1 is): a span asks it of a depth that has
+   wrapped (tri's z), which may be any number at all. */
+static int32_t lg4(uint32_t x)
+{
+    int k = 31 - __builtin_clz(x | 1);
+
+    return k * 4 + (int32_t)((k < 2 ? x << (2 - k) : x >> (k - 2)) & 3);
+}
+
+/* The same in Q8, from its top nine bits, straight between powers of
+   two. What a span decides by its depth (its level of detail, how far a
+   joint has thinned) moved in quarter octaves of lg4's: the depth under
+   a span that crossed one, as a step or a slow turn carries it, changed
+   a whole span at once, or a fifth of a floor's stones together (the
+   city's steady walk and blinks); by lg8 each span and stone crosses
+   at its own depth. */
+static int32_t lg8(uint32_t x)
+{
+    int k = 31 - __builtin_clz(x | 1);
+
+    return k * 256 + (int32_t)((k < 8 ? x << (8 - k) : x >> (k - 8)) & 255);
+}
+
+/* How far a stone of the finish's paving has thinned (span's thin, Q8),
+   by its own distance from the eye: the piece of 64 texels whose corner
+   is (pu, pv), in the face's coordinates (1/256 texel, from tp->ou, ov).
+   By the span's, a stone metres long was cut along a row of the picture
+   where its share ran out, a line across the floor (a check of floors,
+   the steel garden); by its own, it goes whole, and its edges are its own.
+   For the far tone of a stone, past its joints; a pale stone's step goes
+   by spans, which by stones flickered as the eye walked (an
+   avenue: 157 a frame, where by spans 130). */
+static int32_t piece_thin(const struct tp *tp, uint32_t pu, uint32_t pv)
+{
+    i64 du = (int32_t)(pu + 0x2000u - tp->eu), dv = (int32_t)(pv + 0x2000u - tp->ev);
+    i64 d = (i64)fx_sqrt((uint64_t)(du * du + dv * dv)) * 16 >> tp->sh;   /* Q12 metres along the face */
+
+    d = fx_len(d, tp->dd, 0);
+    return 2 * lg8((uint32_t)(d > 1 ? (d < 0x7fffffff ? d : 0x7fffffff) : 1)) + tp->lal;
+}
+
+/* Where each level of detail starts in a tile. */
+static const uint16_t mip[TX_MIPS] = {
+    TX_MIP(0), TX_MIP(1), TX_MIP(2), TX_MIP(3), TX_MIP(4), TX_MIP(5), TX_MIP(6), TX_MIP(7),
+};
+_Static_assert(TX_MIPS == 8, "one start for each level of detail");
+
+/* The picture's ordered pattern (frame.c's): its entries 8 .. 15 are every
+   other pixel, a chequer, which is how a joint is drawn; fewer of them, a
+   joint fading. */
+static const uint8_t bayer4[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+
+/* In the finish a joint darkens its stone by one entry of the ramp (a
+   ramp of it is five, 64 levels apart), whatever the light on it: past
+   this darkening a texel is a joint. Fainter, a joint would show in the
+   light and vanish in the shade, and stop at a line across the floor
+   where the light crosses a level (a road's). */
+#define JOINT_DARK 24
+
+/* In the finish a stone paler than the paving round it (its texel this
+   much over the paving's) is drawn a whole step of the ramp above it (a
+   stone nearer the paving's tone by its own few levels, as ever), and
+   the paving itself a step below its light (dr_poly's pave_step), so that
+   there is a step above it to be drawn in. A stone a little paler was a
+   level or two over its paving and showed only where the light put the
+   paving just under a step: in a shadow, and not in full light, where
+   the paving was the ramp's last step already, and the tiles stopped at
+   the shadow's edge (Kaf, K-1020: "Isn't this transition on the path
+   kinda awkward?"). */
+#define STONE_PALE 12
+
+/* The finish's joints end where one is about a pixel wide along the slope
+   (Q2 log2 of texels a pixel: tp->joint, the joint's own width); any
+   thinner falls between rows and crawls (K-0397). They thin away over the
+   octave and a half before it, and each stone's tone over the two after. */
+
+/* A span of a row from x to xe, textured: exact every SPAN pixels, and
+   straight between, which the eye cannot tell from exact (the art-texture study).
+   z, l and f step by d3[0 .. 2] a pixel; s and t, the texture coordinates
+   times the inverse depth, by ds and dt. z, l and f wrap, as tri's do. */
+#define SPAN 8
+
+/* A depth in Q16, as a laid face's row carries it (tri's), as the depth
+   buffer keeps it: its whole part, wrapped to 32 bits. */
+#define ZI(z) ((int32_t)(uint32_t)((uint64_t)(z) >> 16))
+
+static void span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int xe, int y, uint32_t base,
+                 uint32_t z, uint32_t l, uint32_t f, i64 s, i64 t, const int32_t *d3, i64 ds, i64 dt, i64 zq, i64 zqx)
+{
+    /* s and t wrap: only their place in the tile counts, and a wall
+       kilometres long passes 64 bits. */
+    uint64_t S = (uint64_t)s, T = (uint64_t)t;
+    /* The texture's depth at each span's end from zq, the depth in Q16 and
+       zqx its step: z steps by the nearest whole a pixel, which along a
+       row strays by up to half a unit a pixel, a different way each frame
+       of a slow turn, and the texture with it (a city's blinks). */
+    int32_t a = (int32_t)(FR_ZK / ((int32_t)(zq >> 16) > 0 ? (int32_t)(zq >> 16) : 1));
+    uint32_t u = (uint32_t)(S * (uint64_t)a >> 30), v = (uint32_t)(T * (uint64_t)a >> 30);   /* only their low bits are read */
+    uint32_t dz = (uint32_t)d3[0], dl = (uint32_t)d3[1], df = (uint32_t)d3[2];   /* kept apart from what is written */
+    int behind = 0;                    /* the pieces before were passed over: a, u and v to work out again */
+
+    while (x < xe) {
+        int n = xe - x < SPAN ? xe - x : SPAN, k;
+        /* A piece wholly behind what is drawn writes nothing: passed
+           over before its texture is worked out (the ground behind the
+           city's buildings, 1.6 M of the day's turn on the high field),
+           and a, u and v worked out again where drawing starts, as the
+           piece before it would have left them. */
+        for (k = 0; k < n && (int32_t)(z + dz * (uint32_t)k) <= zb[x + k]; k++)
+            ;
+        if (k == n) {
+            x += n;
+            z += dz * (uint32_t)n;
+            l += dl * (uint32_t)n;
+            f += df * (uint32_t)n;
+            S += (uint64_t)ds * (uint64_t)n;
+            T += (uint64_t)dt * (uint64_t)n;
+            zq += zqx * n;             /* the texture's depth too */
+            behind = 1;
+            continue;
+        }
+        if (behind) {
+            int32_t z0 = zq >> 16 < 1 << 12 ? 1 << 12 : zq >> 16 > 0x7fffffff ? 0x7fffffff : (int32_t)(zq >> 16);
+            a = (int32_t)(FR_ZK / z0);
+            u = (uint32_t)(S * (uint64_t)a >> 30);
+            v = (uint32_t)(T * (uint64_t)a >> 30);
+            behind = 0;
+        }
+        /* The span's end lies up to half a pixel past the triangle, so
+           its depth may run past what any corner has: keep it within 16 km. */
+        i64 zq1 = zq + zqx * n;
+        int32_t z1 = zq1 >> 16 < 1 << 12 ? 1 << 12 : zq1 >> 16 > 0x7fffffff ? 0x7fffffff : (int32_t)(zq1 >> 16);
+        int32_t a1 = (int32_t)(FR_ZK / z1), mid = (a + a1) >> 1;
+        uint32_t u1 = (uint32_t)((S + (uint64_t)ds * (uint64_t)n) * (uint64_t)a1 >> 30);
+        uint32_t v1 = (uint32_t)((T + (uint64_t)dt * (uint64_t)n) * (uint64_t)a1 >> 30);
+        int32_t du = (int32_t)(u1 - u) / n, dv = (int32_t)(v1 - v) / n, lod, lod8, amp, fine, m, sh, r, w, keep, tone, jd = 8;
+        int32_t pale = tp->step ? STONE_PALE : 1 << 30;   /* no paving a step down, no stone a step up */
+        const uint8_t *tex;
+
+        /* The level of detail whose texel fills about a pixel, in Q8 (lod8)
+           and Q2, and the strength: full to TX_NEAR, none at TX_FAR. */
+        lod8 = (3 * lg8((uint32_t)mid) + tp->lod) >> 1;
+        lod = lod8 >> 6;
+        /* Grain, where a texel spans more than two pixels: half strength
+           by the time it spans four. */
+        fine = lod > -4 || flat ? 0 : lod < -8 ? 128 : (-4 - lod) * 32;   /* the finish has none */
+        lod8 = lod8 < 0 ? 0 : lod8 > 256 * TX_LOG ? 256 * TX_LOG : lod8;
+        amp = mid < TX_NEAR ? 256 : mid >= TX_FAR ? 0 : (TX_FAR - mid) * (256 * 256 / ((TX_FAR - TX_NEAR) >> 8)) >> 16;
+        /* The finish: a joint that falls between rows of pixels breaks
+           into dashes that pop as the eye walks (an arrival; Kaf
+           on K-0397, the landing's floor), and a fainter one is no joint
+           at all, every level being its nearest entry. So as a joint
+           (two texels) thins from three pixels along the slope to far
+           under one, the floor keeps its pattern piece by piece, each
+           sixteen texels of it at a distance of its own, as a dither
+           anchored in the world that does not crawl: the pattern thins
+           away over six doublings of distance, and never stops at a line (Kaf, K-0605: "The floor tiles are only
+           rendered under me?"). */
+        keep = 256;
+        tone = 256;
+        if (flat) {                    /* full strength to TX_FAR: a weaker texture is no texture here until it
+                                          snaps off; by then the smaller copies have taken it to its mean */
+            int32_t thin = 2 * lg8((uint32_t)mid) + tp->lal;   /* Q8 */
+            int32_t end = tp->joint * 64;
+            /* how many pixels a joint travels this tick, along the slope, Q2 log2 (gone is half a
+               joint's measure: a tick's travel in texels, doubled) */
+            int32_t fast = (tp->gone - 4) * 64 - thin;
+            /* the paving a step below its light (tp->step) over two and a quarter doublings of
+               distance: over one and a half, its joints, shown by the step, ended in a few metres,
+               a line (a check of floors) */
+            keep = tp->step ? (thin <= end - 9 * 64 ? 256 : thin >= end ? 0 : (end - thin) * 256 / (9 * 64))
+                            : (thin <= end - 6 * 64 ? 256 : thin >= end ? 0 : (end - thin) * 256 / (6 * 64));
+            tone = thin <= end ? 256 : thin >= end + 8 * 64 ? 0 : (end + 8 * 64 - thin) / 2;
+            /* A joint the eye passes faster than its own width a tick,
+               where that is more than a pixel, is drawn on fewer of its
+               pixels, as a blur would leave it: every fourth pixel, not
+               every other, and the stones' tones kept. A sprint covers
+               two thirds of a joint a tick and leaves it whole. Taken
+               away at half its width a tick, the paving under a sprint
+               was one flat white (Kaf, K-1019: "I can't see the tiles
+               here if I'm sprinting, which makes this visual kinda
+               harsh"). */
+            if (tp->gone >= tp->joint + 4 && fast > 0)
+                jd = 4;
+            amp = amp && tone ? 256 : 0;
+        }
+        amp *= tp->contrast;
+        /* The level of detail is the span's, nudged by the pattern so
+           that between two levels each takes its share of spans: the
+           ordered pattern's sixteen, so that as the depth under a row
+           moves a little, a span here and there changes, not every other
+           one along it at once (in quarters of a level, by a 2 x 2) */
+        m = (lod8 + bayer4[(y & 3) * 4 + (x / SPAN & 3)] * 12 + 6) >> 8;
+        m = m > TX_LOG ? TX_LOG : m;
+        sh = 8 + m;
+        r = TX_LOG - m;
+        w = (1 << r) - 1;
+        tex = tp->tile + mip[m];
+        if (!amp)                      /* faded out: the surface's own tone, no texel read */
+            for (k = 0; k < n; k++, x++, z += dz, l += dl, f += df, u += (uint32_t)du, v += (uint32_t)dv) {
+                if ((int32_t)z <= zb[x])
+                    continue;
+                zb[x] = (int32_t)z;
+                g[x] = base | (l >> 16 & 255) << 8 | (uint32_t)(f >> 16 & 255) << 16;
+            }
+        else if (fine)
+            for (k = 0; k < n; k++, x++, z += dz, l += dl, f += df, u += (uint32_t)du, v += (uint32_t)dv) {
+                int32_t lv, c;
+                if ((int32_t)z <= zb[x])
+                    continue;
+                zb[x] = (int32_t)z;
+                lv = (int32_t)(l >> 16 & 255);
+                c = tex[((v >> sh & w) << r) + (u >> sh & w)] - 128;
+                c += (tx_tile[TX_GRAIN][(v >> 5 & (TX_SIZE - 1)) << TX_LOG | (u >> 5 & (TX_SIZE - 1))] - 128) * fine >> 8;
+                lv += (c * amp >> 16) * (lv + 64) >> 8;
+                lv = lv < 0 ? 0 : lv > 255 ? 255 : lv;
+                g[x] = base | (uint32_t)lv << 8 | (uint32_t)(f >> 16 & 255) << 16;
+            }
+        else if (keep < 256) {         /* the finish thinning: a joint fades out whole, the pixels it darkens fewer
+                                          by the picture's ordered pattern as it thins towards a pixel wide, from
+                                          every other one to none, so that its tone closes on the slab's all along
+                                          it; kept or dropped by pieces, it was dots that came and went as the eye
+                                          walked (a town's middle distance). Past it, each stone's own tone from
+                                          the copy three smaller, which nothing thin is left in to crawl, itself
+                                          thinning away by larger pieces. */
+            int mb = m + 3 > TX_LOG ? TX_LOG : m + 3, shb = 8 + mb, rb = TX_LOG - mb, wb = (1 << rb) - 1;
+            const uint8_t *texb = tp->tile + mip[mb];
+            const uint8_t *by = bayer4 + (y & 3) * 4;
+            uint32_t wast = 0xffffffffu, most = 8 + (uint32_t)keep * (uint32_t)jd / 256;   /* of the pattern's 16, 8 .. 15 are every other pixel */
+            int toned = 0, hv = 0;
+            for (k = 0; k < n; k++, x++, z += dz, l += dl, f += df, u += (uint32_t)du, v += (uint32_t)dv) {
+                int32_t lv, c = 0;
+                uint32_t piece;
+                if ((int32_t)z <= zb[x])
+                    continue;
+                zb[x] = (int32_t)z;
+                lv = (int32_t)(l >> 16 & 255);
+                if (keep)
+                    c = tex[((v >> sh & w) << r) + (u >> sh & w)] - 128;
+                else {
+                    piece = ((u + tp->ou) >> 14 & 0xffff) | ((v + tp->ov) >> 14 & 0xffff) << 16;
+                    if (piece != wast) {
+                        int32_t th = piece_thin(tp, ((u + tp->ou) & ~0x3fffu) - tp->ou, ((v + tp->ov) & ~0x3fffu) - tp->ov), e = tp->joint * 64;
+                        int32_t own = th <= e ? 256 : th >= e + 8 * 64 ? 0 : (e + 8 * 64 - th) / 2;   /* its own tone */
+                        wast = piece;
+                        toned = (int32_t)(((piece & 0xffff) * 0x7f4au ^ (piece >> 16) * 0xc2b3u) >> 5 & 255) < own;
+                    }
+                    if (toned)
+                        c = texb[((v >> shb & wb) << rb) + (u >> shb & wb)] - 128;
+                }
+                if (c) {
+                    int32_t dl2 = (c * amp >> 16) * (lv + 64) >> 8;
+                    if (dl2 > pale && keep) {   /* a pale stone a step up while its joints last, piece by piece as they
+                                                   thin: a piece of the paving a stone's size, its own share, anchored
+                                                   in the world */
+                        piece = ((u + tp->ou) >> 14 & 0xffff) | ((v + tp->ov) >> 14 & 0xffff) << 16;
+                        if (piece != wast) {
+                            wast = piece;
+                            hv = (int32_t)(((piece & 0xffff) * 0x7f4au ^ (piece >> 16) * 0xc2b3u) >> 5 & 255);
+                        }
+                        lv += hv < keep ? tp->step : dl2;
+                    } else if (dl2 >= -JOINT_DARK)
+                        lv += dl2;
+                    else if (keep && by[x & 3] >= 8 && by[x & 3] < most)   /* a joint, as below, and fading */
+                        lv -= 64;
+                    lv = lv < 0 ? 0 : lv > 255 ? 255 : lv;
+                }
+                g[x] = base | (uint32_t)lv << 8 | (uint32_t)(f >> 16 & 255) << 16;
+            }
+        }
+        else if (!flat)                /* the same, without the grain */
+            for (k = 0; k < n; k++, x++, z += dz, l += dl, f += df, u += (uint32_t)du, v += (uint32_t)dv) {
+                int32_t lv, c;
+                if ((int32_t)z <= zb[x])
+                    continue;
+                zb[x] = (int32_t)z;
+                lv = (int32_t)(l >> 16 & 255);
+                c = tex[((v >> sh & w) << r) + (u >> sh & w)] - 128;
+                lv += (c * amp >> 16) * (lv + 64) >> 8;
+                lv = lv < 0 ? 0 : lv > 255 ? 255 : lv;
+                g[x] = base | (uint32_t)lv << 8 | (uint32_t)(f >> 16 & 255) << 16;
+            }
+        else {                         /* and the finish's */
+            /* the joint's pixels of this row, a bit each of x & 3: the chequer, or at jd 4 every fourth */
+            uint32_t jrow = jd == 8 ? (y & 1 ? 0xa : 0x5) : (y & 1 ? 0 : 0x5);
+            int32_t step = tp->step;
+            for (k = 0; k < n; k++, x++, z += dz, l += dl, f += df, u += (uint32_t)du, v += (uint32_t)dv) {
+                int32_t lv, c, dl2;
+                if ((int32_t)z <= zb[x])
+                    continue;
+                zb[x] = (int32_t)z;
+                lv = (int32_t)(l >> 16 & 255);
+                c = tex[((v >> sh & w) << r) + (u >> sh & w)] - 128;
+                dl2 = (c * amp >> 16) * (lv + 64) >> 8;
+                /* a joint: one entry darker whatever the light, on every
+                   other pixel, so that it is a soft band and not a line (Kaf,
+                   K-0869: of the paving as it was, of joints that fade at a
+                   walk and of wide soft ones, "C") */
+                lv += dl2 < -JOINT_DARK ? (jrow >> (x & 3) & 1 ? -64 : 0) : dl2 > pale ? step : dl2;
+                lv = lv < 0 ? 0 : lv > 255 ? 255 : lv;
+                g[x] = base | (uint32_t)lv << 8 | (uint32_t)(f >> 16 & 255) << 16;
+            }
+        }
+        u = u1;
+        v = v1;
+        S += (uint64_t)ds * (uint64_t)n;
+        T += (uint64_t)dt * (uint64_t)n;
+        zq = zq1;
+        a = a1;
+    }
+}
+
+/* An untextured row of FILL4 pixels or more, x .. xe - 1: each nearer
+   than what is there written, its word base | light << 8 | fog << 16.
+   Four at a time: four that all lie behind what is drawn (much of what
+   the high field's stair tests, from above it) cost a comparison, and
+   four with any in front a write of all four, each the word or depth it
+   had where it is not nearer, so the picture is the one a pixel at a
+   time made. Shorter rows, most of a city's, cost less a pixel at a time. */
+#define FILL4 24
+static inline __attribute__((always_inline)) void fill(uint32_t *g, int32_t *zb, int x, int xe, uint32_t base,
+                                                       uint32_t z, uint32_t dz, uint32_t l, uint32_t dl, uint32_t f,
+                                                       uint32_t df)
+{
+    if (xe - x >= 4) {
+        __m128i vz = _mm_setr_epi32((int)z, (int)(z + dz), (int)(z + 2 * dz), (int)(z + 3 * dz));
+        __m128i vl = _mm_setr_epi32((int)l, (int)(l + dl), (int)(l + 2 * dl), (int)(l + 3 * dl));
+        __m128i vf = _mm_setr_epi32((int)f, (int)(f + df), (int)(f + 2 * df), (int)(f + 3 * df));
+        __m128i sz = _mm_set1_epi32((int)(4 * dz)), sl = _mm_set1_epi32((int)(4 * dl)), sf = _mm_set1_epi32((int)(4 * df));
+        __m128i mb = _mm_set1_epi32((int)base), m8 = _mm_set1_epi32(0xff00), m16 = _mm_set1_epi32(0xff0000);
+        for (; x + 4 <= xe; x += 4, z += 4 * dz, l += 4 * dl, f += 4 * df) {
+            __m128i old = _mm_loadu_si128((const __m128i *)(zb + x)), in = _mm_cmpgt_epi32(vz, old);
+            if (_mm_movemask_epi8(in)) {
+                __m128i w = _mm_or_si128(mb, _mm_or_si128(_mm_and_si128(_mm_srli_epi32(vl, 8), m8), _mm_and_si128(vf, m16)));
+                __m128i og = _mm_loadu_si128((const __m128i *)(g + x));
+                _mm_storeu_si128((__m128i *)(zb + x), _mm_or_si128(_mm_and_si128(in, vz), _mm_andnot_si128(in, old)));
+                _mm_storeu_si128((__m128i *)(g + x), _mm_or_si128(_mm_and_si128(in, w), _mm_andnot_si128(in, og)));
+            }
+            vz = _mm_add_epi32(vz, sz);
+            vl = _mm_add_epi32(vl, sl);
+            vf = _mm_add_epi32(vf, sf);
+        }
+    }
+    for (; x < xe; x++, z += dz, l += dl, f += df)
+        if ((int32_t)z > zb[x]) {
+            zb[x] = (int32_t)z;
+            g[x] = base | (l >> 16 & 255) << 8 | (f >> 16 & 255) << 16;
+        }
+}
+
+/* An edge, walked down the rows: where it crosses the row's centre line,
+   in Q16 pixels, and how far that moves from one row to the next. */
+struct edge { i64 x, dx; };
+
+/* Start at row y, from the edge's upper corner p: every triangle that
+   shares the edge starts it at the same row with the same sum, so they
+   agree on every row. Only called when a row lies between p and q. */
+static void edge(struct edge *e, const struct sv *p, const struct sv *q, int y)
+{
+    i64 dx = q->x - p->x, dy = q->y - p->y;
+
+    e->dx = dx * 65536 / dy;
+    e->x = (i64)p->x * TO16 + (y * ONE + HALF - p->y) * dx * TO16 / dy;
+}
+
+/* How far past its outline a face laid on another (dr_lay) is written,
+   in SUB: an eighth of a pixel. A shadow or a patch of light is cut to the
+   edges of the slab or tread it lies on, and where it ends partway along
+   one, that corner of its own rounds on the picture to either side of
+   the slab's edge: a pixel of the slab just inside its edge was the
+   shadow's on one frame and the bare stone's on the next, a bright dot
+   that came and went at every step's edge (Kaf, K-0995: "yellow dots in
+   the steps that flicker when i move the camera or walk, this is not the
+   only place"). A corner rounds by under a sixteenth of a pixel; reaching
+   an eighth past it, the laid face covers the slab to its edge, and what
+   is past the edge is not at the slab's depth, and is left alone. */
+#define LAY_REACH (ONE / 8)
+
+/* Where edge p to q (p above) crosses the height y (SUB, between them), in
+   Q16 pixels. */
+static i64 along(const struct sv *p, const struct sv *q, i64 y)
+{
+    i64 dy = q->y - p->y;
+
+    return (i64)p->x * TO16 + (dy ? (y - p->y) * (q->x - p->x) * TO16 / dy : 0);
+}
+
+/* Row y's span of the triangle a, b, c (a top, c bottom) grown by r (SUB)
+   every way: the least and most x it has at any height within r of the
+   row's centre line, less and more r, in Q16 pixels. left: 1 when the
+   long edge, a to c, is the left one. 0 if the row misses it. */
+static int reach(const struct sv *a, const struct sv *b, const struct sv *c, int left, int y, int r, i64 *xa, i64 *xb)
+{
+    i64 y0 = y * ONE + HALF - r, y1 = y * ONE + HALF + r, l0, l1, s0, s1, lo, hi;
+
+    y0 = y0 < a->y ? a->y : y0;
+    y1 = y1 > c->y ? c->y : y1;
+    if (y0 > y1)
+        return 0;
+    l0 = along(a, c, y0);
+    l1 = along(a, c, y1);
+    s0 = y0 < b->y ? along(a, b, y0) : along(b, c, y0);
+    s1 = y1 < b->y ? along(a, b, y1) : along(b, c, y1);
+    if (left) {
+        lo = l0 < l1 ? l0 : l1;
+        hi = s0 > s1 ? s0 : s1;
+        hi = y0 < b->y && b->y < y1 && (i64)b->x * TO16 > hi ? (i64)b->x * TO16 : hi;   /* its corner between */
+    } else {
+        lo = s0 < s1 ? s0 : s1;
+        lo = y0 < b->y && b->y < y1 && (i64)b->x * TO16 < lo ? (i64)b->x * TO16 : lo;
+        hi = l0 > l1 ? l0 : l1;
+    }
+    *xa = lo - (i64)r * TO16;
+    *xb = hi + (i64)r * TO16;
+    return 1;
+}
+
+/* Whether a triangle could write no pixel, against dr_hide (draw.h).
+   A pixel's depth is a's plus the plane's gradients, each cut short by
+   under one a pixel, times its distance from a: so it is at most the
+   nearest corner's plus the box's width and height plus a little. The
+   edges are walked within 1/128 pixel of true, which a pixel just
+   outside can add a 64th of a gradient to. A gradient past 30 bits
+   (a sliver) is not bounded so: such a triangle is drawn. */
+static int hidden(const struct sv *a, const struct sv *b, const struct sv *c, i64 qx, i64 qy)
+{
+    int32_t x0 = a->x, x1 = a->x, y0 = a->y, y1 = c->y, tx, ty, t0, t1, u0, u1;
+    i64 most = a->z;
+
+    if (qx > (1 << 30) || qx < -(1 << 30) || qy > (1 << 30) || qy < -(1 << 30))
+        return 0;
+    x0 = b->x < x0 ? b->x : x0; x0 = c->x < x0 ? c->x : x0;
+    x1 = b->x > x1 ? b->x : x1; x1 = c->x > x1 ? c->x : x1;
+    most = b->z > most ? b->z : most;
+    most = c->z > most ? c->z : most;
+    most += ((i64)x1 - x0 + y1 - y0) / ONE + 4 + ((qx < 0 ? -qx : qx) + (qy < 0 ? -qy : qy)) / 64;
+    if (most > 0x7fffffff)
+        return 0;
+    /* the pixels whose centres may lie inside: rows and columns */
+    t0 = x0 >> SUB; t1 = x1 >> SUB;
+    u0 = y0 >> SUB; u1 = y1 >> SUB;
+    t0 = t0 < 0 ? 0 : t0; t1 = t1 >= FR_W ? FR_W - 1 : t1;
+    u0 = u0 < 0 ? 0 : u0; u1 = u1 >= FR_H ? FR_H - 1 : u1;
+    if (t0 > t1 || u0 > u1)
+        return 0;
+    for (ty = u0 >> 3; ty <= u1 >> 3; ty++)
+        for (tx = t0 >> 3; tx <= t1 >> 3; tx++)
+            if (dr_hide[ty * (FR_W / 8) + tx] < most)
+                return 0;
+    return 1;
+}
+
+/* A gradient a pixel in Q16, num / area: in one division where num has
+   room for sixteen more bits, as nearly every triangle's has; else num /
+   area cut short and its remainder carried down. A sliver's, past 2^31,
+   is held there, which a pixel inside it never comes near. */
+static inline __attribute__((always_inline)) i64 fine_grad(i64 num, i64 area)
+{
+    i64 lim = (i64)1 << 31, q;
+
+    if (num < (i64)1 << 46 && num > -((i64)1 << 46))
+        return num * 65536 / area;
+    q = num / area;
+    if (q >= lim || q <= -lim)
+        return (q < 0 ? -lim : lim) * 65536;
+    return q * 65536 + (num - q * area) * 65536 / area;
+}
+
+/* num / area a pixel (num over SUB-bit lengths, area in their squares),
+   cut short and its remainder carried: num * ONE passes 64 bits where a
+   texture's coordinate across a long face does. */
+static inline __attribute__((always_inline)) i64 per_px(i64 num, i64 area)
+{
+    i64 q = num / area;
+
+    return q * ONE + (num - q * area) * ONE / area;
+}
+
+/* One triangle, a row at a time. The attributes are planes over the
+   picture, so only the two edges are walked; a pixel is in when its centre
+   is, which makes edges shared by two triangles exact. */
+static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint32_t base,
+                const struct tp *tp)
+{
+    const struct sv *t;
+    struct edge L, S = { 0, 0 };
+    i64 area, dx1, dy1, dx2, dy2, hx[2] = { 0, 0 }, hy[2] = { 0, 0 }, zx, zy;
+    int32_t gx[3], gy[3];
+    int y, mid, end;
+
+    if (b->y < a->y) { t = a; a = b; b = t; }
+    if (c->y < b->y) { t = b; b = c; c = t; }
+    if (b->y < a->y) { t = a; a = b; b = t; }
+    dx1 = b->x - a->x; dy1 = b->y - a->y;
+    dx2 = c->x - a->x; dy2 = c->y - a->y;
+    area = dx1 * dy2 - dx2 * dy1;
+    if (area == 0)
+        return;
+    /* The rows whose centres lie from a down to b, and from b to c: none,
+       and it is done before anything is worked out (a sliver, or a far
+       face under a pixel, which crowds are mostly). */
+    y = (a->y + HALF - 1) >> SUB;
+    mid = (b->y + HALF - 1) >> SUB;
+    end = (c->y + HALF - 1) >> SUB;
+    y = y < 0 ? 0 : y;
+    mid = mid < y ? y : mid > FR_H ? FR_H : mid;
+    end = end > FR_H ? FR_H : end;
+    if (y >= end)
+        return;
+    if (fr_own_boxing()) {             /* its own colours' box, taken where this is drawn (frame.h's fr_own_lazy) */
+        int32_t x0 = a->x, x1 = a->x;
+        x0 = b->x < x0 ? b->x : x0; x0 = c->x < x0 ? c->x : x0;
+        x1 = b->x > x1 ? b->x : x1; x1 = c->x > x1 ? c->x : x1;
+        fr_own_touch(x0 >> SUB, y, (x1 >> SUB) + 2, end);
+    }
+    /* The depth's gradients first, which hidden() bounds with: a hidden
+       triangle needs no others. */
+    {
+        /* in Q16, and the step a pixel the nearest whole to it: cut
+           short, the error grew by up to one a pixel down and across the
+           triangle, always the same way, hundreds across a wall far off
+           (Kaf, K-0994) */
+        zx = fine_grad(((i64)(b->z - a->z) * dy2 - (i64)(c->z - a->z) * dy1) * ONE, area);
+        zy = fine_grad(((i64)(c->z - a->z) * dx1 - (i64)(b->z - a->z) * dx2) * ONE, area);
+        if (dr_hide && hidden(a, b, c, zx >> 16, zy >> 16))
+            return;
+        gx[0] = (int32_t)((zx + 32768) >> 16);
+        gy[0] = (int32_t)((zy + 32768) >> 16);
+    }
+#define GRAD(i, A)                                                               \
+    gx[i] = (int32_t)(((i64)(b->A - a->A) * dy2 - (i64)(c->A - a->A) * dy1) * ONE / area); \
+    gy[i] = (int32_t)(((i64)(c->A - a->A) * dx1 - (i64)(b->A - a->A) * dx2) * ONE / area)
+    GRAD(1, l);
+    GRAD(2, f);
+#undef GRAD
+    if (tp) {
+        hx[0] = per_px((b->s - a->s) * dy2 - (c->s - a->s) * dy1, area);
+        hy[0] = per_px((c->s - a->s) * dx1 - (b->s - a->s) * dx2, area);
+        hx[1] = per_px((b->t - a->t) * dy2 - (c->t - a->t) * dy1, area);
+        hy[1] = per_px((c->t - a->t) * dx1 - (b->t - a->t) * dx2, area);
+    }
+
+    edge(&L, a, c, y);
+    if (y < mid)
+        edge(&S, a, b, y);
+    if (!tp) {
+        /* Untextured: an attribute at a row's first pixel x is a's plus
+           (ONE gx x + k) >> SUB, k = gx (HALF - ax) + gy ey, which is the
+           same sum as gx ex + gy ey. ONE gx x is a multiple of ONE, so
+           that is gx x + (k >> SUB), and k >> SUB steps by gy a row: in 32
+           bits, where the sum wraps as the 64-bit one's low half does. */
+        uint32_t kz = (uint32_t)(((i64)gx[0] * (HALF - a->x) + (i64)gy[0] * (y * ONE + HALF - a->y)) >> SUB) + (uint32_t)a->z;
+        uint32_t kl = (uint32_t)(((i64)gx[1] * (HALF - a->x) + (i64)gy[1] * (y * ONE + HALF - a->y)) >> SUB) + (uint32_t)a->l;
+        uint32_t kf = (uint32_t)(((i64)gx[2] * (HALF - a->x) + (i64)gy[2] * (y * ONE + HALF - a->y)) >> SUB) + (uint32_t)a->f;
+        uint32_t dz = (uint32_t)gx[0], dl = (uint32_t)gx[1], df = (uint32_t)gx[2];
+        uint32_t sz = (uint32_t)gy[0], sl = (uint32_t)gy[1], sf = (uint32_t)gy[2];
+        uint32_t *g = fr_g + y * FR_W;
+        int32_t *zb = fr_z + y * FR_W;
+        uint8_t *mark = dr_mark;
+        int list = dr_hide != 0, soft = dr_soft;
+
+        for (; y < end; y++, L.x += L.dx, S.x += S.dx, g += FR_W, zb += FR_W, kz += sz, kl += sl, kf += sf) {
+            i64 xa = L.x, xb, ex;
+            int32_t x, xe;
+            uint32_t z, l, f;          /* they wrap, as the textured rows' below */
+
+            if (y == mid)
+                edge(&S, b, c, y);
+            xb = S.x;
+            if (xa > xb) { ex = xa; xa = xb; xb = ex; }
+            x = (int32_t)((xa + 32767) >> 16);
+            xe = (int32_t)((xb + 32767) >> 16);
+            x = x < 0 ? 0 : x;
+            xe = xe > FR_W ? FR_W : xe;
+            if (x >= xe)
+                continue;
+            if (list && (y & 7) == 4)
+                dirty(y, x, xe);
+            z = kz + dz * (uint32_t)x;
+            l = kl + dl * (uint32_t)x;
+            f = kf + df * (uint32_t)x;
+            if (dr_decal) {            /* a shadow laid on what is drawn there (shadow.h's sh_decal) */
+                for (; x < xe; x++, z += dz) {
+                    int32_t d = (int32_t)z - zb[x], t = zb[x] >> dr_decal;
+                    if (zb[x] && d < t && d > -t)
+                        sh_dark(g + x);
+                }
+                continue;
+            }
+            if (mark) {
+                uint8_t *mk = mark + y * FR_W;
+                dr_box[0] = x < dr_box[0] ? x : dr_box[0];
+                dr_box[1] = y < dr_box[1] ? y : dr_box[1];
+                dr_box[2] = xe > dr_box[2] ? xe : dr_box[2];
+                dr_box[3] = y + 1 > dr_box[3] ? y + 1 : dr_box[3];
+                for (; x < xe; x++, z += dz, l += dl, f += df)
+                    if ((int32_t)z > zb[x]) {
+                        zb[x] = (int32_t)z;
+                        g[x] = base | (l >> 16 & 255) << 8 | (f >> 16 & 255) << 16;
+                        mk[x] = dr_markv;
+                    }
+                continue;
+            }
+            if (soft) {                /* on some of every other pixel (draw.h's dr_soft) */
+                const uint8_t *by = bayer4 + (y & 3) * 4;
+                for (; x < xe; x++, z += dz, l += dl, f += df)
+                    if ((int32_t)z > zb[x] && by[x & 3] >= 8 && by[x & 3] < soft) {
+                        zb[x] = (int32_t)z;
+                        g[x] = base | (l >> 16 & 255) << 8 | (f >> 16 & 255) << 16;
+                    }
+                continue;
+            }
+            if (xe - x >= FILL4) {
+                fill(g, zb, x, xe, base, z, dz, l, dl, f, df);
+                continue;
+            }
+            if (!dl) {                 /* one light over the face, as a flat face's is: its part of the word */
+                uint32_t w = base | (l >> 16 & 255) << 8;   /* worked out once for the row */
+                if (!df) {             /* and one fog: the word itself */
+                    w |= (f >> 16 & 255) << 16;
+                    for (; x < xe; x++, z += dz)
+                        if ((int32_t)z > zb[x]) {
+                            zb[x] = (int32_t)z;
+                            g[x] = w;
+                        }
+                    continue;
+                }
+                for (; x < xe; x++, z += dz, f += df)
+                    if ((int32_t)z > zb[x]) {
+                        zb[x] = (int32_t)z;
+                        g[x] = w | (f >> 16 & 255) << 16;
+                    }
+                continue;
+            }
+            for (; x < xe; x++, z += dz, l += dl, f += df)
+                if ((int32_t)z > zb[x]) {
+                    zb[x] = (int32_t)z;
+                    g[x] = base | (l >> 16 & 255) << 8 | (f >> 16 & 255) << 16;
+                }
+        }
+        return;
+    }
+    for (; y < end; y++, L.x += L.dx, S.x += S.dx) {
+        i64 xa = L.x, xb, ex, ey;
+        int32_t x, xe;
+        uint32_t z, l, f;              /* they wrap: past the edge of a sliver near the eye, where
+                                          the gradients are huge, they run beyond 32 bits */
+
+        if (y == mid)
+            edge(&S, b, c, y);
+        xb = S.x;
+        if (xa > xb) { ex = xa; xa = xb; xb = ex; }
+        x = (int32_t)((xa + 32767) >> 16);
+        xe = (int32_t)((xb + 32767) >> 16);
+        x = x < 0 ? 0 : x;
+        xe = xe > FR_W ? FR_W : xe;
+        if (x >= xe)
+            continue;
+        if (dr_hide && (y & 7) == 4)
+            dirty(y, x, xe);
+        ex = x * ONE + HALF - a->x;
+        ey = y * ONE + HALF - a->y;
+        z = (uint32_t)a->z + (uint32_t)((gx[0] * ex + gy[0] * ey) >> SUB);
+        l = (uint32_t)a->l + (uint32_t)((gx[1] * ex + gy[1] * ey) >> SUB);
+        f = (uint32_t)a->f + (uint32_t)((gx[2] * ex + gy[2] * ey) >> SUB);
+        /* s and t's gradients four bits short: near the eye a face's
+           coordinates carry its inverse depth, and times SUB-bit lengths
+           they passed 64 bits */
+        span(tp, fr_g + y * FR_W, fr_z + y * FR_W, x, xe, y, base, z, l, f, a->s + (((hx[0] >> 4) * ex + (hy[0] >> 4) * ey) >> (SUB - 4)),
+             a->t + (((hx[1] >> 4) * ex + (hy[1] >> 4) * ey) >> (SUB - 4)), gx, hx[0], hx[1],
+             ((i64)a->z << 16) + (((zx >> 4) * ex + (zy >> 4) * ey) >> (SUB - 4)), zx);
+    }
+}
+
+/* A laid face's triangle (dr_lay), untextured: its colour where the
+   picture holds a surface within tol of its depth, which it steps in Q16,
+   and within LAY_REACH of its outline (reach()). Kept apart from tri(),
+   which every other triangle takes as it was. */
+static void lay_tri(const struct sv *a, const struct sv *b, const struct sv *c, uint32_t base)
+{
+    const struct sv *t;
+    i64 area, dx1, dy1, dx2, dy2, zx, zy, tol;
+    int32_t gx[3], gy[3], zm;
+    int y, end, left, soft = dr_soft;
+
+    if (b->y < a->y) { t = a; a = b; b = t; }
+    if (c->y < b->y) { t = b; b = c; c = t; }
+    if (b->y < a->y) { t = a; a = b; b = t; }
+    dx1 = b->x - a->x; dy1 = b->y - a->y;
+    dx2 = c->x - a->x; dy2 = c->y - a->y;
+    area = dx1 * dy2 - dx2 * dy1;
+    if (area == 0)
+        return;
+    left = area > 0;                   /* the long edge, a to c, is the left one */
+    y = (a->y - LAY_REACH + HALF - 1) >> SUB;
+    end = (c->y + LAY_REACH + HALF) >> SUB;
+    y = y < 0 ? 0 : y;
+    end = end > FR_H ? FR_H : end;
+    if (y >= end)
+        return;
+    if (fr_own_boxing()) {
+        int32_t x0 = a->x, x1 = a->x;
+        x0 = b->x < x0 ? b->x : x0; x0 = c->x < x0 ? c->x : x0;
+        x1 = b->x > x1 ? b->x : x1; x1 = c->x > x1 ? c->x : x1;
+        fr_own_touch((x0 - LAY_REACH) >> SUB, y, ((x1 + LAY_REACH) >> SUB) + 2, end);
+    }
+    zx = fine_grad(((i64)(b->z - a->z) * dy2 - (i64)(c->z - a->z) * dy1) * ONE, area);
+    zy = fine_grad(((i64)(c->z - a->z) * dx1 - (i64)(b->z - a->z) * dx2) * ONE, area);
+    /* how near its own depth a surface is the one it lies on: its corners
+       and the other's each round by up to a sixteenth of a pixel, their
+       depth on the picture by its own share, and what it lies on steps
+       by up to half a depth a pixel off, down and along */
+    zm = a->z > b->z ? a->z : b->z;
+    zm = c->z > zm ? c->z : zm;
+    tol = (((zx < 0 ? -zx : zx) + (zy < 0 ? -zy : zy)) >> 18) + (zm >> 13) + 16 + (FR_W + FR_H) / 2;
+#define GRAD(i, A)                                                               \
+    gx[i] = (int32_t)(((i64)(b->A - a->A) * dy2 - (i64)(c->A - a->A) * dy1) * ONE / area); \
+    gy[i] = (int32_t)(((i64)(c->A - a->A) * dx1 - (i64)(b->A - a->A) * dx2) * ONE / area)
+    GRAD(1, l);
+    GRAD(2, f);
+#undef GRAD
+    {
+        /* zx and zy are Q16 and may pass 2^40 (a sliver's): times SUB-bit lengths four of their bits short */
+        uint64_t kz = (uint64_t)(((zx >> 4) * (HALF - a->x) + (zy >> 4) * (y * ONE + HALF - a->y)) >> (SUB - 4)) + ((uint64_t)(uint32_t)a->z << 16);
+        uint32_t kl = (uint32_t)(((i64)gx[1] * (HALF - a->x) + (i64)gy[1] * (y * ONE + HALF - a->y)) >> SUB) + (uint32_t)a->l;
+        uint32_t kf = (uint32_t)(((i64)gx[2] * (HALF - a->x) + (i64)gy[2] * (y * ONE + HALF - a->y)) >> SUB) + (uint32_t)a->f;
+        uint32_t dl = (uint32_t)gx[1], df = (uint32_t)gx[2], sl = (uint32_t)gy[1], sf = (uint32_t)gy[2];
+        uint32_t *g = fr_g + y * FR_W;
+        int32_t *zb = fr_z + y * FR_W;
+
+        for (; y < end; y++, g += FR_W, zb += FR_W, kz += (uint64_t)zy, kl += sl, kf += sf) {
+            const uint8_t *by = bayer4 + (y & 3) * 4;
+            i64 xa, xb;
+            int32_t x, xe;
+            uint64_t z;
+            uint32_t l, f;
+            if (!reach(a, b, c, left, y, LAY_REACH, &xa, &xb))
+                continue;
+            x = (int32_t)((xa + 32767) >> 16);
+            xe = (int32_t)((xb + 32767) >> 16);
+            x = x < 0 ? 0 : x;
+            xe = xe > FR_W ? FR_W : xe;
+            if (x >= xe)
+                continue;
+            if (dr_hide && (y & 7) == 4)
+                dirty(y, x, xe);
+            l = kl + dl * (uint32_t)x;
+            f = kf + df * (uint32_t)x;
+            for (z = kz + (uint64_t)zx * (uint64_t)x; x < xe; x++, z += (uint64_t)zx, l += dl, f += df) {
+                i64 d = (i64)ZI(z) - zb[x];
+                if (zb[x] && d <= tol && d >= -tol && (!soft || (by[x & 3] >= 8 && by[x & 3] < soft)))
+                    g[x] = base | (l >> 16 & 255) << 8 | (f >> 16 & 255) << 16;
+            }
+        }
+    }
+}
+
+/* How far inside each of the five planes of the view a point is: ahead of
+   VW_NEAR, and within the left, right, top and bottom edges. */
+static i64 inside(struct cam c, int k)
+{
+    switch (k) {
+    case 0:  return c.a - VW_NEAR;
+    case 1:  return (i64)c.a * (FR_W / 2) + (i64)c.r * VW_F;
+    case 2:  return (i64)c.a * (FR_W / 2) - (i64)c.r * VW_F;
+    case 3:  return (i64)c.a * (FR_H / 2) - (i64)c.u * VW_F;
+    default: return (i64)c.a * (FR_H / 2) + (i64)c.u * VW_F;
+    }
+}
+
+static int32_t mix(int32_t p, int32_t q, i64 t)
+{
+    return p + (int32_t)((q - p) * t >> 16);
+}
+
+/* The normal, in the world and turned to the eye, of the face being drawn
+   (dr_nw): across its first three corners, unturned as the corners are.
+   Worked out only when dr_lamp asks, so a world whose lamp does not care
+   how a face turns pays nothing for it. */
+static const struct dv *normal_of;
+
+void dr_normal(void)
+{
+    const struct dv *in = normal_of;
+    i64 e1[3] = { in[1].c.r - in[0].c.r, in[1].c.u - in[0].c.u, in[1].c.a - in[0].c.a };
+    i64 e2[3] = { in[2].c.r - in[0].c.r, in[2].c.u - in[0].c.u, in[2].c.a - in[0].c.a };
+    i64 c[3], big, len, h;
+    int i;
+
+    for (i = 0; i < 3; i++)
+        while (e1[i] > (1 << 20) || e1[i] < -(1 << 20) || e2[i] > (1 << 20) || e2[i] < -(1 << 20))
+            e1[0] >>= 1, e1[1] >>= 1, e1[2] >>= 1, e2[0] >>= 1, e2[1] >>= 1, e2[2] >>= 1;
+    c[0] = e1[1] * e2[2] - e1[2] * e2[1];
+    c[1] = e1[2] * e2[0] - e1[0] * e2[2];
+    c[2] = e1[0] * e2[1] - e1[1] * e2[0];
+    if (c[0] * in[0].c.r + c[1] * in[0].c.u + c[2] * in[0].c.a > 0)
+        c[0] = -c[0], c[1] = -c[1], c[2] = -c[2];
+    /* The cross product is a normal in projected camera coordinates.
+       Transpose the right/up lens scale to recover its direction in metres. */
+    if (vw.zoom != 256) {
+        c[0] = c[0] * vw.zoom / 256;
+        c[1] = c[1] * vw.zoom / 256;
+    }
+    big = c[0] < 0 ? -c[0] : c[0];
+    big = big > (c[1] < 0 ? -c[1] : c[1]) ? big : (c[1] < 0 ? -c[1] : c[1]);
+    big = big > (c[2] < 0 ? -c[2] : c[2]) ? big : (c[2] < 0 ? -c[2] : c[2]);
+    while (big > (1 << 24))
+        c[0] >>= 1, c[1] >>= 1, c[2] >>= 1, big >>= 1;
+    len = fx_sqrt((uint64_t)(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]));
+    if (len) {
+        c[0] = c[0] * 16384 / len, c[1] = c[1] * 16384 / len, c[2] = c[2] * 16384 / len;
+        h = (c[2] * vw.cp22 - c[1] * vw.sp22) >> 22;   /* vw_cam's own sines, Q22 */
+        dr_nw[1] = (int32_t)((c[1] * vw.cp22 + c[2] * vw.sp22) >> 22);
+        dr_nw[0] = (int32_t)((c[0] * vw.cy22 + h * vw.sy22) >> 22);
+        dr_nw[2] = (int32_t)((h * vw.cy22 - c[0] * vw.sy22) >> 22);
+    } else
+        dr_nw[0] = dr_nw[2] = 0, dr_nw[1] = 16384;
+    {                                  /* and where its first corner is, whatever is clipped off it after */
+        i64 w[3];
+        unturn(in[0].c.r, in[0].c.u, in[0].c.a, w);
+        dr_nat[0] = vw.x + (int32_t)w[0];
+        dr_nat[1] = vw.y + (int32_t)w[1];
+        dr_nat[2] = vw.z + (int32_t)w[2];
+    }
+}
+
+/* A polygon's texture, if it has one and comes within TX_FAR: its
+   corners' texture coordinates, from where they are in the world, along
+   two axes that lie in its plane. The ground's are x and z; a wall's, its
+   own horizontal and y. */
+int tex_off;                           /* tex.h: for a check, every surface drawn without its texture */
+
+/* In the finish, the paving (a ramp the finish lays a pattern on): a step
+   of its ramp, which the paving is drawn below its light and a paler
+   stone of it at (STONE_PALE); else 0. Every face of it, near or far,
+   patterned or not, so that no line shows where the pattern ends. */
+static int32_t pave_step(int ramp)
+{
+    int n;
+
+    if (!flat || (ramp & (FR_RAMPS - 1)) != RP_PATH)
+        return 0;
+    n = place->look.ramp[ramp & (FR_RAMPS - 1)].n;
+    return n < 2 ? 0 : 255 / (n - 1);
+}
+int32_t tex_travel;
+static const struct tp *texture(struct tp *tp, const struct dv *v, int n, int ramp, struct sv *s)
+{
+    int i, m = (flat ? tx_flat : tx_of)[ramp & (FR_RAMPS - 1)], sh;
+    int32_t near = TX_FAR;
+    i64 w[DR_MAXN + 5][3], nx = 0, ny = 0, nz = 0, d, len, ux = 16384, uz = 0, vy = 0, vz = 16384, os, ot;
+
+    if (flat == 2 && ramp == RP_GRASS)
+        m = TX_SLABS;                  /* finish 2: the open ground paved as the streets are */
+    if (!seen || m < 0 || tex_off)
+        return 0;
+    for (i = 0; i < n; i++)
+        near = v[i].c.a < near ? v[i].c.a : near;
+    if (near >= TX_FAR)
+        return 0;
+    for (i = 0; i < n; i++)
+        unturn(v[i].c.r, v[i].c.u, v[i].c.a, w[i]);
+    /* The plane's normal, by Newell's method, and its distance from the
+       eye, which says how obliquely the eye sees it. */
+    for (i = 0; i < n; i++) {
+        const i64 *p = w[i], *q = w[i + 1 < n ? i + 1 : 0];
+        nx += (p[1] - q[1]) * (p[2] + q[2]);
+        ny += (p[2] - q[2]) * (p[0] + q[0]);
+        nz += (p[0] - q[0]) * (p[1] + q[1]);
+    }
+    while (nx > 16384 || nx < -16384 || ny > 16384 || ny < -16384 || nz > 16384 || nz < -16384) {
+        nx /= 2;
+        ny /= 2;
+        nz /= 2;
+    }
+    len = fx_sqrt((uint64_t)(nx * nx + ny * ny + nz * nz));
+    if (!len)
+        return 0;
+    d = (nx * w[0][0] + ny * w[0][1] + nz * w[0][2]) / len;
+    d = d < 0 ? -d : d;
+    d = d < 64 ? 64 : d;
+    /* A wall's axes: its own horizontal, and up. */
+    len = fx_sqrt((uint64_t)(nx * nx + nz * nz));
+    if (m >= TX_WALL && m < TX_COUNT && len > (ny < 0 ? -ny : ny)) {
+        ux = nz * 16384 / len;
+        uz = -nx * 16384 / len;
+        vy = 16384;
+        vz = 0;
+    }
+    sh = tx_mat[m].sh;
+    tp->tile = tx_tile[m];
+    tp->contrast = tx_mat[m].contrast;
+    /* A pixel at depth a covers a 2^sh / (VW_F FX_M) texels across, and
+       a / d times that along the slope: the level of detail is log2
+       of the mean of the two, 1.5 log2 a - 0.5 log2 d + sh - 20.3, in Q2,
+       and one level sharper, which keeps masonry crisp at 20 m without
+       crawling; in Q8. span() adds 3 lg8(a) and halves. */
+    tp->lod = 2 * (4 * sh - 81 - 4) * 64 - lg8((uint32_t)d);
+    /* Along the slope a pixel covers a / d times as much: 4 sh + 2 lg4(a)
+       - lg4(d) - 81, in Q8; span() adds 2 lg8(a). */
+    tp->lal = (4 * sh - 81) * 64 - lg8((uint32_t)d);
+    /* the finish: all of it past where its pattern has thinned away (span's
+       keep) is the surface's own tone, drawn as an untextured face */
+    tp->joint = m == TX_SLABS ? 12 : 4;  /* tex.c's seams: the slabs' eight texels across, the flags' two */
+    tp->step = pave_tab[ramp & (FR_RAMPS - 1)];
+    {
+        uint32_t t = (uint32_t)tex_travel << sh >> 4;   /* in 1/256 texel */
+        tp->gone = t < 128 ? -1000 : lg4(t) - 32 + 4;   /* a joint is passed, as the eye sees it, at half its width a tick */
+    }
+    if (flat && 2 * lg8((uint32_t)(near > 1 ? near : 1)) + tp->lal >= (tp->joint + 8) * 64)
+        return 0;
+    /* In 1/256 texel, Q12 metres times Q14 over 2^(18 - sh), from a whole
+       tile below the first corner, so that they stay small. */
+    os = ((vw.x + w[0][0]) * ux + (vw.z + w[0][2]) * uz) >> (18 - sh) & -(i64)(TX_SIZE << 8);
+    ot = ((vw.y + w[0][1]) * vy + (vw.z + w[0][2]) * vz) >> (18 - sh) & -(i64)(TX_SIZE << 8);
+    tp->ou = (uint32_t)os;             /* where they start, for the stones' names (span's piece) */
+    tp->ov = (uint32_t)ot;
+    tp->eu = (uint32_t)((((i64)vw.x * ux + (i64)vw.z * uz) >> (18 - sh)) - os);   /* the eye's, for a stone's distance */
+    tp->ev = (uint32_t)((((i64)vw.y * vy + (i64)vw.z * vz) >> (18 - sh)) - ot);
+    tp->dd = (int32_t)d;
+    tp->sh = sh;
+    for (i = 0; i < n; i++) {
+        s[i].s = ((((vw.x + w[i][0]) * ux + (vw.z + w[i][2]) * uz) >> (18 - sh)) - os) * s[i].z >> 8;
+        s[i].t = ((((vw.y + w[i][1]) * vy + (vw.z + w[i][2]) * vz) >> (18 - sh)) - ot) * s[i].z >> 8;
+    }
+    return tp;
+}
+
+#ifdef FLOP_DEV
+int dr_none;
+#endif
+
+void dr_poly_any(const struct dv *in, int n, int ramp, int cull, int any)
+{
+    struct dv buf[2][DR_MAXN + 5];
+    struct sv s[DR_MAXN + 5];
+    const struct dv *v = in;
+    int i, k, m, glow = place->glow >> ramp & 1, all = 31;
+    int32_t below;                     /* the paving a step below its light (pave_step) */
+    i64 area = 0;
+    struct tp tp;
+    const struct tp *tx;
+
+#ifdef FLOP_DEV
+    if (dr_none)
+        return;
+#endif
+#ifdef RD_HEAR_SIDE
+    if (seen && RD_HEARING) {          /* its corners back in the world, for the game's check (game.h), indoors too */
+        int32_t w[DR_MAXN][3];
+        i64 t[3];
+        for (i = 0; i < n && i < DR_MAXN; i++) {
+            unturn(in[i].c.r, in[i].c.u, in[i].c.a, t);
+            w[i][0] = vw.x + (int32_t)t[0], w[i][1] = vw.y + (int32_t)t[1], w[i][2] = vw.z + (int32_t)t[2];
+        }
+        RD_HEAR_SIDE((const int32_t (*)[3])w, i);
+    }
+#endif
+    if (RD_INDOORS) {
+        RD_INDOOR_POLY(in, n, ramp, cull);
+        return;
+    }
+    if (any < 0) {                     /* dr_poly: the corners' sides not asked yet */
+        for (any = 0, i = 0; i < n; i++) {
+            m = dr_out(v[i].c);
+            any |= m;
+            all &= m;
+        }
+        if (all)
+            return;
+    }
+    dr_nflat = cull & DR_FLAT;
+    if (dr_lamp && seen && !glow && n >= 3 && (!dr_nflat || dr_nown)) {
+        normal_of = in;                /* its normal is worked out if dr_lamp asks (dr_normal) */
+        dr_npoly++;
+    }
+    /* Sutherland and Hodgman, one plane at a time, for the planes some
+       corner is outside. */
+    for (unsigned planes = (unsigned)any & 31; planes; planes &= planes - 1) {
+        k = __builtin_ctz(planes);
+        struct dv *o = v == buf[0] ? buf[1] : buf[0];
+        for (m = 0, i = 0; i < n; i++) {
+            const struct dv *p = v + i, *q = v + (i + 1 < n ? i + 1 : 0);
+            i64 dp = inside(p->c, k), dq = inside(q->c, k);
+            if (dp >= 0)
+                o[m++] = *p;
+            if ((dp >= 0) != (dq >= 0)) {
+                /* From the corner inside, so that two polygons sharing the
+                   edge, which go along it opposite ways, cut it at the
+                   same point. */
+                const struct dv *w = dp >= 0 ? p : q, *x = dp >= 0 ? q : p;
+                i64 dw = dp >= 0 ? dp : dq, t = (dw << 16) / (dp >= 0 ? dp - dq : dq - dp);
+                o[m].c.r = mix(w->c.r, x->c.r, t);
+                o[m].c.u = mix(w->c.u, x->c.u, t);
+                o[m].c.a = mix(w->c.a, x->c.a, t);
+                o[m].l = mix(w->l, x->l, t);
+                o[m++].f = mix(w->f, x->f, t);
+            }
+        }
+        if (m < 3)
+            return;
+        v = o;
+        n = m;
+    }
+    below = glow || (cull & DR_OWN) ? 0 : pave_tab[ramp & (FR_RAMPS - 1)];
+    for (i = 0; i < n; i++) {
+        int32_t a = v[i].c.a < VW_NEAR ? VW_NEAR : v[i].c.a, l = v[i].l, f = v[i].f;
+        s[i].x = FR_W * HALF + (int32_t)((i64)v[i].c.r * VW_F * ONE / a);
+        s[i].y = FR_H * HALF - (int32_t)((i64)v[i].c.u * VW_F * ONE / a);
+        s[i].z = (int32_t)(FR_ZK / a);
+        f = glow ? f / 2 : f;
+        if (dr_lamp && seen && !glow) {   /* back into the world: unturn() without its scale */
+            i64 cr = v[i].c.r, cu = v[i].c.u;
+            if (vw.zoom != 256)
+                cr = cr * 256 / vw.zoom, cu = cu * 256 / vw.zoom;
+            i64 h = ((i64)v[i].c.a * vw.cp22 - cu * vw.sp22) >> 22;   /* vw_cam's own sines, Q22 */
+            l = dr_lamp(vw.x + (int32_t)((cr * vw.cy22 + h * vw.sy22) >> 22), vw.y + (int32_t)((cu * vw.cp22 + (i64)v[i].c.a * vw.sp22) >> 22),
+                        vw.z + (int32_t)((h * vw.cy22 - cr * vw.sy22) >> 22), l);
+        }
+        l -= below;
+        /* Half a step up, so that rounding across the face never takes a
+           level below 0 or above 255. */
+        s[i].l = (l < 0 ? 0 : l > 255 ? 255 : l) << 16 | 0x8000;
+        s[i].f = (f < 0 ? 0 : f > 255 ? 255 : f) << 16 | 0x8000;
+    }
+    if ((cull & 1) && !dr_both) {
+        for (i = 0; i < n; i++) {
+            const struct sv *p = s + i, *q = s + (i + 1 < n ? i + 1 : 0);
+            area += (i64)p->x * q->y - (i64)q->x * p->y;
+        }
+        if (area <= 0)
+            return;
+    }
+    tx = glow || (cull & DR_FLAT) || dr_decal || dr_lay ? 0 : texture(&tp, v, n, ramp, s);
+    {
+        /* the light's share, for the shadows (shadow.h): the caller's, or
+           while they are on, what dr_light last gave, unless it glows */
+        uint32_t sp = (uint32_t)(dr_s >= 0 ? dr_s : sh_on && !glow ? dr_sun : 0);
+        for (i = 1; i + 1 < n; i++)
+            if (dr_lay && !tx)
+                lay_tri(s, s + i, s + i + 1, FR_WORD(ramp, 0, RP_SKY, 0) | sp << 24);
+            else
+                tri(s, s + i, s + i + 1, FR_WORD(ramp, 0, RP_SKY, 0) | sp << 24, tx);
+    }
+    dr_sun = DR_SOME;
+}

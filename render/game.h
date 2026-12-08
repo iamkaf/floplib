@@ -1,0 +1,100 @@
+/* game.h: what a game says to the renderer. Every file of render/ includes
+   this first: it includes the game's own render-game.h, found on the
+   include path, and gives what that leaves unsaid its default.
+
+   What render-game.h must give:
+   - `place`, the world drawn now: a pointer to a struct with the fields
+     of place.h's struct rd_place, by those names (or that struct).
+   - For the terrain (terrain.c) and the shadows (shadow.c), the ground:
+     int32_t wd_height(int32_t x, int32_t z), its height, Q12 m;
+     int wd_ground(int32_t x, int32_t z), its kind, WD_ROCK for rock;
+     int32_t wd_path(int32_t x, int32_t z), how far from a path's edge,
+     Q12 m, below 0 on it; int32_t wd_shore(int32_t x, int32_t z), the
+     same from the water's edge; int32_t wd_glow(int32_t x, int32_t z),
+     light the ground gives, 0 none; and WD_SIZE, the side of the region
+     the ground covers, Q12 m.
+
+   What it may give, each with its default:
+   - FLOP_DEV: a dev build (dr_none, vw_seen).
+   - RD_INDOORS, an expression, non-zero while the eye is in a room the
+     game draws itself: dr_poly hands each polygon to
+     RD_INDOOR_POLY(v, n, ramp, cull), unfogged, and no shadow is cast.
+     Default 0.
+   - RD_HEARING and RD_HEAR_SIDE(w, n): while RD_HEARING, each face
+     dr_poly is given, its n corners back in the world (int32_t [n][3],
+     Q12 m), for a check of what stands where. Default none.
+   - RD_DIM(struct look *): fr_look's palette changed before it is used
+     (a world's colours draining). Default none.
+   - RD_OWN_GIVEN: the ramps fr_own_ramp may give colours of their own,
+     a bit each. Default all.
+   - RD_NO_STARS(): non-zero hides the stars. Default 0.
+   - RD_GROUND(x, z): the ground a body's shadow falls on (cast.c), a
+     room's floor included. Default wd_height.
+   - The shadows (shadow.c):
+     RD_CASTERS, a file of rows, each CASTER(part, n, call), n how many
+     casters the part has now and call handing caster i's solids to
+     `out` if it reaches the box x0, z0 .. x1, z1 (shadow.h's
+     sh_solid_fn), or LATE(part, call), a shadow the part lays itself
+     after the levels: the file is included once at the top with neither
+     defined, for its declarations, then once with each defined. Default
+     none ("none.h").
+     RD_HERE(): the world being drawn is the one the levels are made for.
+     Default 1.
+     RD_NO_SUN(): this world's light comes from no one direction: no
+     shadows. Default 0.
+     RD_SHADOWS_AHEAD(): the game makes the levels itself, ahead of the
+     eye (sh_ahead): sh_tick leaves them. Default 0.
+     RD_CARDS, RD_NCARDS and RD_CARD_PIC: on a city (place.h), the cards
+     standing (struct card_at, shadow.h), how many, and their pictures
+     (struct card), which cast. Default none.
+     RD_WATER(g, x, y, z): on a city, a pixel of water (a share of 254),
+     its word g and where it is: the game's to move and light. Default
+     none.
+   - RD_SPAN(what): the work since the last mark was that name's, for a
+     harness that counts. Default nothing.
+   - RD_EDGES: a harness's count of how the shadows decided each pixel
+     (cast.c's cs_laid ..., shadow.c's sh_why). Default off. */
+
+#ifndef RD_GAME_H
+#define RD_GAME_H
+
+#include "render-game.h"
+
+#ifndef RD_INDOORS
+#define RD_INDOORS 0
+#define RD_INDOOR_POLY(v, n, ramp, cull) ((void)0)
+#endif
+#ifndef RD_OWN_GIVEN
+#define RD_OWN_GIVEN 0xffffffffu
+#endif
+#ifndef RD_NO_STARS
+#define RD_NO_STARS() 0
+#endif
+#ifndef RD_GROUND
+#define RD_GROUND wd_height
+#endif
+#ifndef RD_CASTERS
+#define RD_CASTERS "none.h"
+#endif
+#ifndef RD_HERE
+#define RD_HERE() 1
+#endif
+#ifndef RD_NO_SUN
+#define RD_NO_SUN() 0
+#endif
+#ifndef RD_SHADOWS_AHEAD
+#define RD_SHADOWS_AHEAD() 0
+#endif
+#ifndef RD_CARDS
+#define RD_CARDS ((const struct card_at *)0)
+#define RD_NCARDS 0
+#define RD_CARD_PIC ((const struct card *)0)
+#endif
+#ifndef RD_WATER
+#define RD_WATER(g, x, y, z) ((void)(g))
+#endif
+#ifndef RD_SPAN
+#define RD_SPAN(what) ((void)0)
+#endif
+
+#endif

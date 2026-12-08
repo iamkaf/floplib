@@ -1,0 +1,158 @@
+/* draw.h: convex polygons with depth, lit by the place's sun and fogged
+   with distance. Terrain, things and anything later go through dr_poly, so
+   everything shares one clipper, one rasterizer and one depth buffer.
+
+   The rules:
+   - Call dr_begin once a frame, before drawing anything: it takes the
+     sun and the draw distance from the place.
+   - A vertex is a point in the eye's frame (vw_cam) with a light level and
+     a fog amount, each 0 .. 255, which the polygon blends across its face.
+     Take them from dr_light and dr_fog: a vertex's light is its face's for
+     flat shading, or its own for smooth.
+   - dr_poly draws a convex polygon of 3 .. DR_MAXN corners in the ramp
+     given (place.h). It clips at VW_NEAR and at the picture's four edges,
+     so any corner may be anywhere, behind the eye included.
+   - With cull's bit 0 set, a polygon is drawn only from the side its
+     corners go round clockwise, as the eye sees them; with DR_FLAT set,
+     it has no texture, only its tones (a game's figures).
+   - A ramp in place->glow is drawn at the vertices' light as given, and
+     with half their fog.
+   - dr_out says which of those five sides a point is beyond, a bit each:
+     a polygon whose corners all share a bit is wholly out of view, which
+     a caller can test before it builds the polygon.
+   - A pixel is in a polygon when its centre is; polygons that share an
+     edge cover each pixel along it exactly once.
+   - Texture plugs in to the inner loop of tri() in draw.c, where a level
+     is written: the texture lane adds its coordinates to struct dv and to
+     the attributes tri() interpolates (divided by depth, as fr_z is, so
+     they stay straight in perspective). Nothing outside draw.c changes. */
+
+#ifndef DRAW_H
+#define DRAW_H
+
+#include "view.h"
+#include "frame.h"
+
+#define DR_MAXN 8
+
+/* The least half thickness (Q12 m) a thin thing d from the eye (Q12 m)
+   is built with: a pixel and a quarter across on the picture. Thinner, a
+   pixel's centre fell in it on one frame and not on the next, and it
+   came and went in dashes as the eye moved; the rasterizer cannot keep
+   it, since every pixel it gave a thin face it took from a face beside
+   it (thin faces, 26 Nov). So it is kept where the thing is
+   built: far beams, a room's boxes, lights in the dark. zoom:
+   the view's, Q8, 256 none. */
+static inline int32_t dr_floor(int32_t d, int32_t zoom)
+{
+    return (int32_t)((i64)d * 5 * 256 / ((i64)VW_F * 8 * (zoom > 0 ? zoom : 256)));
+}
+#define DR_FLAT 2                      /* dr_poly: no texture */
+#define DR_OWN  4                      /* dr_poly: at its own level, never the finish's paving a step down
+                                          (draw.c's pave_step): a stone laid and lit by itself */
+#define DR_EMIT 8                      /* dr_poly indoors (game.h's RD_INDOOR_POLY): it gives light, at its corners'
+                                          levels as given, and the room's light leaves it as it is (a shaft
+                                          of light) */
+
+struct dv {
+    struct cam c;                      /* where, in the eye's frame */
+    int32_t l, f;                      /* light and fog, 0 .. 255 */
+};
+
+/* The shadows (shadow.h): dr_light also leaves in dr_sun the light's
+   share of the level it gave, and while sh_on is set dr_poly writes it
+   into bits 24 to 31 of each word it draws (frame.h), unless its ramp
+   glows; a polygon whose light did not come from dr_light takes DR_SOME.
+   A caller with a share of its own sets dr_s to it (0 none, 254 water,
+   255 a painted card), and back to -1, which dr_begin sets: the share as
+   above. */
+#define DR_SOME 64
+extern int dr_decal;                   /* while set, dr_poly draws nothing: it takes the light's share off
+                                          the pixels already there at its depth, within 1 / 2^dr_decal of it
+                                          (shadow.h's sh_decal) */
+extern int32_t dr_sun, dr_s;
+
+/* While dr_mark is set, an untextured polygon also sets dr_mark[y * FR_W
+   + x] to 1 at every pixel it writes, and widens dr_box (x0, y0, x1, y1,
+   the last two past the end) to hold them, so that a caller can tell
+   which pixels it drew without saving the depths before (a figure's
+   rim). The caller sets dr_box empty first and clears the marks after. */
+extern uint8_t *dr_mark;
+extern uint8_t dr_markv;               /* what a mark is: 1, or a figure's colours (frame.h's fr_fig_ramp) */
+extern int32_t dr_box[4];
+
+/* While dr_hide is set, it holds for each 8 x 8 tile of the picture
+   (FR_W / 8 a row) a depth no nearer than any pixel's in it, and a
+   triangle that could not pass the depth test anywhere in the tiles it
+   covers is not drawn: what it would have drawn is nothing, so the
+   picture is the same, only sooner. It holds only while nothing but
+   dr_poly writes depths and the tiles are no nearer than the depths
+   (a city's buildings, drawn while it is kept). */
+extern const int32_t *dr_hide;
+/* and while it is set, each tile written in its middle row (the fifth of
+   its eight) since the caller last took them is listed once:
+   dr_dirty[0 .. dr_ndirty - 1], with its byte in dr_seen set, which the
+   caller clears as it takes it. A tile written only in its other rows is
+   not listed: its depth stays farther than the truth, which is safe. */
+extern uint16_t dr_dirty[];
+extern uint8_t dr_seen[];
+extern int dr_ndirty;
+
+/* A world lit by one thing on the ground: while set,
+   the light of every vertex of a polygon whose ramp does not glow is what
+   it gives back for the light given, at that vertex's place in the world
+   (Q12 metres), outdoors. */
+extern int32_t (*dr_lamp)(int32_t x, int32_t y, int32_t z, int32_t l);
+extern int32_t dr_nw[3];               /* the face's normal in the world, Q14, turned to the eye, */
+void dr_normal(void);                  /* once dr_lamp, asked of a face, has called this for it; */
+extern int32_t dr_nat[3];              /* and its first corner in the world, as it was given: the same
+                                          point every frame, where the corner dr_lamp is asked of first
+                                          is whichever the clipping left */
+extern int dr_nflat;                   /* and whether it is drawn DR_FLAT (a figure, a flower) */
+extern uint32_t dr_npoly;              /* and which face it is: one more each face */
+extern int dr_nown;                    /* set by dr_lamp's owner: its DR_FLAT faces want their normal too */
+
+/* While dr_both is set, every polygon is drawn from both sides, whatever
+   its cull says: what the check of things seen from below
+   holds the picture to, so that the sky showing through
+   a shape where its faces, drawn from both sides, would cover it is a
+   face missing or turned the wrong way. The game never sets it. */
+extern int dr_both;
+
+/* While dr_soft is set, 9 .. 16, an untextured polygon is written only on
+   that many, less 8, of the ordered pattern's every other pixel: 16 is a
+   chequer, a tone step half as strong, which is how a paving's joint is
+   drawn (Kaf's choice, K-0869: wide and soft); fewer, a joint fading out
+   whole with distance. The caller sets it back to 0. */
+extern int dr_soft;
+
+/* While dr_lay is set, an untextured polygon lies on what is already
+   drawn, as a shadow, a patch of light, an inlay or a joint lies on a
+   floor: its colour is written only where the picture holds a surface
+   within a hair of its own depth, the depth is left as it was, and it
+   reaches an eighth of a pixel past its outline, so that one laid to the
+   edge of what it lies on covers it to that edge. What lies on what is the order
+   they are drawn in. The caller sets it back to 0. */
+extern int dr_lay;
+
+void    dr_begin(void);
+int32_t dr_light(i64 nx, i64 ny, i64 nz);   /* a face's light from its outward normal, any length */
+int32_t dr_fog(struct cam c);               /* fog at a point */
+/* the sides of the view it is beyond, bits 0 .. 4: inline, as vw_cam is,
+   asked of every corner drawn */
+static inline __attribute__((always_inline)) int dr_out(struct cam c)
+{
+    i64 x = (i64)c.r * VW_F, y = (i64)c.u * VW_F, w = (i64)c.a * (FR_W / 2), h = (i64)c.a * (FR_H / 2);
+
+    return (c.a < VW_NEAR) | (w + x < 0) << 1 | (w - x < 0) << 2 | (h - y < 0) << 3 | (h + y < 0) << 4;
+}
+/* dr_poly for a caller that has asked dr_out of every corner already: `any`
+   their sides or'd together, and not all the corners beyond one side
+   (a polygon wholly out of view is the caller's to pass over); -1 asks
+   them here. */
+void    dr_poly_any(const struct dv *v, int n, int ramp, int cull, int any);
+static inline void dr_poly(const struct dv *v, int n, int ramp, int cull) { dr_poly_any(v, n, ramp, cull, -1); }
+extern int dr_none;                    /* a dev build's (FLOP_DEV): set, nothing rasterized, the geometry worked
+                                          out alone (a check's tick before the one it looks at) */
+
+#endif
