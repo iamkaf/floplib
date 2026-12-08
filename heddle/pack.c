@@ -25,9 +25,12 @@
 #include "lzma/Bra.h"
 #ifdef _WIN32
 #include <direct.h>
+#include <process.h>
+#include <windows.h>
 #define popen _popen
 #define pclose _pclose
 #else
+#include <pthread.h>
 #include <unistd.h>
 #endif
 
@@ -395,22 +398,42 @@ static void encode(buf *data, const uint8_t *ops, const buf *tokens)
     free(keys);
 }
 
-/* ---- LZMA: raw LZMA1 with an end marker, one encoder setting ---- */
+/* ---- LZMA: raw LZMA1 with an end marker ---- */
 
-/* An 8 MiB window (the readers'), BT3, depth 256, nice length 64: the
-   setting that packed the README's game core smallest with this encoder. */
+/* How the encoder looks for matches, in liblzma's terms (its
+   lzma_options_lzma and numbers): the window, the match finder (its hash
+   bytes, plus 0x10 for a binary tree), how deep it looks (0: liblzma's
+   default for the finder), the nice length and the mode. lc/lp/pb are
+   each stream's own. A member's window is at most the readers' 8 MiB
+   (FORMAT.md); an embedder's own streams may take any. */
+enum { MF_HC3 = 0x03, MF_HC4 = 0x04, MF_BT2 = 0x12, MF_BT3 = 0x13, MF_BT4 = 0x14 };
+enum { MODE_FAST = 1, MODE_NORMAL = 2 };
+typedef struct {
+    uint32_t dict_size, nice_len, depth;
+    unsigned mf, mode;
+} setting;
+
+/* A member's setting unless told otherwise: an 8 MiB window, BT3, depth
+   256, nice length 64, which packed the README's game core smallest with
+   this encoder. */
+static const setting MEMBER = { 1u << 23, 64, 256, MF_BT3, MODE_NORMAL };
+
 #ifdef HEDDLE_LIBLZMA
-static void compress(buf *out, const uint8_t *in, size_t n, unsigned lc, unsigned lp, unsigned pb)
+static void compress(buf *out, const uint8_t *in, size_t n, const setting *s, unsigned lc, unsigned lp, unsigned pb)
 {
     lzma_options_lzma opt;
     lzma_lzma_preset(&opt, 9 | LZMA_PRESET_EXTREME);
-    opt.dict_size = 1u << 23, opt.mf = LZMA_MF_BT3, opt.depth = 256, opt.nice_len = 64;
+    opt.dict_size = s->dict_size, opt.mf = (lzma_match_finder)s->mf, opt.depth = s->depth;
+    opt.nice_len = s->nice_len, opt.mode = (lzma_mode)s->mode;
     opt.lc = lc, opt.lp = lp, opt.pb = pb;
     lzma_filter filters[] = { { LZMA_FILTER_LZMA1, &opt }, { LZMA_VLI_UNKNOWN, NULL } };
-    size_t pos = 0, bound = lzma_stream_buffer_bound(n);
+    size_t pos = 0, room = lzma_stream_buffer_bound(n);  /* .xz's bound: raw LZMA1 of random bytes takes more */
+    lzma_ret r;
     out->n = 0;
-    grow(out, bound);
-    if (lzma_raw_buffer_encode(filters, NULL, in, n, out->b, &pos, bound) != LZMA_OK)
+    grow(out, room);
+    while ((r = lzma_raw_buffer_encode(filters, NULL, in, n, out->b, &pos, out->cap)) == LZMA_BUF_ERROR)
+        pos = 0, grow(out, out->cap + room);
+    if (r != LZMA_OK)
         die("liblzma failed");
     out->n = pos;
 }
@@ -447,13 +470,21 @@ static void *alloc(void *p, size_t n) { (void)p; return malloc(n); }
 static void release(void *p, void *q) { (void)p; free(q); }
 static ISzAlloc heap = { alloc, release };
 
-static void compress(buf *out, const uint8_t *in, size_t n, unsigned lc, unsigned lp, unsigned pb)
+/* The SDK's names for the setting. Its own default depth is not
+   liblzma's, so 0 is given as liblzma's. A window larger than the input
+   finds nothing more, and the SDK clears a hash table as large as the
+   window before it starts: so the window is cut to the input. */
+static void compress(buf *out, const uint8_t *in, size_t n, const setting *s, unsigned lc, unsigned lp, unsigned pb)
 {
     CLzmaEncProps props;
+    unsigned tree = s->mf >> 4 & 1;
     LzmaEncProps_Init(&props);
-    props.level = 9, props.dictSize = 1u << 23, props.algo = 1, props.btMode = 1;
-    props.numHashBytes = 3, props.mc = 256, props.fb = 64, props.numThreads = 1;
-    props.lc = (int)lc, props.lp = (int)lp, props.pb = (int)pb, props.writeEndMark = 1;
+    props.level = 9, props.dictSize = s->dict_size < n ? s->dict_size : n < 4096 ? 4096 : (uint32_t)n;
+    props.algo = s->mode == MODE_NORMAL;
+    props.btMode = (int)tree, props.numHashBytes = (int)(s->mf & 15), props.fb = (int)s->nice_len;
+    props.mc = s->depth ? s->depth : tree ? 16 + s->nice_len / 2 : 4 + s->nice_len / 4;
+    props.numThreads = 1, props.writeEndMark = 1;
+    props.lc = (int)lc, props.lp = (int)lp, props.pb = (int)pb;
     reader r = { { read_some }, in, n };
     writer w = { { write_some }, out };
     CLzmaEncHandle e = LzmaEnc_Create(&heap);
@@ -464,6 +495,54 @@ static void compress(buf *out, const uint8_t *in, size_t n, unsigned lc, unsigne
     LzmaEnc_Destroy(e, &heap, &heap);
 }
 #endif
+
+/* ---- Side by side ---- */
+
+/* A stream to compress: compress()'s arguments. */
+typedef struct {
+    buf *out;
+    const uint8_t *in;
+    size_t n;
+    const setting *s;
+    unsigned lc, lp, pb;
+} job;
+
+#ifdef _WIN32
+static unsigned __stdcall work(void *p)
+#else
+static void *work(void *p)
+#endif
+{
+    job *j = p;
+    compress(j->out, j->in, j->n, j->s, j->lc, j->lp, j->pb);
+    return 0;
+}
+
+/* Each of n jobs, at most 32, in a thread of its own, side by side, as
+   heddle.py compresses a member's tries: the same bytes as one after
+   another, in the time of the longest. */
+static void side_by_side(job *jobs, int n)
+{
+#ifdef _WIN32
+    HANDLE t[32];
+    for (int i = 0; i < n; i++)
+        if (!(t[i] = (HANDLE)_beginthreadex(NULL, 1u << 20, work, &jobs[i], 0, NULL)))
+            die("cannot start a thread");
+    for (int i = 0; i < n; i++)
+        WaitForSingleObject(t[i], INFINITE), CloseHandle(t[i]);
+#else
+    pthread_t t[32];
+    pthread_attr_t a;
+    if (pthread_attr_init(&a) || pthread_attr_setstacksize(&a, 1u << 20))
+        die("cannot start a thread");
+    for (int i = 0; i < n; i++)
+        if (pthread_create(&t[i], &a, work, &jobs[i]))
+            die("cannot start a thread");
+    for (int i = 0; i < n; i++)
+        pthread_join(t[i], NULL);
+    pthread_attr_destroy(&a);
+#endif
+}
 
 /* ---- The member ---- */
 
@@ -487,100 +566,106 @@ static uint32_t crc32(uint32_t crc, const uint8_t *p, size_t n)
    targets, opcodes, the data. */
 static const uint8_t GROUPS[4][4] = { { 9, 0, 0, 2 }, { 18, 1, 2, 2 }, { 19, 3, 0, 0 }, { NS + 1, 0, 1, 2 } };
 
-/* The blocks of fields into payload, or 0 when one is over the limit. *xor
-   says whether the JCC stream's XOR made its block smaller. */
-static int grouped(buf *payload, const buf *fields, size_t n, const uint8_t *ops, const buf *tokens, int *xor)
+/* The member of fields, an image of n bytes: one stream of them all, or,
+   if smaller, a block a group, each of the smallest of its tries: the
+   group, the group with the JCC stream's u32s each XORed with the one
+   before, and the opcode dictionary of ops and tokens. Every try is
+   compressed side by side. */
+static void member(buf *out, const buf *fields, size_t n, const uint8_t *ops, const buf *tokens, const setting *s)
 {
     const uint8_t *f = fields->b;
-    size_t head = 4 * (NS + 2), offset[NS + 2], start = 0;
-    buf block = { 0 }, other = { 0 }, xored = { 0 }, dict = { 0 };
-
-    offset[0] = head;
-    for (int i = 0; i < NS; i++)
-        offset[i + 1] = offset[i] + load4(f + 8 + 4 * i);
-    offset[NS + 1] = fields->n;
-    payload->n = 0;
-    *xor = 0;
-    for (int g = 0; g < 4; g++) {
-        unsigned stop = GROUPS[g][0], lc = GROUPS[g][1], lp = GROUPS[g][2], pb = GROUPS[g][3];
-        size_t end = offset[stop];
-        unsigned props = (pb * 5 + lp) * 9 + lc;
-        if (start < end) {
-            compress(&block, f + start, end - start, lc, lp, pb);
-            size_t jcc = offset[JCC_AT];
-            if (start <= jcc && jcc < end && offset[JCC_AT + 1] > jcc) {
-                xored.n = 0;           /* each u32 XORed with the one before */
-                put(&xored, f + start, end - start);
-                uint32_t prev = 0;
-                for (size_t p = jcc - start; p < offset[JCC_AT + 1] - start; p += 4) {
-                    uint32_t v = load4(xored.b + p);
-                    store4(xored.b + p, v ^ prev);
-                    prev = v;
-                }
-                compress(&other, xored.b, xored.n, lc, lp, pb);
-                if (other.n < block.n) {
-                    buf t = block;
-                    block = other, other = t, *xor = 1;
-                }
-            }
-            if (stop == OP + 1 && tokens->n > 4) {
-                encode(&dict, ops, tokens);
-                if (dict.n && dict.n <= n) {
-                    other.n = 0;
-                    compress(&other, dict.b, dict.n, lc, lp, pb);
-                    if (4 + other.n < block.n) {
-                        block.n = 0;
-                        put4(&block, (uint32_t)dict.n);
-                        put(&block, other.b, other.n);
-                        props = 253;
-                    }
-                }
-            }
-            if (block.n > LIMIT)
-                return 0;
-            put1(payload, props);
-            put4(payload, (uint32_t)block.n);
-            put4(payload, (uint32_t)(end - start));
-            put(payload, block.b, block.n);
-        }
-        start = end;
-    }
-    free(block.b), free(other.b), free(xored.b), free(dict.b);
-    return 1;
-}
-
-static void member(buf *out, const buf *fields, size_t n, const uint8_t *ops, const buf *tokens)
-{
-    buf payload = { 0 }, blocks = { 0 };
+    size_t offset[NS + 2], start = 0;
+    buf tries[13] = { { 0 } }, xored = { 0 }, dict = { 0 }, blocks = { 0 }, *payload = &tries[0];
+    job jobs[13];
+    int njobs = 0, at[4][3], xor = 0, whole = 1;
     const char *magic = "HDS2";
-    int xor;
 
     if (n > 0xFFFFFF00u || fields->n > LIMIT)
         die("an image is at most 0xffffff00 bytes");
-    compress(&payload, fields->b, fields->n, 3, 0, 2);
-    if (fields->n >= 1024                /* small members cannot recover the block headers */
-        && grouped(&blocks, fields, n, ops, tokens, &xor) && blocks.n < payload.n) {
-        buf t = payload;
-        payload = blocks, blocks = t;
-        magic = xor ? "HDX2" : "HDB2";
+    jobs[njobs++] = (job){ &tries[0], f, fields->n, s, 3, 0, 2 };
+    memset(at, 0xFF, sizeof at);
+    if (fields->n >= 1024) {             /* small members cannot recover the block headers */
+        offset[0] = 4 * (NS + 2);
+        for (int i = 0; i < NS; i++)
+            offset[i + 1] = offset[i] + load4(f + 8 + 4 * i);
+        offset[NS + 1] = fields->n;
+        for (int g = 0; g < 4; g++) {
+            unsigned stop = GROUPS[g][0], lc = GROUPS[g][1], lp = GROUPS[g][2], pb = GROUPS[g][3];
+            size_t end = offset[stop], jcc = offset[JCC_AT];
+            if (start < end) {
+                at[g][0] = njobs;
+                jobs[njobs] = (job){ &tries[njobs], f + start, end - start, s, lc, lp, pb }, njobs++;
+                if (start <= jcc && jcc < end && offset[JCC_AT + 1] > jcc) {
+                    put(&xored, f + start, end - start);
+                    uint32_t prev = 0;
+                    for (size_t p = jcc - start; p < offset[JCC_AT + 1] - start; p += 4) {
+                        uint32_t v = load4(xored.b + p);
+                        store4(xored.b + p, v ^ prev);
+                        prev = v;
+                    }
+                    at[g][1] = njobs;
+                    jobs[njobs] = (job){ &tries[njobs], xored.b, xored.n, s, lc, lp, pb }, njobs++;
+                }
+                if (stop == OP + 1 && tokens->n > 4) {
+                    encode(&dict, ops, tokens);
+                    if (dict.n && dict.n <= n) {
+                        at[g][2] = njobs;
+                        jobs[njobs] = (job){ &tries[njobs], dict.b, dict.n, s, lc, lp, pb }, njobs++;
+                    }
+                }
+            }
+            start = end;
+        }
     }
-    if (payload.n > LIMIT - 16)
+    side_by_side(jobs, njobs);
+    start = 0;
+    for (int g = 0; g < 4 && fields->n >= 1024; g++) {
+        size_t end = offset[GROUPS[g][0]];
+        unsigned props = (GROUPS[g][3] * 5u + GROUPS[g][2]) * 9 + GROUPS[g][1];
+        if (at[g][0] >= 0) {
+            buf *block = &tries[at[g][0]];
+            if (at[g][1] >= 0 && tries[at[g][1]].n < block->n)
+                block = &tries[at[g][1]], xor = 1;
+            if (at[g][2] >= 0 && 4 + tries[at[g][2]].n < block->n) {
+                if (4 + tries[at[g][2]].n > LIMIT)
+                    whole = 0;
+                put1(&blocks, 253);
+                put4(&blocks, (uint32_t)(4 + tries[at[g][2]].n));
+                put4(&blocks, (uint32_t)(end - start));
+                put4(&blocks, (uint32_t)dict.n);
+                put(&blocks, tries[at[g][2]].b, tries[at[g][2]].n);
+            } else {
+                if (block->n > LIMIT)
+                    whole = 0;
+                put1(&blocks, props);
+                put4(&blocks, (uint32_t)block->n);
+                put4(&blocks, (uint32_t)(end - start));
+                put(&blocks, block->b, block->n);
+            }
+        }
+        start = end;
+    }
+    if (fields->n >= 1024 && whole && blocks.n < payload->n)
+        payload = &blocks, magic = xor ? "HDX2" : "HDB2";
+    if (payload->n > LIMIT - 16)
         die("a member is at most 4 GiB - 1 bytes, the C reader's limit");
     out->n = 0;
     put(out, magic, 4);
     put4(out, (uint32_t)n);
     put4(out, (uint32_t)fields->n);
-    put4(out, crc32(crc32(0, out->b, 12), payload.b, payload.n));
-    put(out, payload.b, payload.n);
-    free(payload.b), free(blocks.b);
+    put4(out, crc32(crc32(0, out->b, 12), payload->b, payload->n));
+    put(out, payload->b, payload->n);
+    for (int i = 0; i < njobs; i++)
+        free(tries[i].b);
+    free(xored.b), free(dict.b), free(blocks.b);
 }
 
 /* The member of mem, read back by the C reader before it is given. */
-static void pack(buf *out, const uint8_t *mem, size_t n, size_t lo, size_t hi)
+static void pack(buf *out, const uint8_t *mem, size_t n, size_t lo, size_t hi, const setting *s)
 {
     buf fields = { 0 }, tokens = { 0 };
     split(&fields, mem, n, lo, hi, &tokens);
-    member(out, &fields, n, st[OP].b, &tokens);
+    member(out, &fields, n, st[OP].b, &tokens, s);
     uint8_t *image = malloc(n + 1), *scratch = malloc(fields.n);
     if (!image || !scratch)
         die("out of memory");
@@ -760,7 +845,7 @@ static long long bcj2(const uint8_t *d, size_t n)
     return packed;
 }
 
-static size_t lzma_size(const uint8_t *d, size_t n, int x86)
+static size_t lzma_size(const uint8_t *d, size_t n, int x86, const setting *s)
 {
     buf in = { 0 }, out = { 0 };
     put(&in, d, n);
@@ -769,7 +854,7 @@ static size_t lzma_size(const uint8_t *d, size_t n, int x86)
         x86_Convert_Init(state);
         x86_Convert(in.b, n, 0, &state, 1);
     }
-    compress(&out, in.b, n, 3, 0, 2);
+    compress(&out, in.b, n, s, 3, 0, 2);
     free(in.b), free(out.b);
     return out.n;
 }
@@ -778,10 +863,12 @@ static size_t lzma_size(const uint8_t *d, size_t n, int x86)
 
 static void usage(void)
 {
-    fputs("usage: heddle pack INPUT OUTPUT [--code LO HI]\n"
+    fputs("usage: heddle pack INPUT OUTPUT [--code LO HI] [SETTING]\n"
           "       heddle unpack INPUT OUTPUT\n"
           "       heddle fields INPUT OUTPUT [--code LO HI]\n"
-          "       heddle compare INPUT [--code LO HI]\n", stderr);
+          "       heddle compare INPUT [--code LO HI] [SETTING]\n"
+          "SETTING: --dict-size N (at most 8 MiB), --nice-len N, --depth N,\n"
+          "         --mf hc3|hc4|bt2|bt3|bt4, --mode fast|normal\n", stderr);
     exit(2);
 }
 
@@ -811,11 +898,48 @@ static uint64_t number(const char *s)
     return v;
 }
 
+/* The setting's option name, with its value: 1 if name is one of them. A
+   member's window is at most the readers' 8 MiB. */
+static int option(setting *s, const char *name, const char *value)
+{
+    static const char *const finders[] = { "hc3", "hc4", "bt2", "bt3", "bt4" };
+    static const unsigned mfs[] = { MF_HC3, MF_HC4, MF_BT2, MF_BT3, MF_BT4 };
+    uint64_t v;
+    int f = 0;
+
+    if (!strcmp(name, "--mf")) {
+        while (f < 5 && strcmp(value, finders[f]))
+            f++;
+        if (f == 5)
+            usage();
+        s->mf = mfs[f];
+    } else if (!strcmp(name, "--mode")) {
+        if (strcmp(value, "fast") && strcmp(value, "normal"))
+            usage();
+        s->mode = strcmp(value, "fast") ? MODE_NORMAL : MODE_FAST;
+    } else if (!strcmp(name, "--dict-size")) {
+        if ((v = number(value)) < 4096 || v > 1u << 23)
+            usage();
+        s->dict_size = (uint32_t)v;
+    } else if (!strcmp(name, "--nice-len")) {
+        if ((v = number(value)) < 2 || v > 273)
+            usage();
+        s->nice_len = (uint32_t)v;
+    } else if (!strcmp(name, "--depth")) {
+        if ((v = number(value)) > UINT32_MAX)
+            usage();
+        s->depth = (uint32_t)v;
+    } else
+        return 0;
+    return 1;
+}
+
 int main(int argc, char **argv)
 {
     const char *cmd = argc > 1 ? argv[1] : "", *path[2] = { 0 };
     int paths = 0, bounded = 0, want;
     uint64_t lo = 0, hi = 0;
+    setting s = MEMBER;
 
     want = !strcmp(cmd, "compare") ? 1
          : !strcmp(cmd, "pack") || !strcmp(cmd, "unpack") || !strcmp(cmd, "fields") ? 2 : 0;
@@ -824,6 +948,9 @@ int main(int argc, char **argv)
     for (int i = 2; i < argc; i++)
         if (!strcmp(argv[i], "--code") && strcmp(cmd, "unpack") && i + 2 < argc && !bounded)
             lo = number(argv[i + 1]), hi = number(argv[i + 2]), i += 2, bounded = 1;
+        else if ((!strcmp(cmd, "pack") || !strcmp(cmd, "compare")) && i + 1 < argc
+                 && option(&s, argv[i], argv[i + 1]))
+            i++;
         else if (argv[i][0] == '-' && argv[i][1])
             usage();
         else if (paths < want)
@@ -865,13 +992,13 @@ int main(int argc, char **argv)
         free(in.b), free(out.b);
         return 0;
     }
-    pack(&out, in.b, in.n, l, h);
+    pack(&out, in.b, in.n, l, h, &s);
     if (!strcmp(cmd, "pack"))
         spill(path[1], out.b, out.n);
     else {
         long long seven = bcj2(in.b, in.n);
         printf("input\tLZMA\tx86 BCJ\tBCJ2\theddle\n%llu\t%llu\t%llu\t", (unsigned long long)in.n,
-               (unsigned long long)lzma_size(in.b, in.n, 0), (unsigned long long)lzma_size(in.b, in.n, 1));
+               (unsigned long long)lzma_size(in.b, in.n, 0, &s), (unsigned long long)lzma_size(in.b, in.n, 1, &s));
         if (seven < 0)
             printf("n/a");
         else
