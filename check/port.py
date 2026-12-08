@@ -262,23 +262,23 @@ def kill(pid):
         _k32.CloseHandle(h)
 
 
-# ---------------------------------------------------------------- below Kaf
+# ---------------------------------------------------------------- below the person's programs
 
 IDLE, BELOW_NORMAL, NORMAL = 0x40, 0x4000, 0x20
 
 
 def below(pid="self"):
-    """Windows: a process below every program of Kaf's, which is born
-    normal: the idle priority class, low IO priority and very low memory
+    """Windows: a process below every program of its person's, which is
+    born normal: the idle priority class, low IO priority and very low memory
     priority, and no crash box, all of which its children inherit. True if
     it was moved. (Linux: ceiling.below.)
 
     Low IO, not very low: very low is background IO, which Windows holds
     back while any other IO runs, and Defender reads every file a build
     writes as it is written. A quick check after a change to the core
-    passed in 53 and 58 s at very low, 28 and 39 s at low (Glass, 7 Dec,
-    the same 15 subjects run); low is still below Kaf's programs, which
-    are normal."""
+    passed in 53 and 58 s at very low, 28 and 39 s at low (the same 15
+    subjects run); low is still below the person's programs, which are
+    normal."""
     if not WINDOWS:
         return False
     me = pid == "self" or int(pid) == os.getpid()
@@ -328,7 +328,7 @@ def nice():
 
 
 def quiet_crashes():
-    """A crash of anything we run puts no box on Kaf's screen: the error
+    """A crash of anything we run puts no box on the person's screen: the error
     mode, which every child inherits (SEM_FAILCRITICALERRORS,
     SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX)."""
     if WINDOWS:
@@ -497,8 +497,8 @@ def forget(pid):
 
 def detached(below=True):
     """Popen's arguments for a child that is to outlive the command that
-    starts it (a play session's keeper, the standing reviewer's agent, a
-    window Kaf asked for). Linux: a session of its own. Windows, where
+    starts it (a play session's keeper, a long-running helper, a window
+    someone asked for). Linux: a session of its own. Windows, where
     start_new_session does nothing: out of the Job contain() keeps the
     command in, which would end it as the command returns, in a process
     group of its own and with no console window; below normal priority
@@ -602,7 +602,7 @@ def slashed(path):
     return path
 
 
-# Where a Windows machine's compilers are (glass-toolchain's layout):
+# Where a Windows machine's compilers are (a toolchain directory):
 # FLOP_TOOLCHAIN, else the game's (its check module's TOOLCHAIN), else
 # ~/GAME_ID/toolchain.
 TOOLCHAIN = (os.environ.get("FLOP_TOOLCHAIN") or flopgame.hook("TOOLCHAIN") or
@@ -616,7 +616,7 @@ _SYSTEM = ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", 
 
 
 def toolchain_bins():
-    """The bin directories of the compilers glass-toolchain installs
+    """The bin directories of the compilers in the toolchain directory
     (TOOLCHAIN): TOOLCHAIN/bin,
     TOOLCHAIN/*/bin and an MSYS2's native compilers (msys64/ucrt64/bin and
     the like, never its usr/bin, whose shell is not Git Bash's), those that
@@ -703,9 +703,9 @@ def run_scripts():
 def c_compiler():
     """The C compiler a tool builds this machine's own programs with (the
     store's tracer, a packer's checker). Linux: cc. Windows: clang, from
-    glass-toolchain's directory or PATH, else an MSYS2 or other gcc that
-    makes Windows programs; None when there is none. Glass's gcc is
-    kaffe's, a cross compiler for Linux (MACHINES.md), never this one."""
+    the toolchain's directory or PATH, else an MSYS2 or other gcc that
+    makes Windows programs; None when there is none. A gcc that makes
+    Linux programs (a cross compiler for a game's core) is never this one."""
     if not WINDOWS:
         return shutil.which("cc")
     found = shutil.which("clang", path=system_path())
@@ -750,7 +750,7 @@ def lf():
             pass
 
 
-# ---------------------------------------------------------------- the checks' own programs (glass-check)
+# ---------------------------------------------------------------- the checks' own programs
 
 def replace(src, dst, tries=40):
     """os.replace, which on Windows is refused while another process has dst
@@ -822,7 +822,7 @@ if WINDOWS:
     os.environ.setdefault("PYTHONUTF8", "1")
     if SITE not in os.environ.get("PYTHONPATH", "").split(os.pathsep):
         os.environ["PYTHONPATH"] = os.pathsep.join(p for p in (SITE, os.environ.get("PYTHONPATH")) if p)
-    # Pillow, which the tools' pictures use (kaffe's Python has it): in
+    # Pillow, which the tools' pictures use (a Linux system's Python has it): in
     # TOOLCHAIN/python, never in its person's own Python.
     if os.path.isdir(os.path.join(TOOLCHAIN, "python")) and os.path.join(TOOLCHAIN, "python") not in sys.path:
         sys.path.append(os.path.join(TOOLCHAIN, "python"))

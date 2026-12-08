@@ -55,7 +55,7 @@ static inline __attribute__((always_inline)) int32_t fx_len_inline(i64 x, i64 y,
 }
 /* k of n, smooth at both ends: 0 .. 65536 (Q16). An ease in 256ths moves
    a slow thing in steps at its slow ends, where it changes by less than
-   one a frame (Kaf, K-1224: "I can see the objects stepping"). */
+   one a frame, and it is seen to step. */
 static inline int32_t fx_ease(i64 k, i64 n)
 {
     i64 f;

@@ -535,7 +535,7 @@ void fr_clear(void)
     __builtin_memset(fr_z, 0, sizeof fr_z);
 }
 
-/* The view's roll (fr_roll; Kaf, K-0991: "A", the lean alone): the
+/* The view's roll (fr_roll; the lean alone, chosen by eye): the
    picture leaned about its middle, by fr_roll in 1/65536 turn, +
    clockwise. The words and the figures' own colours are read from where
    that puts them, the edge's own pixel past the edge; the dither's

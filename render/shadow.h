@@ -1,5 +1,5 @@
-/* shadow.h: every shadow in the game, by one rule (Kaf, K-0650: "Just make
-   all the shadows in the game consistent"):
+/* shadow.h: every shadow in the game, by one rule, so that all of them
+   are consistent:
 
      Everything that stands out of doors casts its own shape from its
      place's one light, the sun's heading from at least SH_UP degrees up,

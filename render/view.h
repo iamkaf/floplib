@@ -31,7 +31,7 @@
      of two of vw_ray's: those are rounded to whole units of a ray 40960
      long, and stepped across the picture they land up to 6 pixels off
      where vw_cam puts the same point, by an amount that changes with
-     every heading (the core of the planet seen to fidget, Kaf, K-0280).
+     every heading (the core of a planet seen to fidget).
      Stepped by these, every pixel is within a fraction of one
      (a check holds them to it).
    - vw_zoom narrows the view, Q8, or widens it, below 256 (a dash): above 256, vw_cam's right and up are

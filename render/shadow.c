@@ -256,8 +256,8 @@ static void stamp(const struct card_at *c)
        rows. Then cast smoothed: a cell takes the highest top and the lowest
        bottom within SMOOTH of it, so a crown's shadow is a round mass,
        not its leaves' teeth, which a floor seen at a shallow angle
-       samples a few of, different ones each frame as the eye walks (Kaf on
-       K-0397: the landing's floor glitching). */
+       samples a few of, different ones each frame as the eye walks (a
+       floor that glitched as one walked it). */
     {
         enum { MAXJ = 96 };
         int16_t tops[MAXJ], bots[MAXJ];
@@ -561,8 +561,8 @@ void sh_dir(int32_t d[3])
 /* The light's share as the shadow takes it off word g: under the hard
    finish, which shows each level as its nearest entry, a whole number of
    its ramp's steps, at least one, so that what a surface's pattern does
-   to its level in the light it still does in the shade (Kaf, K-0605: a
-   floor's pattern never stops at a line). */
+   to its level in the light it still does in the shade (a floor's
+   pattern never stops at a line). */
 static int32_t share_was = -1, share_got;   /* the last asked, (ramp, share), and its answer */
 
 static inline __attribute__((always_inline)) int32_t share(uint32_t g, int32_t sp)
@@ -1061,7 +1061,7 @@ static int ask(int x, int y)
         /* asked again from out of its own face: a wall's foot in the grid
            is a staircase of cells, and a face the light grazes would read
            its own building's cells beside it, a different few in each
-           column and each frame (the flicker Kaf saw on 17 Nov) */
+           column and each frame, which flickered */
         dk = dark_off(lv + k, zb, x, y, a, ru, rv, rh, P.rx, P.ry, pu - P.bu[k], pv, py + P.by[k]);
     return sp == 255 ? (dk ? 4 : 2) : dk;
 }
@@ -1203,8 +1203,8 @@ static int reach(int x0, int y0, int x1, int y1, int32_t *zlo, int32_t *zhi)
    a share (reach), for dark, the corners'. The corners' own depths for a
    lit tile bounded only what lay on their plane: ground seen past a crest
    in a tile whose corners lay on the slope before it, or a stone before
-   them, was left lit unasked, the levels' shadow on it never drawn (a
-   colossus's feet: a check's last 13 moments, 25 Nov). Without it every such tile was cut down to its
+   them, was left lit unasked, the levels' shadow on it never drawn (at a
+   giant figure's feet, in 13 of a check's scenes). Without it every such tile was cut down to its
    pixels, most of the pass's work in a valley, for nothing; with it the
    tiles can be twice as large, and the pass costs a duel a million
    instructions less at its worst tick than the corners alone did. */
@@ -1263,8 +1263,8 @@ static int lit_between(int x0, int y0, int x1, int y1, int lit)
    it a shadow narrower than a tile, far off, fell between the corners and
    was not drawn, and a lit gap in a shadow the same: as the eye turned,
    the corners fell on it in one frame and beside it in the next, and a
-   house's shadow on a street came and went in steps of the tile
-   (Kaf, K-0999: "These shadows are fucked up"). */
+   house's shadow on a street came and went in steps of the tile, which
+   looked plainly broken. */
 static int sure(int x0, int y0, int x1, int y1, int lit)
 {
     static const uint8_t cx[4] = { 0, 1, 0, 1 }, cy[4] = { 0, 0, 1, 1 };
@@ -1465,8 +1465,8 @@ static void sh_tile(int x0, int y0, int x1, int y1)
            thing narrower than the tile before a wall out of the light (a
            lamp post, a pilaster, a stall's post), which the corners fall
            on in one frame and beside in the next: asked, or it stood in
-           the shade and out of it by turns as the eye walked (Kaf,
-           K-0813: "aren't those walls flickering?") */
+           the shade and out of it by turns as the eye walked, and the
+           walls flickered) */
         if (!place->city) {
             /* beyond a city, a tile out of the light at its corners
                that holds anything the light reaches, unasked (a strip of

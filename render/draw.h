@@ -39,7 +39,7 @@
    pixel's centre fell in it on one frame and not on the next, and it
    came and went in dashes as the eye moved; the rasterizer cannot keep
    it, since every pixel it gave a thin face it took from a face beside
-   it (thin faces, 26 Nov). So it is kept where the thing is
+   it. So it is kept where the thing is
    built: far beams, a room's boxes, lights in the dark. zoom:
    the view's, Q8, 256 none. */
 static inline int32_t dr_floor(int32_t d, int32_t zoom)
@@ -144,7 +144,7 @@ extern int dr_both;
 /* While dr_soft is set, 9 .. 16, an untextured polygon is written only on
    that many, less 8, of the ordered pattern's every other pixel: 16 is a
    chequer, a tone step half as strong, which is how a paving's joint is
-   drawn (Kaf's choice, K-0869: wide and soft); fewer, a joint fading out
+   drawn (wide and soft, chosen by eye); fewer, a joint fading out
    whole with distance. The caller sets it back to 0. */
 extern int dr_soft;
 

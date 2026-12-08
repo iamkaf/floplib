@@ -31,7 +31,7 @@ int32_t fx_cos(uint32_t a)
 /* fx_sin between its table's entries, a in 1/256 of a unit: the table
    steps every 16 units (1/4096 of a turn, over half a pixel across the
    picture), so a camera turned slowly by fx_sin stood still for frames
-   and then jumped (Kaf, K-1224: "I can see the objects stepping"). */
+   and then jumped: things on the picture visibly moved in steps. */
 int32_t fx_sin8(uint32_t a)
 {
     uint32_t u = a >> 8 & 0xfff0;
@@ -57,7 +57,7 @@ uint32_t fx_sqrt(uint64_t v)
     /* Newton's, on integers, from a power of two above the root, which it
        comes down to the root from, rounded down: about five rounds where
        finding it a bit at a time took thirty-two, the same root for every
-       value (tools: 200 million values compared, 23 Nov), and a fifth of
+       value (200 million values compared), and a fifth of
        making a world was square roots. */
     uint64_t x, y;
 

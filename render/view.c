@@ -16,7 +16,7 @@ void vw_set(struct view *v, int32_t x, int32_t y, int32_t z, uint32_t yaw, int32
 
 /* The sines between the table's entries (fix.h's fx_sin8): a camera
    turning slowly by the table's own stood still for frames, then jumped
-   half a pixel (Kaf, K-1224: "I can see the objects stepping"). */
+   half a pixel, and things on the picture were seen to step. */
 void vw_set_fine(struct view *v, int32_t x, int32_t y, int32_t z, uint32_t yaw8, int32_t pitch8)
 {
     v->x = x;

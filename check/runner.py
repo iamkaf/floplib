@@ -14,8 +14,9 @@ The subjects file, a subject a line:
 
     NAME FORM COMMAND [&& COMMAND ...]
 
-FORM is quick, lane (in a quick check but main's own, which the game
-says: a landing's lane ran it on its tip), full or soak, with +pictures
+FORM is quick, lane (in a branch's quick check but not main's own, which
+the game says: the branch ran it on its tip before it merged), full or
+soak, with +pictures
 when the subject keeps pictures' notes (--pictures writes them). '#'
 starts a comment; a name given twice is refused (a merge by union puts an
 old line back beside a new one). Only a subject whose own scripts name
@@ -112,7 +113,7 @@ class Game:
         return None
 
     def main(self):
-        """Whether this is main's own quick check, which leaves out the lane subjects."""
+        """Whether this is main's own quick check, which leaves out the `lane` subjects."""
         return False
 
 
@@ -139,9 +140,10 @@ def subjects():
     """The game's subjects file: {subject: (the commands it runs, in order; in
     the quick check)} of the quick and full checks, the subjects with
     pictures' notes, and the soak's subjects, which neither check runs:
-    {subject: commands}. A lane subject is in a quick check and the full
-    check, and not in main's own quick check (G.main()): the lane ran it on
-    its tip before it landed, and the full check runs it on main after."""
+    {subject: commands}. A subject of the form `lane` is in a quick check and
+    the full check, and not in main's own quick check (G.main()): the branch
+    ran it on its tip before it merged, and the full check runs it on main
+    after."""
     out, pictures, soak = {}, [], {}
     with open(os.path.join(ROOT, G.subjects)) as f:
         for line in f:
@@ -167,8 +169,8 @@ def using(used):
     with used, its (clock, work) of the seconds before: the most it used
     in a second of the last three, and share.AHEAD more to grow into
     (its build, then a few long subjects side by side, then one or two:
-    clang 5, capital 3, fight and ruins one each). None before it has been
-    seen for a second: then the lanes are held as for a quick check."""
+    five, three, then one each). None before it has been seen for a
+    second: then the rest are held as for a quick check."""
     import math
     work = work_used()
     if work is None:
@@ -204,9 +206,9 @@ def work_used():
 
 def clock_cap(form, cap):
     """The cap on the clock: only a backstop for a hang, three caps. Every
-    check, a lane's before it lands, main's after, on Linux or Windows, is
+    check, a branch's before it merges, main's after, on Linux or Windows, is
     judged on its work (WORK): what the code does, not how busy the hour is.
-    Ten caps: at half share with twenty lanes a whole rerun took a minute
+    Ten caps: at half share with twenty checks at once a whole rerun took a minute
     of clock for its 180 processor seconds; a stuck subject is caught
     sooner, by its processor time standing still (share.STALL)."""
     return 10 * cap
@@ -236,13 +238,12 @@ def linux_only():
 
 # The quick check starts its subjects the longest first, and only as many
 # at a time as keep its processors busy (share.room(): what the share
-# allows now, less the lanes' part when the check is main's), each counted
+# allows now, less the other checks' part when the check is main's), each counted
 # as the processors its runs kept busy (memo.Step.usual), at least NARROW.
 # All at once, forty-odd subjects shared sixteen processors, so the longest
-# (theseus, 11 s of processor) ran at a third of one until the crowd
-# thinned, and the check was as long as that made it: 18.6 s of subjects
-# for 171 s of work in main's check of 757a9b0c2 (20 Nov, nineteen lanes,
-# the quota at 18). The longest alone on a processor ends in its own
+# (11 s of processor) ran at a third of one until the crowd thinned, and
+# the check was as long as that made it: 18.6 s of subjects for 171 s of
+# work in a check of main's beside nineteen others, the quota at 18. The longest alone on a processor ends in its own
 # time, and the short ones fill the rest behind it: from the store's own
 # costs, 14 s where all at once took 18 on fifteen processors. A subject
 # never measured counts as one processor, and runs last. One longer than
@@ -264,14 +265,14 @@ def pool(form, steps):
             # Never measured here (an empty store, a store pruned): what it
             # cost in the machine's own store (memo.Step.usual_elsewhere), else
             # its budget, as processor seconds at a quiet pace, so the longest
-            # still start first, and one that arrives late and long (asphodel
-            # and save, after the opening they start from) starts at once:
-            # counted as nothing, they waited 5 to 7 s for room and were the
+            # still start first, and one that arrives late and long (one that
+            # starts from another's saved state, say) starts at once: counted
+            # as nothing, such subjects waited 5 to 7 s for room and were the
             # check's end. Budgets alone misorder it: each is seconds at its
             # subject's own pace, 4 to 21 billion a second, so from an empty
-            # store linux (11 s of processor) waited 2.4 s behind worlds (6.5),
-            # and watch (1.8), ranked with the smallest, started last and was
-            # the end (25 Nov).
+            # store a subject of 11 s of processor waited 2.4 s behind one of
+            # 6.5, and one of 1.8, ranked with the smallest, started last and
+            # was the end.
             if cpu is None:
                 cpu, at_once = step.usual_elsewhere()
             cost[n], wide[n] = cpu or guess.get(n, 0.0), min(room, max(NARROW, at_once or 1.0))
@@ -320,8 +321,7 @@ class Lookups:
     after another: a lookup after a change to the code works out, in
     Python, whether the functions the subject's program entered are still
     the same, and thirty of them as threads of one interpreter took their
-    turns: 15 s before the first subject ran (main's check after a landing,
-    18 Nov). Side by side in processes they take a second; one process for
+    turns: 15 s before the first subject ran (main's check after a merge). Side by side in processes they take a second; one process for
     each lookup started an interpreter each time (70 ms of the 140 a lookup
     cost), and parsed again the objects and recipes its neighbours had (the
     same harness serves eight subjects). A process of the pool keeps what
@@ -433,7 +433,7 @@ def main():
     port.contain()      # Windows: a Job of its own, so every process it starts is counted (work_used) and ends with it
     # The names the subjects read; each is part of their key.
     env = step_env(form, writing)
-    # The game's turn on the machine (its BEGIN: a lane's quick check, say,
+    # The game's turn on the machine (its BEGIN: a branch's quick check, say,
     # waits for its turn, and the clock starts with it).
     G.begin(form, writing, why)
     t0 = time.monotonic()
@@ -594,10 +594,9 @@ def main():
         for n in list(waiting):
             # It waits for room behind anything as long as itself, never behind
             # shorter ones: a subject that arrives late and is longer than all
-            # that run is what the check's end now waits for (moments, 25 s of
-            # processor, which the dev build makes ready seconds after the
-            # rest: held for room, it started 4 s late and the check ended
-            # with it, 2af42576c, 20 Nov).
+            # that run is what the check's end now waits for (one of 25 s of
+            # processor, whose build is ready seconds after the rest: held
+            # for room, it started 4 s late and the check ended with it).
             if room and busy + wide[n] > room and any(usual[m] >= usual[n] for m in running):
                 held_back.update(waiting)       # they wait for room
                 break
@@ -611,19 +610,18 @@ def main():
                                         stderr=subprocess.STDOUT, text=True)
             else:
                 # LEAD: the longest subject left goes first within the unit:
-                # it starts last of the long ones (worlds, once the data, the
-                # terminal hosts and every harness are built), and the check
-                # ends with it. Beside forty-odd others at one weight it ran
-                # at half a processor or less: 11 s on the clock for 8 s of
-                # processor at a load of 44, the check 23.8 s (d56c9d428).
-                # Putting the build's own slowest path first (the data's
-                # pack, the terminal hosts) won nothing: the harnesses, which
-                # worlds needs as well, were built that much later (26 Nov).
+                # it starts last of the long ones (once the data, the hosts
+                # and every harness it needs are built), and the check ends
+                # with it. Beside forty-odd others at one weight it ran at
+                # half a processor or less: 11 s on the clock for 8 s of
+                # processor at a load of 44, the check 23.8 s. Putting the
+                # build's own slowest path first (the data's pack, say) won
+                # nothing: the harnesses, which that subject needs as well,
+                # were built that much later.
                 # The full check starts every subject at once, and its end
                 # waits for the one longest on the clock alone (longest_alone):
-                # fight, whose lost duel is counted drawn, every tick, on one
-                # processor, 45 s of it; beside fourteen others and the lanes
-                # it took 85 to 121 s, one machine's leg 97 to 138 (26 Nov).
+                # one subject of 45 s on one processor, beside fourteen others
+                # and other checks, took 85 to 121 s.
                 first = n == pole if form == "full" else room and lead and (usual.get(n) or 0) >= max(
                     [usual.get(m) or 0 for m in [*pending, *looking, *waiting, *running]] or [0])
                 proc = step.start(before=(G.lead_script, lead) if first else (),
@@ -637,7 +635,7 @@ def main():
         # of them: one look each (share.table(), 0.1 to 0.3 s at a load of
         # 30 to 50) held this loop 1 to 2 s whenever several ended at once,
         # and nothing was started meanwhile (three such waits made 6 s of a
-        # cold check's last 8 at a load of 55, 25 Nov).
+        # cold check's last 8 at a load of 55).
         ended = {n for n, (proc, *_r) in running.items() if share.ended(proc)}
         final = share.table() if ended else None
         for n, (proc, start, meter, out) in list(running.items()):

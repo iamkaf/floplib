@@ -67,11 +67,11 @@ void tex_view(const struct view *v);   /* in draw.c */
 /* How far the eye travels this tick, Q12 metres, when it is the player's
    own and they are moving (the game sets it each frame, 0 otherwise). A
    joint narrower than twice that is on a pixel for one frame and gone
-   the next, every joint of a paving at once (Kaf, K-0839: "there is SO
-   MUCH flickering"; of 7,000 pixels a frame that changed and changed back
+   the next, every joint of a paving at once, a great deal of flicker (of
+   7,000 pixels a frame that changed and changed back
    on a city's walk, 6,600 were the paving's joints, then 12 cm wide
    under an eye that covers 10 cm a tick). The paving's joints are 25 cm
-   and soft, which holds at a walk (tex.c, Kaf's choice on K-0869); faster
+   and soft, which holds at a walk (tex.c, chosen by eye); faster
    than that (a dash), a joint the eye passes in a tick is thinned where
    the tick moves it more than a pixel, and gone at two: plain under the
    feet, as a blur would leave it, its pattern kept farther off, and all
@@ -84,8 +84,9 @@ extern int32_t tex_travel;
    game whose eye is fast (a car's chase camera); 0, the default, leaves
    every surface as it was. A surface whose texels slide past the eye
    faster than a fraction of a texel a tick shows each pixel a new texel
-   every frame, and the whole of it boils (Racing Stars' study: 5% of the
-   picture's pixels changing and changing back at any racing speed). So
+   every frame, and the whole of it boils (a study for a racing game: 5%
+   of the picture's pixels changing and changing back at any racing
+   speed). So
    each of a surface's two texture axes is stretched, by a power of two,
    until the eye passes about a quarter of a texel along it a tick: a
    road's grain is drawn out into streaks along it at speed, as a blur

@@ -24,7 +24,7 @@ fuzz     soak          tools/fuzz-check
 walk     full+pictures tools/walk/check
 ```
 
-`quick` runs in every check, `full` only in the full one, `lane` in every quick check but main's own (which the game says), `soak` in neither (a game runs those in the background). `+pictures` marks a subject that writes pictures' notes when the check is run with `--pictures`. A subject passes by exiting 0; a line beginning `FAIL` says why it did not.
+`quick` runs in every check, `full` only in the full one, `lane` in every branch's quick check but not main's own (which the game says: the branch ran it before it merged, and main's full check runs it after), `soak` in neither (a game runs those in the background). `+pictures` marks a subject that writes pictures' notes when the check is run with `--pictures`. A subject passes by exiting 0; a line beginning `FAIL` says why it did not.
 
 **2. A check module.** The manifest names it (`#define GAME_CHECK "check/game.py"`, from the manifest's directory). Every name in it is optional:
 

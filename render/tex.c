@@ -66,7 +66,7 @@ static const struct gen {
     [TX_FLAGS] = { BLOCKS, 6, 5, 1,   60,  0x00, 0,   0,   OFFSET },
     [TX_SLABS] = { BLOCKS, 6, 4, 4,   60,  0x00, 0,   0,   OFFSET },   /* joints of four texels each side, 25 cm, as the flags': wider than the
                                                                            10 cm a walk covers in a tick twice over, so one is on a pixel two or
-                                                                           three frames and not one (Kaf's choice on K-0869; draw.c draws it soft) */
+                                                                           three frames and not one (chosen by eye; draw.c draws it soft) */
 };
 
 #define MASK (TX_SIZE - 1)

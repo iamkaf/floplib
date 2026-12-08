@@ -55,14 +55,14 @@ HERE = port.slashed(HERE)
 ROOT = flopgame.ROOT
 MACHINE = port.slashed(os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "floplib", "store"))
 STORE = port.slashed(os.environ.get("FLOP_STORE") or MACHINE)
-KEEP = 160          # entries kept per step, across every worktree: older ones go (at 64 every quick
-                    # subject sat at the cap with twenty lanes, and a lane's own entries went)
+KEEP = 160          # entries kept per step, across every worktree: older ones go (at 64, with twenty
+                    # branches checking at once, a branch's own entries went before it used them)
 ENTRY_DAYS = 3      # an entry no lookup has used this long goes (prune)
 OBJECT_DAYS = 14    # a compiled object unused this long goes (check/memo/cc)
 CAP = float(os.environ.get("FLOP_STORE_GB") or 10) * 1e9   # the store's size, kept: least recently used goes
-                    # (16 GB until 18 Nov, when kaffe's /home ran out: 10 holds every worktree's compiled core)
+                    # (10 holds every worktree's compiled core with room to spare on a modest disk)
 # floplib's programs, which its packer builds once and keeps by a hash of
-# their sources (game/floplib/pack/member.py): the store's own, in all but place.
+# their sources (pack/member.py): the store's own, in all but place.
 FLOPLIB = port.slashed(os.environ.get("FLOPLIB_BIN") or os.path.join(
     os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "floplib", "bin"))
 SKIP = tuple(dict.fromkeys(("/proc/", "/sys/", "/dev/", STORE.rstrip("/") + "/", FLOPLIB.rstrip("/") + "/",
@@ -101,11 +101,11 @@ def git_dir():
     directory, whose commondir names this one), and never by asking git. A
     step that asks (git rev-parse --git-common-dir) reads its worktree's
     HEAD on the way, which every commit and every checkout rewrites, and
-    its .git file, which no two worktrees share: the pack did, for where
-    its portraits and fits are kept, and so was kept nowhere and ran again
-    after every landing, every subject of main's check waiting behind it
-    (2.3 s on a quiet machine, 5 to 18 with twenty lanes; 20 Nov). A step
-    inside a step takes the word it was given."""
+    its .git file, which no two worktrees share: a packer that asked, for
+    where it keeps what it drew, was kept nowhere and ran again after every
+    merge, every subject of main's check waiting behind it (2.3 s on a
+    quiet machine, 5 to 18 on a busy one). A step inside a step takes the
+    word it was given."""
     if "FLOP_GIT" in os.environ:
         return os.environ["FLOP_GIT"]
     d = ROOT
@@ -212,7 +212,7 @@ def put_blob(path, sha):
 def copy(src, dst):
     """dst gets src's bytes: sharing the blocks where the disk can."""
     if port.WINDOWS:
-        # The system's copy, eight times Python's on Glass: a warm check's
+        # The system's copy, eight times as fast as Python's: a warm check's
         # builds copy some 300 objects (76 MB for wasm32's alone) out of
         # the store. Its time is now's, as a write's would be, not src's.
         import _winapi
@@ -353,7 +353,7 @@ def tracer():
 def tracer_windows():
     """STORE/bin/trace-SHA.exe and trace-SHA.dll beside it, from
     trace-windows.c, by the first C compiler of port.c_compiler(): gcc or
-    clang (glass-toolchain's, or any on PATH)."""
+    clang (the toolchain's, or any on PATH)."""
     src = os.path.join(HERE, "trace-windows.c")
     with open(src, "rb") as f:
         sha = hashlib.sha256(f.read()).hexdigest()[:16]
@@ -414,7 +414,7 @@ class Step:
             self.why = "never ran like this"
             return False
         # The entry that held here last is looked at first: with twenty
-        # lanes on the store, the newest is most likely another's.
+        # worktrees on the store, the newest is most likely another's.
         hit = c.execute("SELECT id FROM hits WHERE root = ? AND key = ?", (ROOT, self.key)).fetchone()
         if hit and hit[0] in ids:
             ids.remove(hit[0])
@@ -505,7 +505,7 @@ class Step:
     def keep(self):
         """Put back what the entry's run left, and return what it said."""
         eid, secs, outputs, said = self.entry
-        self.eid = eid          # the entry this step stands on: what it read (a landing asks it of main)
+        self.eid = eid          # the entry this step stands on: what it read (a merge asks it of main)
         if traced():
             show_inputs(eid)    # before put_back, which writes
         if put_back(outputs):
@@ -731,8 +731,8 @@ def held(blobs=None, files=None):
     whose size comes and goes with its checkpoints, nor the tracer's
     binary): the one count cap and its rehearsal use, so that a cap set
     half an object under it takes one thing, whatever the log holds (the
-    rehearsal set it by every file of the store, and went red on 20bbd2329
-    when the log was a hundred kilobytes fuller than on the landing before)."""
+    rehearsal set it by every file of the store, and failed whenever the
+    log was a hundred kilobytes fuller than the run before)."""
     if blobs is None:
         blobs, files = store_files()
     return sum(f[3].st_size for f in blobs + files) + os.path.getsize(os.path.join(STORE, "memo.sqlite"))
@@ -793,7 +793,7 @@ def cap(used, drop):
 
 def prune_daily():
     """prune() once an hour, whichever step comes first: the store is held
-    under CAP, and twenty lanes fill it in hours."""
+    under CAP, and twenty busy worktrees fill it in hours."""
     mark = os.path.join(STORE, "pruned")
     try:
         if time.time() - os.stat(mark).st_mtime < 3600:
@@ -837,7 +837,7 @@ def ours_ignored(directory, name):
 
 def ignored(path):
     """A path read but not an input (IGNORE_*), as a trace or an entry has it.
-    Nor git's own bookkeeping that every lane's branch or worktree rewrites:
+    Nor git's own bookkeeping that every branch or worktree rewrites:
     a repository's config (git worktree add, git branch write it) and the
     admin directories of the other worktrees; a step that ran git would
     otherwise go cold whenever anyone branched."""
@@ -845,10 +845,10 @@ def ignored(path):
         return True
     # Nor git's objects: each is named by what it holds, so one a step read
     # says nothing the ref that led to it did not (HEAD, a branch, the packed
-    # refs: inputs still), and every commit, fetch and repack by any lane
-    # rewrites their files. The numbers subject, which asks git for main's
-    # tree, was not kept one run in six ("pack-....pack changed while the
-    # step ran"), and so ran again warm and failed the cold gate (20 Nov).
+    # refs: inputs still), and every commit, fetch and repack in any worktree
+    # rewrites their files. A subject that asked git for main's tree was
+    # not kept one run in six ("pack-....pack changed while the step ran"),
+    # and so ran again when it should have been kept.
     if "/.git/objects/" in path or path.endswith("/.git/objects"):
         return True
     if "/.git/" in path and (path.endswith("/config") or path.endswith("/config.lock")
@@ -864,15 +864,15 @@ def ignored(path):
 # The system's temporary directories: one a step makes there itself
 # (mkdtemp, tempfile.TemporaryDirectory) has a name never seen again, so
 # what the step finds or misses inside it is its own, never an input: else
-# the step would run again every time (the reel's check looked for a .git
-# in a lane of its own there).
+# the step would run again every time (a check that looked for a .git in a
+# directory of its own there did).
 TEMP = tuple({port.slashed(os.path.realpath(tempfile.gettempdir())) + "/", "/tmp/", "/var/tmp/"})
 
 
 def own_temp(path, written):
     """Whether path lies inside a temporary directory the step made. Never
     one inside the repository's own tree, wherever that stands: a worktree
-    under /tmp (/tmp/pn-sr) had its build taken for the step's own
+    under /tmp had its build taken for the step's own
     temporary files, mkdir -p build/... being a write, and its subjects
     were kept on their scripts alone, in every worktree (check/memo/
     rehearsal)."""
@@ -891,8 +891,7 @@ def log_work(log):
     (n), from one hardware counter every process of the run inherits, user
     space only. The work itself: a busy machine stretches processor seconds
     by a tenth and more (a core's twin busy, its caches shared) and leaves
-    this within a percent or two (tasks/budget-gate-under-load.md had the
-    numbers). None where there was no counter."""
+    this within a percent or two. None where there was no counter."""
     try:
         with open(log, "rb") as f:
             f.seek(0, 2)
@@ -1405,13 +1404,13 @@ def code_value(path, ref, was, after=None):
         # The tree's object of src by this recipe, once a lookup: a step keeps
         # up to 64 entries, each an older tree's program, and every one of them
         # is the tree's own program again but for the functions it entered, so
-        # rarity's lookup compiled (found in the store) each of its 145 sources
-        # for each of 17 entries, 2,465 times, 1.4 s of its 2.2 (27 Nov).
+        # one subject's lookup compiled (found in the store) each of its 145
+        # sources for each of 17 entries, 2,465 times, 1.4 s of its 2.2.
         # Its last preprocessings' files hashed here, by their stat (file_sha),
         # not by the sha256sum compile_one forks to count them as a
         # compiler's reads, which nothing counts in a lookup: forked from a
-        # process of 150 MB, 131 of them were 0.9 s of save-plant's lookup's
-        # 1.6 on the clock (27 Nov).
+        # process of 150 MB, 131 of them were 0.9 s of one lookup's 1.6 on
+        # the clock.
         k = (recipe["compiler"], tuple(recipe["comp"]), src)
         got = _compiled.get(k)
         if got is None:

@@ -165,7 +165,7 @@ def compiling(comp):
 def manifest_path(ident, comp, src):
     """Where the last preprocessings of src by this compiler with these
     arguments are remembered, ENTRIES of them, in any worktree: each its key,
-    and every file it read, by content. Several, since thirty lanes' trees
+    and every file it read, by content. Several, since thirty branches' trees
     differ in a header here and there: one entry for all of them was
     rewritten by each in turn, so that none ever hit."""
     h = hashlib.sha256(json.dumps(["header-search", ident, comp, src]).encode()).hexdigest()
@@ -412,7 +412,7 @@ def compile_one(exe, ident, comp, src, pids=None, env=None, cwd=None, known=None
     # one compiles it, and the rest wait for it rather than compile it too.
     with os.fdopen(os.open(obj[:-2] + ".lock", os.O_RDWR | os.O_CREAT, 0o666), "r+") as lock:
         if not take_lock(lock):
-            return compile_now(exe, comp, src, obj, pids, env, cwd)     # main's own, not behind a lane's
+            return compile_now(exe, comp, src, obj, pids, env, cwd)     # main's own, not behind a branch's
         try:
             if os.path.exists(obj):
                 try:
@@ -445,12 +445,12 @@ def say_holder(lock, who):
 def take_lock(lock):
     """An object's lock, taken to compile it; False when it is held and this
     is main's own work and the holder is not: then main compiles the object
-    itself, beside the lane (the same bytes, put in place whole by each).
+    itself, beside the other (the same bytes, put in place whole by each).
     The store is the machine's, so the first to need an object may be a
-    lane that merged main as a landing's check began: its compile runs at a
-    lane's weight, in the work slice that check holds to a few processors
-    (the share's first()), and main's check stood behind it, nothing of its own
-    runnable, for the seconds that took (the dev build's objects, 20 Nov).
+    branch's check that merged main as main's check began: its compile runs
+    at a branch's weight, in the work slice main's check holds to a few
+    processors (the share's first()), and main's check stood behind it,
+    nothing of its own runnable, for the seconds that took.
     The holder says who it is in the lock's file, and unsays it."""
     port = memo.port   # check/port.py: a lock on Linux and Windows alike
     try:
@@ -465,7 +465,7 @@ def take_lock(lock):
             if not held_by.startswith("main"):
                 return False
         port.flock(lock, port.LOCK_EX)
-    say_holder(lock, "main\n" if mains() else "lane\n")
+    say_holder(lock, "main\n" if mains() else "branch\n")
     return True
 
 
@@ -853,7 +853,7 @@ def serve(name):
     except OSError:
         return 0                # another serves it
     s.listen(128)
-    os.chdir("/")               # stands in no worktree, which a landing clears
+    os.chdir("/")               # stands in no worktree, which may be removed
     kids, last = {}, time.monotonic()   # a worker's pipe: what it sent so far
     while True:
         ready, _, _ = select.select([s, *kids], [], [], 30)

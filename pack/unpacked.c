@@ -10,7 +10,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
-#ifdef _WIN32                   /* Glass: stdin and stdout as bytes, not text */
+#ifdef _WIN32                   /* Windows: stdin and stdout as bytes, not text */
 #include <fcntl.h>
 #include <io.h>
 #endif

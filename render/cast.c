@@ -8,8 +8,8 @@
    between it and the sun. So the shadow falls on whatever is there, the
    ground, a wall, a step, a person, and walks as they walk. A low sun
    casts it as if it stood at SH_UP, as every shadow is cast, and it takes
-   the light's share off a pixel as every shadow does (shadow.h's rule,
-   Kaf on K-0650: "Just make all the shadows in the game consistent").
+   the light's share off a pixel as every shadow does (shadow.h's rule:
+   every shadow in a game alike).
    What moves is cast here a frame at a time; what stands, by shadow.c. */
 
 #include "game.h"

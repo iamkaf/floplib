@@ -25,8 +25,8 @@ calls flop_cover_save beside the state it keeps, and flop_cover_load when it
 takes one up: what made the state counts as entered by the run that
 continues from it.
 
-On Windows (Glass's harnesses: MSYS2's, on msys-2.0.dll, which is Cygwin,
-a game's harnesses there) the same, by Windows' own means: the trap is a
+On Windows (a game's harnesses built by MSYS2, on msys-2.0.dll, which is
+Cygwin) the same, by Windows' own means: the trap is a
 vectored exception handler's, which runs before anything of Cygwin's, the
 list (PROGRAM.EXE.cover) and the addresses said are relative to the
 image's base, and the report is written by WriteFile. A forked child is
@@ -460,17 +460,17 @@ void flop_cover_load(const char *path)
     fclose(f);
 }
 
-/* A harness run straight from a shell (a lane's agent, a sheet, a replay)
+/* A harness run straight from a shell (by hand, or by a replay)
    would compete with its person's own programs at an app's weight: so,
    outside the game's slice ($FLOP_SLICE, else the share's NAME, which
    check/memo/cc.py compiles this with as FLOP_SLICE_DEFAULT) and outside any
    check (FLOP_TRACED, FLOP_SLICED), it moves itself there first, a
    scope of its own, as the game's tools do; with no systemd, or if the move
-   fails, it runs where it is. Into the lanes' work slice inside it
-   (NAME-work.slice), never the slice itself, which is main's own
+   fails, it runs where it is. Into the work slice inside it
+   (NAME-work.slice), never the slice itself, which is main's check's own
    ground: there each stood beside main's check at the weight of the
-   lanes' whole work slice, and out of reach of what holds the lanes back
-   while that check runs (four of them, 2.3 processors, 20 Nov). */
+   whole work slice, and out of reach of what holds that slice back
+   while main's check runs (four of them took 2.3 processors). */
 __attribute__((constructor(101))) static void flop_into_slice(void)
 {
     char cg[512] = "", unit[64], pid[24];

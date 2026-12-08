@@ -801,7 +801,7 @@ static void opening(POBJECT_ATTRIBUTES oa, ACCESS_MASK access, ULONG disposition
        as on Linux, which reads nothing. Its reads ask GENERIC_READ, and
        CreateFileW adds FILE_READ_ATTRIBUTES to any mask. Taken as a read,
        `rm -f build/x.o` read the old output it removes, and no step that
-       cleans up first was kept (tasks/glass-build.md). */
+       cleans up first was kept. */
     if (!dir && (access & ~SYNCHRONIZE) == FILE_READ_DATA)
         line(nofollow ? 'l' : 's', pid, state, path);
     else if (!dir && (access & DATA_READ))

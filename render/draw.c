@@ -3,8 +3,8 @@
 
 /* At -O2, by gcc, not a core's -Os: every polygon of
    every drawn tick passes here, and under -Os gcc's code ran 17% longer in
-   dr_poly_any than clang's in the town; at -O2 it is faster than both
-   (27 Nov). Clang, which compiles the core for
+   dr_poly_any than clang's in a town; at -O2 it is faster than both.
+   Clang, which compiles the core for
    the checks' second opinion and the web, does not read it. */
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC optimize("O2")
@@ -329,13 +329,12 @@ static const uint8_t bayer4[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 
    level or two over its paving and showed only where the light put the
    paving just under a step: in a shadow, and not in full light, where
    the paving was the ramp's last step already, and the tiles stopped at
-   the shadow's edge (Kaf, K-1020: "Isn't this transition on the path
-   kinda awkward?"). */
+   the shadow's edge, an awkward seam across a path. */
 #define STONE_PALE 12
 
 /* The finish's joints end where one is about a pixel wide along the slope
    (Q2 log2 of texels a pixel: tp->joint, the joint's own width); any
-   thinner falls between rows and crawls (K-0397). They thin away over the
+   thinner falls between rows and crawls. They thin away over the
    octave and a half before it, and each stone's tone over the two after. */
 
 /* A span of a row from x to xe, textured: exact every SPAN pixels, and
@@ -418,15 +417,15 @@ static void span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int xe, i
         lod8 = lod8 < 0 ? 0 : lod8 > 256 * TX_LOG ? 256 * TX_LOG : lod8;
         amp = mid < TX_NEAR ? 256 : mid >= TX_FAR ? 0 : (TX_FAR - mid) * (256 * 256 / ((TX_FAR - TX_NEAR) >> 8)) >> 16;
         /* The finish: a joint that falls between rows of pixels breaks
-           into dashes that pop as the eye walks (an arrival; Kaf
-           on K-0397, the landing's floor), and a fainter one is no joint
+           into dashes that pop as the eye walks (a floor that
+           glitched as one walked it), and a fainter one is no joint
            at all, every level being its nearest entry. So as a joint
            (two texels) thins from three pixels along the slope to far
            under one, the floor keeps its pattern piece by piece, each
            sixteen texels of it at a distance of its own, as a dither
            anchored in the world that does not crawl: the pattern thins
-           away over six doublings of distance, and never stops at a line (Kaf, K-0605: "The floor tiles are only
-           rendered under me?"). */
+           away over six doublings of distance, and never stops at a line (a floor's tiles that ended a
+           few metres out looked drawn only under the player's feet). */
         keep = 256;
         tone = 256;
         if (flat) {                    /* full strength to TX_FAR: a weaker texture is no texture here until it
@@ -448,9 +447,8 @@ static void span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int xe, i
                every other, and the stones' tones kept. A sprint covers
                two thirds of a joint a tick and leaves it whole. Taken
                away at half its width a tick, the paving under a sprint
-               was one flat white (Kaf, K-1019: "I can't see the tiles
-               here if I'm sprinting, which makes this visual kinda
-               harsh"). */
+               was one flat white, the tiles gone at a sprint and back
+               the moment it ended, which was harsh to watch. */
             if (tp->gone >= tp->joint + 4 && fast > 0)
                 jd = 4;
             amp = amp && tone ? 256 : 0;
@@ -573,9 +571,9 @@ static void span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int xe, i
                 c = tex[((v >> sh & w) << r) + (u >> sh & w)] - 128;
                 dl2 = (c * amp >> 16) * (lv + 64) >> 8;
                 /* a joint: one entry darker whatever the light, on every
-                   other pixel, so that it is a soft band and not a line (Kaf,
-                   K-0869: of the paving as it was, of joints that fade at a
-                   walk and of wide soft ones, "C") */
+                   other pixel, so that it is a soft band and not a line
+                   (chosen over the paving as it was and over joints that
+                   fade at a walk) */
                 lv += dl2 < -JOINT_DARK ? (jrow >> (x & 3) & 1 ? -64 : 0) : dl2 > pale ? step : dl2;
                 lv = lv < 0 ? 0 : lv > 255 ? 255 : lv;
                 g[x] = base | (uint32_t)lv << 8 | (uint32_t)(f >> 16 & 255) << 16;
@@ -695,9 +693,8 @@ static void edge(struct edge *e, const struct sv *p, const struct sv *q, int y)
    one, that corner of its own rounds on the picture to either side of
    the slab's edge: a pixel of the slab just inside its edge was the
    shadow's on one frame and the bare stone's on the next, a bright dot
-   that came and went at every step's edge (Kaf, K-0995: "yellow dots in
-   the steps that flicker when i move the camera or walk, this is not the
-   only place"). A corner rounds by under a sixteenth of a pixel; reaching
+   that came and went at every step's edge as the camera moved, on every
+   stair. A corner rounds by under a sixteenth of a pixel; reaching
    an eighth past it, the laid face covers the slab to its edge, and what
    is past the edge is not at the slab's depth, and is left alone. */
 #define LAY_REACH (ONE / 8)
@@ -844,8 +841,7 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
     {
         /* in Q16, and the step a pixel the nearest whole to it: cut
            short, the error grew by up to one a pixel down and across the
-           triangle, always the same way, hundreds across a wall far off
-           (Kaf, K-0994) */
+           triangle, always the same way, hundreds across a wall far off */
         zx = fine_grad(((i64)(b->z - a->z) * dy2 - (i64)(c->z - a->z) * dy1) * ONE, area);
         zy = fine_grad(((i64)(c->z - a->z) * dx1 - (i64)(b->z - a->z) * dx2) * ONE, area);
         if (dr_hide && hidden(a, b, c, zx >> 16, zy >> 16))

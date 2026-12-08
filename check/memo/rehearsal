@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """check/memo/rehearsal: the store never keeps a step one of whose inputs
 changed. In a throwaway repository under the system's temporary directory
-(where a lane's worktree may stand: /tmp/pn-sr did, and its build was taken
-for the step's own temporary files, so its subjects were kept on their
-scripts alone, in every worktree, for an hour), with a store of its own and
+(where a worktree may stand: one under /tmp had its build taken for the
+step's own temporary files, so its subjects were kept on their scripts
+alone, in every worktree, for an hour), with a store of its own and
 this checkout's memo.py and tracer, a step that is a subject's check in
 small: its test script, a script that reads, a data file the build made and
 a program the build made, which it runs. Kept once, then each input changed

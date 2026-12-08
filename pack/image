@@ -81,7 +81,7 @@ def read_elf(img):
 
 def frames_apart(mem, code, text_end, syms, elf, out):
     """frames(), begun in a forked process: returns what gives its answer.
-    Windows (Glass) has no fork: this script again, --frames, which reads
+    Windows has no fork: this script again, --frames, which reads
     the image from OUT/core.img, written before."""
     import json
     if not hasattr(os, "fork"):
