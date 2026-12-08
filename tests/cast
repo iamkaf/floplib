@@ -1,0 +1,14 @@
+#!/bin/sh
+# tests/cast: a body's own shadow (render/cast.h), by tests/cast.c, built by
+# gcc and by clang, in the clean picture (RD_CLEAN) and not, each run. Run
+# from the repository's root; into build/cast/.
+set -eu
+out=build/cast
+mkdir -p "$out"
+for cc in gcc clang; do
+    for clean in 0 1; do
+        $cc -O2 -Wall -Wextra -Werror -DRD_CLEAN=$clean '-DRD_GROUND(x,z)=((x) * 0 + (z) * 0 - FX_M)' -I tests -I . \
+            -o "$out/cast-$cc-$clean" tests/cast.c render/cast.c render/draw.c render/frame.c render/view.c render/tex.c base/fix.c -lm
+        "$out/cast-$cc-$clean"
+    done
+done

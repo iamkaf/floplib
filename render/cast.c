@@ -44,41 +44,97 @@ static void cell(const int32_t *w, int32_t *u, int32_t *v)
     *v = (int32_t)(((dx * E2[0] + dy * E2[1] + dz * E2[2]) >> 14) - c2) * 16 / CELL + MH * 8;
 }
 
-/* One outline, as the sun sees it: filled, row by row. */
+/* One outline, as the sun sees it: filled, row by row. In the clean
+   picture (game.h's RD_CLEAN) each cell holds how much of it the outlines
+   cover, of FULL, from four rows across it and the part of a cell at each
+   row's ends, added up (so outlines that meet along an edge, a model's
+   triangles, fill it between them): a pixel reads the mask's middle
+   level, between the cells, on the outline's own edge, not on the cells'
+   steps, which a low sun stretches over a pixel or two of the ground, and
+   which the dither hid. */
+#if RD_CLEAN
+#define FULL 255
+#else
+#define FULL 1
+#endif
+
+static void row_box(int32_t x0, int32_t x1, int32_t y)
+{
+    mu0 = x0 < mu0 ? x0 : mu0;
+    mu1 = x1 > mu1 ? x1 : mu1;
+    mw0 = y < mw0 ? y : mw0;
+    mw1 = y > mw1 ? y : mw1;
+}
+
+/* Where the outline crosses the row at yc (Q4 of a cell): its two ends, x0 > x1 when it does not. */
+static void span(const int32_t *u, const int32_t *v, int n, int32_t yc, int32_t *x0, int32_t *x1)
+{
+    int32_t i, j, a, b, x;
+
+    *x0 = 1 << 30, *x1 = -(1 << 30);
+    for (i = 0; i < n; i++) {
+        j = i + 1 < n ? i + 1 : 0;
+        a = v[i];
+        b = v[j];
+        if ((a <= yc && b > yc) || (b <= yc && a > yc)) {
+            x = u[i] + (int32_t)((i64)(u[j] - u[i]) * (yc - a) / (b - a));
+            *x0 = x < *x0 ? x : *x0;
+            *x1 = x > *x1 ? x : *x1;
+        }
+    }
+}
+
 void cs_fill(int32_t (*w)[3], int n)
 {
-    int32_t u[8], v[8], lo = 1 << 30, hi = -(1 << 30), y, i, j, a, b;
+    int32_t u[8], v[8], lo = 1 << 30, hi = -(1 << 30), y, i, x;
 
     for (i = 0; i < n; i++) {
         cell(w[i], u + i, v + i);
         lo = v[i] < lo ? v[i] : lo;
         hi = v[i] > hi ? v[i] : hi;
     }
+#if RD_CLEAN
+    lo = lo < 0 ? 0 : lo >> 4;
+    hi = hi >= MH * 16 ? MH - 1 : hi >> 4;
+    for (y = lo; y <= hi; y++) {
+        static uint8_t got[MW];        /* this row's cover, of 64: four rows of 16 */
+        int32_t s0[4], s1[4], a = MW, b = -1, k;
+        for (k = 0; k < 4; k++) {
+            span(u, v, n, y * 16 + 2 + k * 4, s0 + k, s1 + k);
+            s0[k] = s0[k] < 0 ? 0 : s0[k];
+            s1[k] = s1[k] > MW * 16 ? MW * 16 : s1[k];
+            if (s0[k] < s1[k]) {
+                a = s0[k] >> 4 < a ? s0[k] >> 4 : a;
+                b = (s1[k] - 1) >> 4 > b ? (s1[k] - 1) >> 4 : b;
+            }
+        }
+        if (b < a)
+            continue;
+        for (x = a; x <= b; x++)
+            got[x] = 0;
+        for (k = 0; k < 4; k++)
+            for (x = s0[k] >> 4; s0[k] < s1[k] && x <= (s1[k] - 1) >> 4; x++)
+                got[x] = (uint8_t)(got[x] + (x * 16 + 16 < s1[k] ? x * 16 + 16 : s1[k]) - (x * 16 > s0[k] ? x * 16 : s0[k]));
+        for (x = a; x <= b; x++) {
+            int32_t m = mask[y][x] + (got[x] * FULL + 32) / 64;
+            mask[y][x] = (uint8_t)(m > FULL ? FULL : m);
+        }
+        row_box(a, b, y);
+    }
+#else
     lo = lo < 0 ? 0 : (lo + 15) >> 4;
     hi = hi >= MH * 16 ? MH - 1 : hi >> 4;
     for (y = lo; y <= hi; y++) {
-        int32_t yc = y * 16 + 8, x0 = 1 << 30, x1 = -(1 << 30), x;
-        for (i = 0; i < n; i++) {
-            j = i + 1 < n ? i + 1 : 0;
-            a = v[i];
-            b = v[j];
-            if ((a <= yc && b > yc) || (b <= yc && a > yc)) {
-                x = u[i] + (int32_t)((i64)(u[j] - u[i]) * (yc - a) / (b - a));
-                x0 = x < x0 ? x : x0;
-                x1 = x > x1 ? x : x1;
-            }
-        }
+        int32_t x0, x1;
+        span(u, v, n, y * 16 + 8, &x0, &x1);
         x0 = x0 < 0 ? 0 : (x0 + 8) >> 4;
         x1 = x1 >= MW * 16 ? MW - 1 : (x1 - 8) >> 4;
         for (x = x0; x <= x1; x++)
             mask[y][x] = 1;
-        if (x0 <= x1) {
-            mu0 = x0 < mu0 ? x0 : mu0;
-            mu1 = x1 > mu1 ? x1 : mu1;
-            mw0 = y < mw0 ? y : mw0;
-            mw1 = y > mw1 ? y : mw1;
-        }
+        if (x0 <= x1)
+            row_box(x0, x1, y);
     }
+#endif
 }
 
 /* The box on the picture that the shadow can reach: the corners of what
@@ -166,7 +222,7 @@ static int shaded(int i, int j)
     m0 = mask[w] + u;
     m1 = mask[w + 1] + u;
     return 1 + ((m0[0] * (CELL - fu) + m0[1] * fu) * (CELL - fw) + (m1[0] * (CELL - fu) + m1[1] * fu) * fw
-                >= CELL * CELL / 2);
+                >= FULL * CELL * CELL / 2);
 }
 
 /* Pixel (i, j) in the shadow: the light's share taken off it, as every

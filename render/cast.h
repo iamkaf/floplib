@@ -6,7 +6,9 @@
      (Q12 m), px pixels tall on the picture (its mask is the coarser the
      smaller it is); 0 when there is no light to cast it.
    - cs_fill takes each of its outlines in the world, n corners (8 at
-     most), as fg_body_trace hands them on.
+     most, convex), as fg_body_trace hands them on. In the clean picture
+     (game.h's RD_CLEAN) the mask holds how much of each cell the outlines
+     cover, so its edge is the outline's own, not the cells' staircase.
    - cs_end casts it: the sun's share off every pixel the body hides from
      the sun, as a city's shadows take it, or on a world without
      them the same share of its light. Call it after what the shadow

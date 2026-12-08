@@ -28,8 +28,10 @@
    - RD_CLEAN: 1 for a clean picture, no ordered pattern on it: the soft
      finish (frame.h) shows each level as its ramp's two nearest entries
      mixed by how far it lies between them, and the fog over it mixed in
-     by its amount, each in full colour; and a textured span takes its two
-     nearest levels of detail mixed (draw.c), where the pattern chose one.
+     by its amount, each in full colour; a textured span takes its two
+     nearest levels of detail mixed (draw.c), where the pattern chose one;
+     and a body's own shadow is cast from how much of each cell of its mask
+     the outline covers (cast.c), its edge the outline's, not the cells'.
      The hard finish (look.flat) and the sky's own patterns (place.h's
      arch.dither, sky.bands) are as they were. Default 0: the pattern, and
      the code compiled as it was.

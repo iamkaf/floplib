@@ -49,6 +49,8 @@ jobs:
           build/image
       - name: The renderer's models
         run: tests/model
+      - name: A body's own shadow
+        run: tests/cast
       - name: The view that rolls
         run: tests/roll
       - name: The feel of a blow
