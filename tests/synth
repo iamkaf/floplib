@@ -1,0 +1,30 @@
+#!/bin/sh
+# tests/synth: the synthesizer a core compiles in (sound/synth.c): it
+# compiles freestanding with nothing from outside it but base/fix.c, by
+# gcc and by clang; pack/tunes.py makes the section of
+# tests/tunes/tunes.txt; and a core built by either plays it into the same
+# samples (tests/synth.c). The meter (tools/loud) is held to BS.1770's
+# sines (tests/loud.c) and builds with one line. Run from the
+# repository's root; into build/synth/.
+set -eu
+out=build/synth
+mkdir -p "$out"
+python3 -c "
+import sys, types
+sys.path.insert(0, 'pack')
+import tunes
+open('$out/TUNE', 'wb').write(tunes.pack(types.SimpleNamespace(tunes='tests/tunes/tunes.txt', manifest='example/manifest.h'))[0][1])"
+for cc in gcc clang; do
+    $cc -std=c11 -Os -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+        -I. -include example/manifest.h -c sound/synth.c -o "$out/synth-$cc.o"
+    if nm -u "$out/synth-$cc.o" | grep -v ' fx_sin$' | grep -q .; then
+        echo "tests/synth: synth.c built by $cc needs:" >&2; nm -u "$out/synth-$cc.o" >&2; exit 1
+    fi
+    $cc -std=c11 -O2 -Wall -Wextra -Werror -I. -include example/manifest.h -o "$out/synth-$cc" tests/synth.c sound/synth.c base/fix.c
+    "$out/synth-$cc" > "$out/synth-$cc.txt"
+done
+cmp -s "$out/synth-gcc.txt" "$out/synth-clang.txt" || { echo "tests/synth: gcc and clang play it differently" >&2; diff "$out/synth-gcc.txt" "$out/synth-clang.txt" >&2; exit 1; }
+cc -O2 -Wall -Wextra -Werror -o "$out/loud-test" tests/loud.c -lm
+"$out/loud-test"
+cc -O2 -Wall -Wextra -Werror -o "$out/loud" tools/loud/loud.c -lm
+echo "tests/synth: $(cat "$out/synth-gcc.txt")"

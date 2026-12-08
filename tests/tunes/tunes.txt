@@ -1,0 +1,20 @@
+# tests/tunes/tunes.txt: every kind of instrument and both a piece's ways
+# of going on (tests/synth).
+instrument bell   wave=sine ratio=3.5 index=2 attack=2 decay=1200 sustain=0 release=600 gain=0.8
+instrument pluck  wave=saw attack=1 decay=700 sustain=0 release=300 lo=300 hi=4000
+instrument pad    wave=triangle detune=8 attack=400 decay=0 release=900 vibrato=10 vrate=4.5 lo=1500 gain=0.5
+instrument reed   wave=square attack=30 release=120 lo=900 gain=0.4
+instrument brush  wave=noise attack=1 decay=80 sustain=0 release=40 lo=5000 gain=0.3
+
+piece one bpm=96 steps=2 echo=250,375 feedback=0.35 wet=0.3 damp=2500
+channel bell gain=0.7 pan=-0.3
+  e5 - g5 - | a5 - - . | g5 - e5 - | d5 - - - x2
+channel pluck gain=0.6 pan=0.3
+  c3 . g3 . e3 . g3 .
+channel pad gain=0.5
+  c4 - - - - - - - | a3 - - - - - - -
+channel brush gain=0.5 pan=0.5
+  . . c5 . . . c5 c5
+piece two bpm=70 steps=4
+channel reed
+  a4 - - - . . b4 - c5 - - - - - . .
