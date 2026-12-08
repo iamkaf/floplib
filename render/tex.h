@@ -83,16 +83,18 @@ extern int32_t tex_travel;
 /* How far the eye moved this tick, Q12 metres in the world, set by a
    game whose eye is fast (a car's chase camera); 0, the default, leaves
    every surface as it was. A surface whose texels slide past the eye
-   faster than half a texel a tick shows each pixel a new texel every
-   frame, and the whole of it boils (Racing Stars' study: 5% of the
+   faster than a fraction of a texel a tick shows each pixel a new texel
+   every frame, and the whole of it boils (Racing Stars' study: 5% of the
    picture's pixels changing and changing back at any racing speed). So
-   each of a surface's two texture axes is stretched by how far the eye
-   passes along it in a tick, to under half a texel, the stretch between
-   two doublings dithered over spans by the picture's ordered pattern as
-   the level of detail is: a road's grain is drawn out into streaks along
-   it at speed, as a blur would leave it, and kept across it. The
-   stretched pattern is anchored in the world, so polygons meet. The
-   finish (frame.h's look.flat) is left as it was. */
+   each of a surface's two texture axes is stretched, by a power of two,
+   until the eye passes about a quarter of a texel along it a tick: a
+   road's grain is drawn out into streaks along it at speed, as a blur
+   would leave it, and kept across it. The stretch is anchored in the
+   world, so polygons meet, and the grain finer than the texture goes
+   while it lasts. Give it steady: the travel averaged over a few ticks,
+   or a stretch on the edge of the next power of two changes, and the
+   pattern with it, as the travel wavers. The finish (frame.h's
+   look.flat) is left as it was. */
 extern int32_t tex_motion[3];
 
 /* Where mip level m starts in a tile. */

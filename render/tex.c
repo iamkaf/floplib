@@ -16,14 +16,16 @@ const int8_t tx_of[FR_RAMPS] = {
     [RP_STONE] = TX_STONE, [RP_RUIN] = TX_STONE,
     [RP_LIGHT] = -1, [RP_STAR] = -1, [RP_BODY] = -1, [RP_RING] = -1,
 };
-_Static_assert(RP_COUNT <= FR_RAMPS, "every ramp has its entry");
+/* A game's own ramps, past RP_RING, take the grass's on the soft finish
+   (0), and none on the hard one. */
+_Static_assert(RP_RING < FR_RAMPS, "every ramp has its entry");
 
 /* A city's finish: walls are flat tones; only the ground is laid. */
 const int8_t tx_flat[FR_RAMPS] = {
     [RP_SKY] = -1, [RP_GRASS] = TX_FLAGS, [RP_ROCK] = -1, [RP_PATH] = TX_SLABS,
     [RP_WALL] = -1, [RP_WALL2] = -1, [RP_ROOF] = -1, [RP_STONE] = -1, [RP_RUIN] = -1,
     [RP_LIGHT] = -1, [RP_STAR] = -1, [RP_BODY] = -1, [RP_RING] = -1,
-    [RP_CROWN] = -1, [RP_UNION] = -1, [RP_CLOTH] = -1,
+    [RP_RING + 1 ... FR_RAMPS - 1] = -1,
 };
 
 const struct tex tx_mat[TX_TILES] = {

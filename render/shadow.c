@@ -435,6 +435,7 @@ static int more(i64 budget)
             int32_t x0 = job.x - job.reach, z0 = job.z - job.reach, x1 = job.x + job.reach, z1 = job.z + job.reach, row = 0;
             int i = job.at;
             sh_solid_fn *out = solid;
+            (void)row;                 /* a game without casters has no rows */
 
             (void)x0, (void)z0, (void)x1, (void)z1, (void)out, (void)i;
             seen = stop = 0;
@@ -544,7 +545,7 @@ static void rows_frame(uint32_t sun_yaw)   /* along the rows, away from the sun,
 }
 
 int sh_on;
-static const struct place *made_for;   /* the world the levels were made for */
+static const void *made_for;           /* the world the levels were made for */
 
 void sh_dir(int32_t d[3])
 {
@@ -1301,9 +1302,9 @@ static int sure(int x0, int y0, int x1, int y1, int lit)
 static void shade_px(uint32_t *g, int dk)
 {
     if (dk == 4) {
-        uint32_t w = *g, r = w & 15, e = (r == RP_PAINT1 ? 8 : 0) + ((w >> 8 & 255) * 7 + 127) / 255;
+        uint32_t w = *g, r = w & 15, e = (r == RD_PAINT1 ? 8 : 0) + ((w >> 8 & 255) * 7 + 127) / 255;
         e = shadow_dim[e & 15];
-        *g = (w & ~0xff0fu) | (uint32_t)(e < 8 ? RP_PAINT0 : RP_PAINT1) | (uint32_t)lvl8[e & 7] << 8;
+        *g = (w & ~0xff0fu) | (uint32_t)(e < 8 ? RD_PAINT0 : RD_PAINT1) | (uint32_t)lvl8[e & 7] << 8;
     } else if (dk == 1)
         sh_dark(g);
 }

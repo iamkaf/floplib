@@ -248,8 +248,9 @@ struct tp {
                                           blinks and steady walk) */
     uint32_t eu, ev;                   /* the eye in the same coordinates, */
     int32_t dd, sh;                    /* and its distance from the face, Q12 metres; 2^sh texels a metre */
-    int32_t ku8, kv8;                  /* Q8: log2 of how far each axis is stretched by the eye's travel
-                                          (tex.h's tex_motion); 0 without */
+    int32_t ku, kv;                    /* log2 of how far each axis is stretched by the eye's travel (tex.h's
+                                          tex_motion); 0 without */
+    int grid;                          /* spans on the picture's grid: tex_motion is set */
 };
 
 /* log2, in Q2, of x, from its top three bits. Below 4 it has fewer, and
@@ -356,6 +357,13 @@ static void span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int xe, i
 
     while (x < xe) {
         int n = xe - x < SPAN ? xe - x : SPAN, k;
+        /* With the eye's travel (tex_motion), spans on the picture's own
+           grid of SPAN: from a polygon's edge, which moves every frame, a
+           pixel's span, its sample and its share of the pattern (the level
+           of detail's, the stretch's) moved with it, and the texture
+           flickered under a steady eye. */
+        if (tp->grid && n > SPAN - (x & (SPAN - 1)))
+            n = SPAN - (x & (SPAN - 1));
         /* A piece wholly behind what is drawn writes nothing: passed
            over before its texture is worked out (the ground behind the
            city's buildings, 1.6 M of the day's turn on the high field),
@@ -451,14 +459,14 @@ static void span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int xe, i
         r = TX_LOG - m;
         w = (1 << r) - 1;
         tex = tp->tile + mip[m];
-        if (tp->ku8 | tp->kv8) {       /* each axis stretched by the eye's travel along it (tex.h's tex_motion), by
-                                          the same share of the pattern as the level of detail: its coordinate
-                                          and step shifted down, from where the tile's coordinates start, so
-                                          that the stretch is anchored in the world (the span ends by setting
-                                          u and v afresh) */
-            int32_t e = bayer4[(y & 3) * 4 + (x / SPAN & 3)] * 12 + 6, ku = (tp->ku8 + e) >> 8, kv = (tp->kv8 + e) >> 8;
-            u = (u + tp->ou) >> ku, du >>= ku;
-            v = (v + tp->ov) >> kv, dv >>= kv;
+        if (tp->ku | tp->kv) {         /* each axis stretched by the eye's travel along it (tex.h's tex_motion):
+                                          its coordinate and step shifted down, from where the tile's
+                                          coordinates start, so that the stretch is anchored in the world (the
+                                          span ends by setting u and v afresh); and no grain, eight times finer,
+                                          which would still pass several of its texels a tick */
+            u = (u + tp->ou) >> tp->ku, du >>= tp->ku;
+            v = (v + tp->ov) >> tp->kv, dv >>= tp->kv;
+            fine = 0;
         }
         if (!amp)                      /* faded out: the surface's own tone, no texel read */
             for (k = 0; k < n; k++, x++, z += dz, l += dl, f += df, u += (uint32_t)du, v += (uint32_t)dv) {
@@ -1163,18 +1171,23 @@ int32_t tex_travel;
 int32_t tex_motion[3];
 
 /* log2 of how far the eye's travel along an axis g (Q16) must stretch it
-   to pass under half a texel a tick, Q8; 0 when it need not. */
+   to pass about a quarter of a texel a tick, a whole number, the nearest:
+   one stretch for the whole polygon, which a pixel keeps from frame to
+   frame (a stretch dithered over the picture, as the level of detail is,
+   gave the same pixel another pattern each time its share moved; a
+   quarter and not a half, since a pixel may still pass a texel boundary
+   on a tick). 0 when it need not. */
 static int32_t stretch(const i64 *g, int sh)
 {
     i64 t = ((i64)tex_motion[0] * g[0] + (i64)tex_motion[1] * g[1] + (i64)tex_motion[2] * g[2]) >> 16;   /* Q12 m */
     int32_t k;
 
     t = t < 0 ? -t : t;
-    t = t << sh >> 3;                  /* twice it, in 1/256 texel */
+    t = t << sh >> 2;                  /* four times it, in 1/256 texel */
     if (t <= 256)
         return 0;
-    k = lg8((uint32_t)(t < 0xffffffff ? t : 0xffffffff)) - 8 * 256;
-    return k > 10 * 256 ? 10 * 256 : k;
+    k = (lg8((uint32_t)(t < 0xffffffff ? t : 0xffffffff)) - 8 * 256 + 128) >> 8;
+    return k > 10 ? 10 : k;
 }
 
 /* A point's coordinate along the axis g (Q16) from k at o, in 1/256
@@ -1254,10 +1267,11 @@ static const struct tp *texture(struct tp *tp, const struct dv *v, int n, int ra
         uint32_t t = (uint32_t)tex_travel << sh >> 4;   /* in 1/256 texel */
         tp->gone = t < 128 ? -1000 : lg4(t) - 32 + 4;   /* a joint is passed, as the eye sees it, at half its width a tick */
     }
-    tp->ku8 = tp->kv8 = 0;
-    if (!flat && (tex_motion[0] | tex_motion[1] | tex_motion[2])) {
-        tp->ku8 = stretch(gu, sh);
-        tp->kv8 = stretch(gv, sh);
+    tp->ku = tp->kv = 0;
+    tp->grid = !flat && (tex_motion[0] | tex_motion[1] | tex_motion[2]);
+    if (tp->grid) {
+        tp->ku = stretch(gu, sh);
+        tp->kv = stretch(gv, sh);
     }
     if (flat && 2 * lg8((uint32_t)(near > 1 ? near : 1)) + tp->lal >= (tp->joint + 8) * 64)
         return 0;

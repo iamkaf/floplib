@@ -48,6 +48,9 @@
      RD_CARDS, RD_NCARDS and RD_CARD_PIC: on a city (place.h), the cards
      standing (struct card_at, shadow.h), how many, and their pictures
      (struct card), which cast. Default none.
+     RD_PAINT0 and RD_PAINT1: the two ramps a card's sixteen entries are
+     drawn in, 0 .. 7 and 8 .. 15, which a shadow turns to their shaded
+     entries. Default RP_SKY, for a game without cards.
      RD_WATER(g, x, y, z): on a city, a pixel of water (a share of 254),
      its word g and where it is: the game's to move and light. Default
      none.
@@ -90,6 +93,10 @@
 #define RD_CARDS ((const struct card_at *)0)
 #define RD_NCARDS 0
 #define RD_CARD_PIC ((const struct card *)0)
+#endif
+#ifndef RD_PAINT0
+#define RD_PAINT0 RP_SKY
+#define RD_PAINT1 RP_SKY
 #endif
 #ifndef RD_WATER
 #define RD_WATER(g, x, y, z) ((void)(g))
