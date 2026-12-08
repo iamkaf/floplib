@@ -16,7 +16,7 @@ channel pad gain=0.5
 channel brush gain=0.5 pan=0.5
   . . c5 . . . c5 c5
 channel reed gain=0.6 layer=1
-  d4 - - - f4 - - - a4 - - - f4 - - -
+  d4 - - - f#4 - - - a4 - - - f#4 - - -   # sharps are notes, not comments
 piece two bpm=70 steps=4
 channel reed
   a4 - - - . . b4 - c5 - - - - - . .

@@ -3,7 +3,8 @@ game writes (--tunes, content/music/tunes.txt by default). Every time,
 rate and pitch is worked out here for the game's GAME_RATE (its manifest),
 so the core only adds and multiplies; sound/synth.c says the bytes.
 
-The text, '#' a comment, a word=value list after each keyword:
+The text, '#' a comment where it begins a word, a word=value list after
+each keyword:
 
     instrument NAME wave=sine|triangle|square|saw|noise gain=G
                attack=MS decay=MS sustain=S release=MS
@@ -132,7 +133,7 @@ def read(path, rate):
     with open(path, encoding="utf-8") as f:
         for n, raw in enumerate(f, 1):
             where = f"{path}:{n}"
-            line = raw.split("#")[0].split()
+            line = re.sub(r"(^|\s)#.*", "", raw).split()   # a comment; f#4 is a note
             if not line:
                 continue
             key, rest = line[0], line[1:]
