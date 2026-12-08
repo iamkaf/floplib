@@ -7,7 +7,7 @@
 # used four times), textured.glb (a PNG livery, a JPEG roof and a
 # roughness map the importer drops), painted.glb (vertex colours),
 # animated.glb (the wheels spin, the body bobs, the lights blink: linear,
-# cubic and step keys), skinned.glb (an aerial bent by two bones), and
+# cubic and step keys; it loops), skinned.glb (an aerial bent by two bones), and
 # kit-body.glb and kit-wheel.glb, two parts of a kit sharing one atlas:
 # socket_* empties, a cutout card, a texture used twice, colliders
 # (OMI_physics_shape and OMI_physics_body, written into the JSON after
@@ -411,6 +411,9 @@ obj("kit wheel", w)
 export("kit-wheel.glb", export_animations=False, export_image_format="AUTO")
 patch("kit-wheel.glb", lambda j: physics(j, [{"type": "box", "box": {"size": [0.25, 0.68, 0.68]}}],
                                          [("Collision", {"motion": {"type": "kinematic"}, "collider": {"shape": 0}}, [0, 0, 0])]))
+
+# animated.glb's animation loops: glTF's extras.loop, which the importer keeps (FORMAT.md, Animation)
+patch("animated.glb", lambda j: j["animations"][0].setdefault("extras", {}).update(loop=True))
 
 import shutil
 shutil.rmtree(tmp, ignore_errors=True)

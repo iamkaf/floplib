@@ -416,7 +416,8 @@ def lines(path):
             per = 3 if ip == 2 else 1
             keys = [(times[k], sum(vals[k * per:(k + 1) * per], [])) for k in range(len(times))]
             chs.append((newof[tg["node"]], pk, ip, keys))
-        out.append('animation %d "%s" channels %d length %d' % (ai, a.get("name", ""), len(chs), length))
+        out.append('animation %d "%s" channels %d length %d loop %d' % (ai, a.get("name", ""), len(chs), length,
+                                                                     int(a.get("extras", {}).get("loop") is True)))
         for node, pk, ip, keys in chs:
             out.append("channel node %d path %d interp %d keys %d" % (node, pk, ip, len(keys)))
             out += ["key %d " % t + " ".join(str(v) for v in vs) for t, vs in keys]

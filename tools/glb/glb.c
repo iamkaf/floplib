@@ -1307,8 +1307,8 @@ static void lib_load(void)
     put8(&lib_str, 0);
     if (!(lib_existed = d != 0))       /* not there yet: made new */
         return;
-    if (n < at || memcmp(d, "FLMD", 4) || rd16(d + 4) != 1)
-        die(": %s is not a floplib model", lib_path);
+    if (n < at || memcmp(d, "FLMD", 4) || rd16(d + 4) != 2)
+        die(": %s is not a floplib model of this version", lib_path);
     for (i = 0; i < S_COUNT; i++) {
         uint32_t l = rd32(d + 8 + 4 * i);
         if (l > n - at || (l && i != S_STRS && i != S_TEXR && i != S_PIX))
@@ -1332,7 +1332,7 @@ static void lib_save(void)
         return;
     memset(&f, 0, sizeof f);
     put(&f, "FLMD", 4);
-    put16(&f, 1);
+    put16(&f, 2);
     put16(&f, 0);
     for (i = 0; i < S_COUNT; i++)
         put32(&f, i == S_STRS ? (uint32_t)lib_str.n : i == S_TEXR ? (uint32_t)lib_tex.n : i == S_PIX ? (uint32_t)lib_pix.n : 0);
@@ -1574,6 +1574,7 @@ static void do_animations(void)
         put16(&sec[S_ANIM], first);
         put16(&sec[S_ANIM], (uint32_t)nch - first);
         put32(&sec[S_ANIM], length);
+        put32(&sec[S_ANIM], truth(get(get(a, "extras"), "loop")) ? 1u : 0u);   /* a clip that loops: extras.loop */
         if (nch > 0xfffe) die(": too many animation channels");
     }
 }
@@ -1796,7 +1797,7 @@ static int glb_main(int argc, char **argv)
 
     memset(&file, 0, sizeof file);
     put(&file, "FLMD", 4);
-    put16(&file, 1);
+    put16(&file, 2);
     put16(&file, any_wide ? 1 : 0);
     for (i = 0; i < S_COUNT; i++)
         put32(&file, (uint32_t)sec[i].n);

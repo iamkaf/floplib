@@ -107,7 +107,7 @@ struct flm_texture {
     int shared;                        /* 1 if its pixels are in the shared file */
 };
 
-struct flm_anim { const char *name; int first, channels; uint32_t length; };
+struct flm_anim { const char *name; int first, channels; uint32_t length; int loop; };   /* loop: 1 if it repeats (glTF's extras.loop) */
 struct flm_channel { int node, path, interp; uint32_t keys; };
 struct flm_skin { const char *name; int skeleton, joints; };
 
@@ -153,6 +153,10 @@ void flm_pixels(const struct flm *m, int tex, uint32_t *out);    /* all w * h of
 uint32_t flm_key(const struct flm *m, int c, uint32_t k, int32_t *value);
 void flm_rest(const struct flm *m, struct flm_trs *pose);        /* every node as it stands */
 void flm_pose(const struct flm *m, int anim, uint32_t t, struct flm_trs *pose);
+/* every node of pose moved toward to's by f, Q16 (0 stays, 65536 is to):
+   translations and scales straight, rotations the nearer way round,
+   normalized linear (as flm_pose's) */
+void flm_mix(const struct flm *m, struct flm_trs *pose, const struct flm_trs *to, uint32_t f);
 void flm_matrix(const struct flm_trs *trs, int32_t out[12]);
 void flm_mul(const int32_t a[12], const int32_t b[12], int32_t out[12]);   /* a after b */
 void flm_world(const struct flm *m, const struct flm_trs *pose, int32_t (*out)[12]);

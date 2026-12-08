@@ -154,7 +154,7 @@ int main(int argc, char **argv)
     for (i = 0; i < m.animations; i++) {
         struct flm_anim an;
         flm_anim(&m, i, &an);
-        printf("animation %d \"%s\" channels %d length %u\n", i, an.name, an.channels, an.length);
+        printf("animation %d \"%s\" channels %d length %u loop %d\n", i, an.name, an.channels, an.length, an.loop);
         for (k = an.first; k < an.first + an.channels; k++) {
             struct flm_channel ch;
             uint32_t kk;

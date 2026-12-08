@@ -13,7 +13,9 @@ materials (cutout and double-sided among them), textures (a JPEG's
 pixels near, not the same), keys and skins, and poses within a hair of
 the reference's floats; each texture's pixels are in it once. Then all
 of them imported again with one shared texture file (glb -t): each walks
-as before, and the file holds each texture once. model/flm.c builds freestanding for Linux and
+as before, and the file holds each texture once. The clip player
+(model/clip.c, by tests/clip.c) loops, holds, ends and fades as clip.h
+says, the same from gcc and clang. model/flm.c and model/clip.c build freestanding for Linux and
 Windows with nothing undefined. Last, what each model costs: its .glb,
 the model, and the model after LZMA as Heddle packs a game's data.
 
@@ -51,16 +53,19 @@ def build():
     for cc in ("gcc", "clang"):
         run(cc, "-O2", "-o", f"{OUT}/glb-{cc}", glb, "-lm", cwd=ROOT)
         run(cc, "-O2", "-Wall", "-Wextra", "-Werror", "-o", f"{OUT}/walk-{cc}", walk, cwd=ROOT)
+        run(cc, "-O2", "-Wall", "-Wextra", "-Werror", "-o", f"{OUT}/clip-{cc}", "tests/clip.c", cwd=ROOT)
         # the reader alone, freestanding, for both systems: nothing it needs from outside
         for target in ("x86_64-linux-gnu", "x86_64-pc-windows-msvc"):
             if cc == "gcc" and "windows" in target:
                 continue
             obj = f"{OUT}/flm-{cc}-{target}.o"
             flags = ["-ffreestanding", "-fno-builtin", "-nostdlib", "-O2", "-Wall", "-Wextra", "-Werror", "-c"]
-            run(*([cc] + (["--target=" + target] if cc == "clang" else []) + flags + ["model/flm.c", "-o", obj]), cwd=ROOT)
-            und = run("llvm-nm", "-u", obj).stdout.decode().split()
-            if und:
-                fail(f"model/flm.c built by {cc} for {target} needs {und}")
+            for src in ("model/flm.c", "model/clip.c"):
+                run(*([cc] + (["--target=" + target] if cc == "clang" else []) + flags + [src, "-o", obj]), cwd=ROOT)
+                und = [ln.split()[-1] for ln in run("llvm-nm", "-u", obj).stdout.decode().splitlines()
+                       if ln.strip() and not ln.split()[-1].startswith("flm_")]   # the player needs the reader alone
+                if und:
+                    fail(f"{src} built by {cc} for {target} needs {und}")
     return windows()
 
 
@@ -124,6 +129,12 @@ def check_model(name, winexe):
     texdir = f"{OUT}/{name}.tex"
     os.makedirs(os.path.join(ROOT, texdir), exist_ok=True)
     walks = {cc: run(f"{OUT}/walk-{cc}", flm, texdir, cwd=ROOT).stdout.decode() for cc in ("gcc", "clang")}
+    clips = {cc: subprocess.run([f"{OUT}/clip-{cc}", flm], cwd=ROOT, capture_output=True) for cc in ("gcc", "clang")}
+    for cc, r in clips.items():
+        if r.returncode:
+            fail(f"{name}: the clip player built by {cc}: {r.stdout.decode().strip() or r.returncode}")
+    if clips["gcc"].stdout != clips["clang"].stdout:
+        fail(f"{name}: the clip player plays differently built by clang")
     if walks["gcc"] != walks["clang"]:
         fail(f"{name}: the reader walks differently built by clang")
     exact, rest, pose = walk_lines(walks["gcc"])

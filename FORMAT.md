@@ -29,7 +29,7 @@ A header of 84 bytes, then 19 sections, one after another in this order, each as
 | bytes | |
 |---|---|
 | 0 | `FLMD` |
-| 4 | u16 version: 1 |
+| 4 | u16 version: 2 (1 had no animation's loop) |
 | 6 | u16 flags: bit 0, indices in three planes, not two (a mesh has more than 65536 vertices) |
 | 8 | u32 × 19: each section's length in bytes |
 
@@ -41,7 +41,7 @@ A header of 84 bytes, then 19 sections, one after another in this order, each as
 | 3 | parts | 16 | |
 | 4 | materials | 20 | |
 | 5 | textures | 24 | |
-| 6 | animations | 12 | |
+| 6 | animations | 16 | |
 | 7 | channels | 16 | |
 | 8 | skins | 12 | |
 | 9 | joints | 50 | |
@@ -137,7 +137,7 @@ Each image's pixels are in a file once, however many textures use them, and two 
 
 **The shared file.** `glb -t FILE` puts every texture's pixels in FILE instead, a model of its own with nothing but strings, textures and pixels, each texture once however many models use it (alike in size, kind and pixels), and adds to it on each run. Each model's records keep their own name, wrap and magnification; a reader is given the file (`flm_share`) and checks that each texture it names is there alike in size, kind and colours.
 
-**Animation** (12): u32 name; u16 its first channel and u16 how many; u32 its length, its last key's time.
+**Animation** (16): u32 name; u16 its first channel and u16 how many; u32 its length, its last key's time; u32 1 if it loops (the glTF animation's `extras.loop` is true), else 0.
 
 **Channel** (16): u16 node; u8 what it moves: 0 translation, 1 rotation, 2 scale; u8 how between keys: 0 step, 1 linear, 2 cubic spline; u32 its first key time and u32 how many; u32 the byte where its values start in the key values.
 

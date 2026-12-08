@@ -64,7 +64,7 @@ int flm_open(struct flm *m, const void *data, uint32_t size)
     int i;
 
     m->shared = 0;
-    if (size < HEAD || b[0] != 'F' || b[1] != 'L' || b[2] != 'M' || b[3] != 'D' || u16(b + 4) != 1 || u16(b + 6) > 1)
+    if (size < HEAD || b[0] != 'F' || b[1] != 'L' || b[2] != 'M' || b[3] != 'D' || u16(b + 4) != 2 || u16(b + 6) > 1)
         return -1;
     m->wide = u16(b + 6) & 1;
     for (i = 0; i < FLM_SECTIONS; i++) {
@@ -77,13 +77,13 @@ int flm_open(struct flm *m, const void *data, uint32_t size)
     if (at != size || !m->len[S_STRS] || m->s[S_STRS][0] || m->s[S_STRS][m->len[S_STRS] - 1])
         return -2;
     if (m->len[S_NODE] % 44 || m->len[S_MESH] % 56 || m->len[S_PART] % 16 || m->len[S_MATL] % 20 || m->len[S_TEXR] % 24 ||
-        m->len[S_ANIM] % 12 || m->len[S_CHAN] % 16 || m->len[S_SKIN] % 12 || m->len[S_JNTS] % 50 || m->len[S_POS] % 6 ||
+        m->len[S_ANIM] % 16 || m->len[S_CHAN] % 16 || m->len[S_SKIN] % 12 || m->len[S_JNTS] % 50 || m->len[S_POS] % 6 ||
         m->len[S_NRM] % 3 || m->len[S_UV] % 4 || m->len[S_COL] % 4 || m->len[S_SKV] % 8 || m->len[S_IDX] % (m->wide ? 3 : 2) ||
         m->len[S_KEYT] % 4 || m->len[S_KEYV] % 4)
         return -2;
     m->nodes = (int)(m->len[S_NODE] / 44), m->meshes = (int)(m->len[S_MESH] / 56), m->parts = (int)(m->len[S_PART] / 16);
     m->materials = (int)(m->len[S_MATL] / 20), m->textures = (int)(m->len[S_TEXR] / 24);
-    m->animations = (int)(m->len[S_ANIM] / 12), m->channels = (int)(m->len[S_CHAN] / 16), m->skins = (int)(m->len[S_SKIN] / 12);
+    m->animations = (int)(m->len[S_ANIM] / 16), m->channels = (int)(m->len[S_CHAN] / 16), m->skins = (int)(m->len[S_SKIN] / 12);
     m->vertices = m->len[S_POS] / 6, m->indices = m->len[S_IDX] / (m->wide ? 3u : 2u), m->keys = m->len[S_KEYT] / 4;
     if (m->nodes > 0xfffe || m->meshes > 0xfffe || m->parts > 0xfffe || m->materials > 0xfffe || m->textures > 0xfffe ||
         m->channels > 0xfffe || m->skins > 0xfffe)
@@ -130,8 +130,8 @@ int flm_open(struct flm *m, const void *data, uint32_t size)
                 return -7;
     }
     for (i = 0; i < m->animations; i++) {
-        const uint8_t *r = rec(m, S_ANIM, 12, i);
-        if (!ok_name(m, r) || !fits(u16(r + 4), u16(r + 6), (uint32_t)m->channels))
+        const uint8_t *r = rec(m, S_ANIM, 16, i);
+        if (!ok_name(m, r) || !fits(u16(r + 4), u16(r + 6), (uint32_t)m->channels) || u32(r + 12) > 1)
             return -8;
     }
     for (i = 0; i < m->skins; i++) {
@@ -225,11 +225,12 @@ void flm_texture(const struct flm *m, int i, struct flm_texture *o)
 
 void flm_anim(const struct flm *m, int i, struct flm_anim *o)
 {
-    const uint8_t *r = rec(m, S_ANIM, 12, i);
+    const uint8_t *r = rec(m, S_ANIM, 16, i);
 
     o->name = name(m, r);
     o->first = (int)u16(r + 4), o->channels = (int)u16(r + 6);
     o->length = u32(r + 8);
+    o->loop = (int)u32(r + 12);
 }
 
 void flm_channel(const struct flm *m, int i, struct flm_channel *o)
@@ -461,7 +462,7 @@ static int64_t lerp(int64_t a, int64_t b, int64_t f) { return a + (((b - a) * f 
 
 void flm_pose(const struct flm *m, int anim, uint32_t t, struct flm_trs *pose)
 {
-    const uint8_t *a = rec(m, S_ANIM, 12, anim);
+    const uint8_t *a = rec(m, S_ANIM, 16, anim);
     int c, e;
 
     for (c = u16(a + 4); c < (int)(u16(a + 4) + u16(a + 6)); c++) {
@@ -514,6 +515,32 @@ void flm_pose(const struct flm *m, int anim, uint32_t t, struct flm_trs *pose)
                 int64_t v = out[e] > 0x7fffffff ? 0x7fffffff : out[e] < -0x7fffffff ? -0x7fffffff : out[e];
                 if (path == FLM_TRANSLATION) p->t[e] = (int32_t)v; else p->s[e] = (int32_t)v;
             }
+    }
+}
+
+void flm_mix(const struct flm *m, struct flm_trs *pose, const struct flm_trs *to, uint32_t f)
+{
+    int i, e;
+
+    if (!f)                            /* none of to: pose as it is, not normalized again */
+        return;
+    for (i = 0; i < m->nodes; i++) {
+        if (f >= 65536) {              /* all of it: to as it is */
+            pose[i] = to[i];
+            continue;
+        }
+        struct flm_trs *a = pose + i;
+        const struct flm_trs *b = to + i;
+        int64_t q[4], dot = 0;
+        for (e = 0; e < 3; e++) {
+            a->t[e] = (int32_t)lerp(a->t[e], b->t[e], f);
+            a->s[e] = (int32_t)lerp(a->s[e], b->s[e], f);
+        }
+        for (e = 0; e < 4; e++)
+            dot += (int64_t)a->r[e] * b->r[e];
+        for (e = 0; e < 4; e++)        /* the nearer way round */
+            q[e] = lerp(a->r[e], dot < 0 ? -(int64_t)b->r[e] : b->r[e], f);
+        unit(q, a->r);
     }
 }
 
