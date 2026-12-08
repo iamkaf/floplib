@@ -26,6 +26,7 @@ static int flat;                       /* a city's finish (frame.h's look.flat) 
 static int32_t pave_step(int ramp);
 static int32_t pave_tab[FR_RAMPS];     /* pave_step of each ramp, this frame */
 int32_t dr_sun, dr_s;
+const struct dr_img *dr_img;
 int dr_decal;
 int dr_soft;
 int dr_lay;
@@ -229,6 +230,7 @@ struct sv { int32_t x, y, z, l, f; i64 s, t; };
 /* A textured polygon: its material's tile, and what picks a texel's
    level of detail. */
 struct tp {
+    const struct dr_img *img;          /* an image on the face (dr_img), and nothing below but coordinates; or 0 */
     const uint8_t *tile;
     int32_t contrast;
     int32_t lod;                       /* Q8, doubled: see texture() */
@@ -569,6 +571,52 @@ static void span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int xe, i
         T += (uint64_t)dt * (uint64_t)n;
         zq = zq1;
         a = a1;
+    }
+}
+
+/* A row of an image on a face (dr_img): span()'s steps, a texel each
+   pixel, its colour kept beside the word (frame.h's fr_ic), a cutout's
+   clear texels passed over. */
+static void img_span(const struct dr_img *im, uint32_t *g, int32_t *zb, int x, int xe, int y, uint32_t base,
+                     uint32_t z, uint32_t l, uint32_t f, i64 s, i64 t, const int32_t *d3, i64 ds, i64 dt, i64 zq, i64 zqx)
+{
+    uint64_t S = (uint64_t)s, T = (uint64_t)t;
+    uint32_t dz = (uint32_t)d3[0], dl = (uint32_t)d3[1], df = (uint32_t)d3[2], wm = (1u << im->wlog) - 1, hm = (1u << im->hlog) - 1;
+    uint32_t *ic = fr_ic + y * FR_W;
+    int32_t *iz = fr_iz + y * FR_W, z0 = zq >> 16 < 1 << 12 ? 1 << 12 : zq >> 16 > 0x7fffffff ? 0x7fffffff : (int32_t)(zq >> 16);
+    int32_t a = (int32_t)(FR_ZK / z0), any = 0;
+    uint32_t u = (uint32_t)(S * (uint64_t)a >> 22), v = (uint32_t)(T * (uint64_t)a >> 22);   /* in 1/65536 texel */
+
+    while (x < xe) {
+        int n = xe - x < SPAN ? xe - x : SPAN, k;
+        i64 zq1 = zq + zqx * n;
+        int32_t z1 = zq1 >> 16 < 1 << 12 ? 1 << 12 : zq1 >> 16 > 0x7fffffff ? 0x7fffffff : (int32_t)(zq1 >> 16);
+        int32_t a1 = (int32_t)(FR_ZK / z1);
+        uint32_t u1 = (uint32_t)((S + (uint64_t)ds * (uint64_t)n) * (uint64_t)a1 >> 22);
+        uint32_t v1 = (uint32_t)((T + (uint64_t)dt * (uint64_t)n) * (uint64_t)a1 >> 22);
+        int32_t du = (int32_t)(u1 - u) / n, dv = (int32_t)(v1 - v) / n;
+        for (k = 0; k < n; k++, x++, z += dz, l += dl, f += df, u += (uint32_t)du, v += (uint32_t)dv) {
+            uint32_t c;
+            if ((int32_t)z <= zb[x])
+                continue;
+            c = im->pal[im->px[(v >> 16 & hm) << im->wlog | (u >> 16 & wm)]];
+            if (c >> 24 < im->cutoff)
+                continue;
+            zb[x] = (int32_t)z;
+            g[x] = base | (l >> 16 & 255) << 8 | (f >> 16 & 255) << 16;
+            ic[x] = c;
+            iz[x] = (int32_t)z;
+            any = 1;
+        }
+        u = u1;
+        v = v1;
+        S += (uint64_t)ds * (uint64_t)n;
+        T += (uint64_t)dt * (uint64_t)n;
+        zq = zq1;
+    }
+    if (any) {
+        fr_iy0 = y < fr_iy0 ? y : fr_iy0;
+        fr_iy1 = y + 1 > fr_iy1 ? y + 1 : fr_iy1;
     }
 }
 
@@ -928,9 +976,15 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
         /* s and t's gradients four bits short: near the eye a face's
            coordinates carry its inverse depth, and times SUB-bit lengths
            they passed 64 bits */
-        span(tp, fr_g + y * FR_W, fr_z + y * FR_W, x, xe, y, base, z, l, f, a->s + (((hx[0] >> 4) * ex + (hy[0] >> 4) * ey) >> (SUB - 4)),
-             a->t + (((hx[1] >> 4) * ex + (hy[1] >> 4) * ey) >> (SUB - 4)), gx, hx[0], hx[1],
-             ((i64)a->z << 16) + (((zx >> 4) * ex + (zy >> 4) * ey) >> (SUB - 4)), zx);
+        {
+            i64 s0 = a->s + (((hx[0] >> 4) * ex + (hy[0] >> 4) * ey) >> (SUB - 4));
+            i64 t0 = a->t + (((hx[1] >> 4) * ex + (hy[1] >> 4) * ey) >> (SUB - 4));
+            i64 zq = ((i64)a->z << 16) + (((zx >> 4) * ex + (zy >> 4) * ey) >> (SUB - 4));
+            if (tp->img)
+                img_span(tp->img, fr_g + y * FR_W, fr_z + y * FR_W, x, xe, y, base, z, l, f, s0, t0, gx, hx[0], hx[1], zq, zx);
+            else
+                span(tp, fr_g + y * FR_W, fr_z + y * FR_W, x, xe, y, base, z, l, f, s0, t0, gx, hx[0], hx[1], zq, zx);
+        }
     }
 }
 
@@ -1292,6 +1346,10 @@ void dr_poly_any(const struct dv *in, int n, int ramp, int cull, int any)
                 o[m].c.u = mix(w->c.u, x->c.u, t);
                 o[m].c.a = mix(w->c.a, x->c.a, t);
                 o[m].l = mix(w->l, x->l, t);
+                if (dr_img) {
+                    o[m].u = mix(w->u, x->u, t);
+                    o[m].v = mix(w->v, x->v, t);
+                }
                 o[m++].f = mix(w->f, x->f, t);
             }
         }
@@ -1329,13 +1387,22 @@ void dr_poly_any(const struct dv *in, int n, int ramp, int cull, int any)
         if (area <= 0)
             return;
     }
-    tx = glow || (cull & DR_FLAT) || dr_decal || dr_lay ? 0 : texture(&tp, v, n, ramp, s);
+    tp.img = 0;
+    if (dr_img) {                      /* an image's coordinates, in 1/256 texel, times the inverse depth over 256 */
+        tp.img = dr_img;
+        tx = &tp;
+        for (i = 0; i < n; i++) {
+            s[i].s = ((i64)v[i].u << dr_img->wlog >> 8) * s[i].z >> 8;
+            s[i].t = ((i64)v[i].v << dr_img->hlog >> 8) * s[i].z >> 8;
+        }
+    } else
+        tx = glow || (cull & DR_FLAT) || dr_decal || dr_lay ? 0 : texture(&tp, v, n, ramp, s);
     {
         /* the light's share, for the shadows (shadow.h): the caller's, or
            while they are on, what dr_light last gave, unless it glows */
         uint32_t sp = (uint32_t)(dr_s >= 0 ? dr_s : sh_on && !glow ? dr_sun : 0);
         for (i = 1; i + 1 < n; i++)
-            if (dr_lay && !tx)
+            if (dr_lay && !tx && !dr_img)
                 lay_tri(s, s + i, s + i + 1, FR_WORD(ramp, 0, RP_SKY, 0) | sp << 24);
             else
                 tri(s, s + i, s + i + 1, FR_WORD(ramp, 0, RP_SKY, 0) | sp << 24, tx);

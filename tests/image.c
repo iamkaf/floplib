@@ -1,0 +1,131 @@
+/* image.c: the renderer's image on a face (render/draw.h's dr_img), held
+   to sums done here: each pixel shows the texel under its centre, in its
+   own colour; on a floor going away from the eye, the texel its depth
+   puts there (perspective, not straight across the picture); a cutout's
+   clear texels are not drawn; one side or both, as cull says.
+
+     cc -O2 -I tests -I . -o image tests/image.c render/draw.c render/frame.c render/view.c render/tex.c base/fix.c -lm
+
+   It prints what fails, and "image: all held". */
+
+#include <math.h>
+#include <stdio.h>
+#include "render/draw.h"
+#include "render/frame.h"
+#include "render/place.h"
+
+struct rd_place pl;
+const struct rd_place *place = &pl;
+int sh_on;
+void sh_dir(int32_t d[3]) { d[0] = 0, d[1] = 16384, d[2] = 0; }
+void sh_dark(uint32_t *g) { (void)g; }
+
+static uint32_t px[FR_W * FR_H];
+static int fails;
+
+/* a 4 x 4 image, each texel its own colour; texel (3, 0) clear */
+static const uint8_t tex[16] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+static uint32_t pal[16];
+static struct dr_img img = { tex, pal, 2, 2, 128 };
+static struct view vw;
+
+static void fail(const char *what, int x, int y)
+{
+    if (fails++ < 10)
+        printf("FAIL %s at (%d, %d)\n", what, x, y);
+}
+
+static struct dv corner(double x, double y, double z, double u, double v)
+{
+    struct dv d;
+
+    d.c = vw_cam(&vw, (int32_t)lrint(x * FX_M), (int32_t)lrint(y * FX_M), (int32_t)lrint(z * FX_M));
+    d.l = 255, d.f = 0;
+    d.u = (int32_t)lrint(u * 65536), d.v = (int32_t)lrint(v * 65536);
+    return d;
+}
+
+static void frame(const struct dv *d, int cull)
+{
+    fr_clear();
+    dr_begin();
+    dr_img = &img;
+    dr_poly(d, 4, 1, cull);
+    dr_img = 0;
+    fr_finish(px);
+}
+
+/* the texel under (x, y), or -1 near a texel's edge, where rounding may go either way */
+static int want(double u, double v)
+{
+    double tu = u * 4, tv = v * 4;
+
+    if (fabs(tu - floor(tu + 0.5)) < 0.02 || fabs(tv - floor(tv + 0.5)) < 0.02)
+        return -1;
+    return ((int)floor(tv) & 3) * 4 + ((int)floor(tu) & 3);
+}
+
+int main(void)
+{
+    struct dv d[4];
+    int x, y, k, drawn = 0;
+
+    for (k = 0; k < 16; k++)
+        pal[k] = (k == 3 ? 0x00000000u : 0xff000000u) | (uint32_t)(k * 15) << 16 | (uint32_t)(255 - k * 13) << 8 | (uint32_t)(k * 7);
+    for (k = 0; k < FR_RAMPS; k++)
+        pl.look.ramp[k].n = 1;
+    pl.look.pal[0] = 0x123456;
+    pl.sun_up = 0x2000, pl.shade = 128, pl.far = 4000 * FX_M;
+    fr_look(&pl.look);
+    vw_set(&vw, 0, 0, 0, 0, 0);
+
+    /* square on to the eye, 2 m off, 2 m across: each pixel the texel
+       under its centre, clockwise as the eye sees it */
+    d[0] = corner(-1, 1, 2, 0, 0), d[1] = corner(1, 1, 2, 1, 0), d[2] = corner(1, -1, 2, 1, 1), d[3] = corner(-1, -1, 2, 0, 1);
+    frame(d, 1);
+    for (y = 0; y < FR_H; y++)
+        for (x = 0; x < FR_W; x++) {
+            double u = ((x + 0.5 - FR_W / 2) / VW_F * 2 + 1) / 2, v = (1 - (FR_H / 2 - y - 0.5) / VW_F * 2) / 2;
+            int t = u > 0 && u < 1 && v > 0 && v < 1 ? want(u, v) : -2, i = y * FR_W + x;
+            if (t == -1)
+                continue;
+            if (t == -2 || t == 3) {   /* off the square, or its clear texel: nothing drawn */
+                if (fr_z[i])
+                    fail(t == 3 ? "a clear texel drawn" : "drawn off the face", x, y);
+                continue;
+            }
+            drawn++;
+            if (!fr_z[i] || px[i] != (pal[t] & 0xffffff))
+                fail("not the texel under the pixel, in its colour", x, y);
+        }
+    if (!drawn)
+        fail("nothing drawn", 0, 0);
+
+    /* from behind: not with cull, and with it off, drawn */
+    d[0] = corner(-1, 1, 2, 0, 0), d[1] = corner(-1, -1, 2, 0, 1), d[2] = corner(1, -1, 2, 1, 1), d[3] = corner(1, 1, 2, 1, 0);
+    frame(d, 1);
+    if (fr_z[180 * FR_W + 300])
+        fail("its back drawn with cull", 300, 180);
+    frame(d, 0);
+    if (!fr_z[180 * FR_W + 300])
+        fail("its back not drawn without cull", 300, 180);
+
+    /* a floor 1 m below the eye, from 1 m ahead to 9: down the picture,
+       the texel its depth puts there */
+    d[0] = corner(-4, -1, 9, 0, 0), d[1] = corner(4, -1, 9, 1, 0), d[2] = corner(4, -1, 1, 1, 1), d[3] = corner(-4, -1, 1, 0, 1);
+    img.cutoff = 0;
+    frame(d, 0);
+    for (y = FR_H / 2 + 1; y < FR_H; y++) {
+        double z = VW_F / (y + 0.5 - FR_H / 2.0), v = (9 - z) / 8;
+        for (x = 200; x < 440; x += 7) {
+            double u = ((x + 0.5 - FR_W / 2) / VW_F * z + 4) / 8;
+            int t = z > 1 && z < 9 ? want(u, v) : -1, i = y * FR_W + x;
+            if (t < 0)
+                continue;
+            if (!fr_z[i] || px[i] != (pal[t] & 0xffffff))
+                fail("the floor's texel not where its depth puts it", x, y);
+        }
+    }
+    printf(fails ? "image: %d failed\n" : "image: all held\n", fails);
+    return fails != 0;
+}

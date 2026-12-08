@@ -46,6 +46,23 @@ static uint16_t pull(uint32_t p)
     return (uint16_t)((p & ~255u) + ((p & 255) < 128 ? 0u : 255u));
 }
 
+/* Images on faces (draw.h's dr_img): each pixel's texel, 0xAARRGGBB, and
+   the depth it was drawn at, 0 none; the rows drawn in this frame. */
+uint32_t fr_ic[FR_W * FR_H];
+int32_t fr_iz[FR_W * FR_H];
+int fr_iy0 = FR_H, fr_iy1;
+static uint32_t img_dark = 96;
+static uint16_t img_k[256];            /* each level's share of the texel, of 256 */
+
+void fr_img_dark(int dark)
+{
+    int i;
+
+    img_dark = dark < 0 ? 0 : dark > 256 ? 256 : (uint32_t)dark;
+    for (i = 0; i < 256; i++)
+        img_k[i] = (uint16_t)(img_dark + ((256 - img_dark) * (uint32_t)i + 127) / 255);
+}
+
 /* Colours of its own (fr_own_ramp): each ramp's, its haze as the flat
    finish pales it, which ramps have them; and the pixels drawn in them,
    each its depth when drawn (0 not one), in a box. */
@@ -432,6 +449,49 @@ static void flat_look(const struct look *l)
         hz[i] = pull((uint32_t)i * 3);
 }
 
+/* An image's pixel: its texel c lit by its word v's level, from img_dark
+   / 256 of it at level 0 to all of it at 255, and fogged as every pixel
+   is: the overlay where its amount beats the pattern's threshold t, or on
+   the flat finish paled towards the haze. */
+static uint32_t img_px(uint32_t v, uint32_t c, uint32_t t)
+{
+    uint32_t amt = v >> 16 & 255, k = img_k[v >> 8 & 255], o, sh, w;
+
+    if (!flat && amt > t) {
+        o = v >> 4 & 15;
+        return col[o][((v >> 24) * span[o] + t) >> 8];
+    }
+    o = ((c & 0xff00ff) * k >> 8 & 0xff00ff) | ((c & 0xff00) * k >> 8 & 0xff00);   /* red and blue at once, then green */
+    if (!flat || !(w = ((hz[amt] + t) >> 8) * hazemax / 3))
+        return o;
+    for (c = o, o = 0, sh = 0; sh < 24; sh += 8) {
+        int32_t a = (int32_t)(c >> sh & 255), b = (int32_t)(hazergb >> sh & 255);
+        o |= (uint32_t)(a + (b - a) * (int32_t)w / 255) << sh;
+    }
+    return o;
+}
+
+/* the images' pixels still in front, over the finished picture; their
+   rows left clear for the next frame */
+static void images(uint32_t *pixels)
+{
+    int x, y;
+
+    for (y = fr_iy0; y < fr_iy1; y++) {
+        const uint8_t *row = bayer + (y & 3) * 4;
+        for (x = 0; x < FR_W; x++) {
+            int32_t i = y * FR_W + x;
+            if (!fr_iz[i])
+                continue;
+            if (fr_iz[i] == fr_z[i])
+                pixels[i] = img_px(fr_g[i], fr_ic[i], row[x & 3]);
+            fr_iz[i] = 0;
+        }
+    }
+    fr_iy0 = FR_H;
+    fr_iy1 = 0;
+}
+
 static struct look given;               /* the last look given, as given: fr_relook's */
 
 void fr_relook(void)
@@ -467,6 +527,7 @@ void fr_look(const struct look *g)
         fig_haze(r);
     if (flat)
         flat_look(l);
+    fr_img_dark((int)img_dark);
 }
 
 void fr_clear(void)
@@ -501,7 +562,9 @@ static void finish_rolled(uint32_t *pixels, int32_t a)
             iy = iy < 0 ? 0 : iy >= FR_H ? FR_H - 1 : iy;
             i = iy * FR_W + ix;
             v = fr_g[i], r = v & 15, amt = v >> 16 & 255, o = v >> 4 & 15;
-            if (ownz[i] && ownz[i] == fr_z[i] && ownr[i]) {   /* a figure's, as below */
+            if (fr_iz[i] && fr_iz[i] == fr_z[i])   /* an image's */
+                pixels[y * FR_W + x] = img_px(v, fr_ic[i], t);
+            else if (ownz[i] && ownz[i] == fr_z[i] && ownr[i]) {   /* a figure's, as below */
                 uint32_t e = ((v >> 8 & 255) * 3 + 128) >> 8, f2 = ownr[i];
                 pixels[y * FR_W + x] = flat ? fhcol[(hz[amt] + t) >> 8][f2][e] : amt <= t ? fcol[f2][e] : col[o][((v >> 24) * span[o] + t) >> 8];
             } else if (ownz[i] && ownz[i] == fr_z[i] && owned >> r & 1) {
@@ -522,6 +585,11 @@ static void finish_rolled(uint32_t *pixels, int32_t a)
     }
     nobox = 0;
     ntrect = 0;
+    for (y = fr_iy0; y < fr_iy1; y++)
+        for (x = 0; x < FR_W; x++)
+            fr_iz[y * FR_W + x] = 0;
+    fr_iy0 = FR_H;
+    fr_iy1 = 0;
 }
 
 /* Per pixel: the overlay shows where its amount beats the threshold, and
@@ -628,4 +696,5 @@ void fr_finish(uint32_t *pixels)
     }
     nobox = 0;
     ntrect = 0;
+    images(pixels);
 }

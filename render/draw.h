@@ -23,9 +23,8 @@
    - A pixel is in a polygon when its centre is; polygons that share an
      edge cover each pixel along it exactly once.
    - Texture plugs in to the inner loop of tri() in draw.c, where a level
-     is written: the texture lane adds its coordinates to struct dv and to
-     the attributes tri() interpolates (divided by depth, as fr_z is, so
-     they stay straight in perspective). Nothing outside draw.c changes. */
+     is written; an image on a face (dr_img, below) is a texture whose
+     coordinates come with the corners (struct dv's u and v). */
 
 #ifndef DRAW_H
 #define DRAW_H
@@ -57,7 +56,30 @@ static inline int32_t dr_floor(int32_t d, int32_t zoom)
 struct dv {
     struct cam c;                      /* where, in the eye's frame */
     int32_t l, f;                      /* light and fog, 0 .. 255 */
+    int32_t u, v;                      /* where on dr_img, Q16 of it across and down, (0, 0) its top left: read only
+                                          while dr_img is set */
 };
+
+/* An image on a face. While dr_img is set, dr_poly draws each polygon
+   with it: each pixel the texel under its centre (point-sampled, no
+   filtering), perspective-correct (the coordinates divided by depth as
+   fr_z is, and stepped straight a few pixels at a time), the image
+   repeating beyond 0 .. 1. A texel whose alpha is below `cutoff` is not
+   drawn, its depth not written (a cutout); 0 draws every one. The face is
+   lit and fogged as any other, by its corners' light and fog, and shown
+   in the texel's own colour (frame.h's fr_ic), not its ramp's. cull says
+   which sides as for any polygon; a double-sided face is the caller's to
+   light from the side seen. The image is 2^wlog texels across and 2^hlog
+   down, a byte a texel naming a colour of pal, rows from the top. A game
+   moves the coordinates it gives (a block of the image over, for another
+   colour) to change what a face shows. dr_mark, dr_soft, dr_lay and
+   dr_decal do not apply to it. */
+struct dr_img {
+    const uint8_t *px;
+    const uint32_t *pal;               /* 0xAARRGGBB */
+    uint8_t wlog, hlog, cutoff;
+};
+extern const struct dr_img *dr_img;
 
 /* The shadows (shadow.h): dr_light also leaves in dr_sun the light's
    share of the level it gave, and while sh_on is set dr_poly writes it

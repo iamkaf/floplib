@@ -110,4 +110,18 @@ void fr_fig_ramp(int id, const uint32_t *rgb);                    /* 1 if ramp r
                                           a figure that marks what it draws, not its figures' ramp
                                           (a room's figures) */
 
+/* Images on faces (draw.h's dr_img). Where a polygon with an image is
+   drawn, its pixel keeps the image's texel in fr_ic and the depth it was
+   drawn at in fr_iz, beside its word, and fr_iy0 .. fr_iy1 (the last past
+   the end) hold the rows. The finish shows such a pixel, while it is still
+   in front, as the texel's own colour, lit by its word's level (at level 0,
+   fr_img_dark / 256 of the colour, 96 unless set; at 255 all of it), and
+   fogged as every pixel is; its word's ramp is not used. A frame with no
+   image costs nothing. The lean (fr_roll) moves them as it moves the
+   rest. */
+extern uint32_t fr_ic[FR_W * FR_H];
+extern int32_t fr_iz[FR_W * FR_H];
+extern int fr_iy0, fr_iy1;
+void fr_img_dark(int dark);
+
 #endif
