@@ -32,6 +32,9 @@ stack a page at a time, by a guard page that a function must touch on its
 way down, and code compiled for Linux, as the core is, does not probe for
 it. Read from the instructions themselves, not by the compiler's warning,
 which would hold the harnesses compiled with the same flags too.
+
+pack.c's image (flop-pack image, the same arguments) is this in C, the
+same bytes (tests/pack.py), and needs no Python.
 """
 import lzma
 import os

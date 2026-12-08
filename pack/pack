@@ -10,7 +10,8 @@ game's root, or name its manifest.
 
 The game's manifest names its data file (GAME_DATA) and its list of
 sections (GAME_SECTIONS). datafile.py, beside this, says the format and
-what a section's module is."""
+what a section's module is. The reference that floplib's packer in C,
+pack.c, is held to (tests/pack.py)."""
 import os
 import sys
 

@@ -1,6 +1,9 @@
 """pack/datafile.py: a game's one data file, made from the sections the game
 lists, and read back. pack/pack runs it for a game with nothing of its own
 to add; a game's own packer calls main() with what it adds (game, below).
+It is the reference floplib's packer in C (pack.c, which needs no Python)
+is held to, byte for byte (tests/pack.py): this takes a game's sections as
+Python modules, pack.c as programs.
 
 The file, all little-endian:
     0       checksum  FNV-1a over bytes 4 to the end, from SEED
@@ -41,6 +44,10 @@ default, into BUILD/GAME_DATA. With -o FILE it packs only what the options
 name, and what is "always": how a game's tests make files of their own.
 --sans-core and --add-core make what ships in two halves, all but the
 core's image and then that added, every other section the same bytes.
+
+--made FILE writes the sections too, as pack.c's makers write theirs (a
+line, TAG SIZE and stored or how its stream differs, then its bytes), for
+pack.c's --from: how a game whose makers are Python holds the C to this.
 
 Beside the file go FILE.parts, a line a section, its packed bytes and its
 tag, for a size report, and FILE.index, the sha256 of the file and a hash
@@ -114,6 +121,17 @@ def assemble(entries):
         head += tag.encode() + struct.pack("<II", raw_len, len(s))
     body = head + b"".join(s for _, _, s in entries)
     return struct.pack("<I", fnv(body, SEED)) + body, head
+
+
+def write_made(path, sections, tunes):
+    """The sections, [(tag, raw bytes)], as one of pack.c's makers writes
+    them, to path: a line, TAG SIZE, then stored or KEY=VALUE for each of
+    the tag's TUNE, then the bytes."""
+    with open(path, "wb") as f:
+        for tag, raw in sections:
+            tune = tunes.get(tag, {})
+            how = " stored" if tune is None else "".join(f" {k}={int(v)}" for k, v in tune.items())
+            f.write(f"{tag} {len(raw)}{how}\n".encode() + raw)
 
 
 def parts_lines(out, head, sections, streams, under):
@@ -241,6 +259,7 @@ def main(manifest_path="manifest.h", game=None, apart=None, prog="floplib pack",
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument("--manifest", default=manifest_path)
     pre.add_argument("--into", default=build)
+    pre.add_argument("--made")
     known, rest = pre.parse_known_args(argv)
     game_def = manifest(known.manifest)
     root = os.path.dirname(os.path.abspath(known.manifest))
@@ -251,6 +270,8 @@ def main(manifest_path="manifest.h", game=None, apart=None, prog="floplib pack",
     ap.add_argument("--into", default=build, help="where what ships goes")
     ap.add_argument("-o", dest="out")
     ap.add_argument("-v", action="store_true", help="say what each section costs")
+    ap.add_argument("--made", metavar="FILE", help="the sections too, as pack.c's makers write them, "
+                    "for its --from")
     ap.add_argument("--sans-core", metavar="FILE", help="what ships but the core's image, to FILE")
     ap.add_argument("--add-core", metavar="FILE", help="what ships, of FILE (--sans-core's) and the core's "
                     "image: every other section the same bytes as FILE's")
@@ -302,6 +323,8 @@ def main(manifest_path="manifest.h", game=None, apart=None, prog="floplib pack",
         if hasattr(m, "index"):
             extra.update(m.index(a, sections))
     data, report = write(a.out, sections, under, a.v, tunes, extra)
+    if a.made:
+        write_made(a.made, sections, tunes)
     print(f"{a.out}: {len(data)} bytes, {sum(len(r) for _, r in sections)} unpacked")
     if a.v:
         print("\n".join(report + a.report))

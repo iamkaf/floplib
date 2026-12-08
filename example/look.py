@@ -1,6 +1,8 @@
 """example/look.py: LOOK, the example's colours, from look.txt (--look):
 five little-endian u32s, 0x00RRGGBB, in the order of NAMES. The example's
-one section, which its core finds by its tag (core.c, ../base/data.c)."""
+one section, which its core finds by its tag (core.c, ../base/data.c).
+For the Python packer, the reference: look.c is the same maker for
+floplib's packer in C, which the example's build uses."""
 import struct
 import sys
 

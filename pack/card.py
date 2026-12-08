@@ -3,7 +3,8 @@ file is still being read (../base/card.c), before there is a core. A game
 makes its picture as it likes, and section() makes the section of it. The
 packer puts the section first in the file, when the game's sections list
 names its module first, so a shell has it within the file's first bytes.
-A core skips it.
+A core skips it. card.h is the same in C, for a maker in C, held to this
+by tests/pack.py.
 
 The section, little-endian, all of it unpacked:
     u32 FNV-1a of the rest, from the data file's seed: a floppy's read can
