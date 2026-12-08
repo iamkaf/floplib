@@ -36,7 +36,9 @@
    to r1 (with `bloom`, most of the growth comes early, as a fireball's
    does); its level from l0 to l1; past `fade` of its life it thins into
    the sky behind it, its fog going to full (the sky's colour where the
-   eye sees it), so it is gone without a pop. A kind with `next` becomes
+   eye sees it), so it is gone without a pop. A ball or a ribbon the eye
+   comes near shrinks away (from 8 radii to 3, a ribbon's from 24 half
+   widths to 8) rather than fill the picture. A kind with `next` becomes
    that kind when it ends, where it is and as it goes (a fireball into
    smoke); one with `trail` leaves one of that kind every `every` ticks
    (a burning shard's smoke). Each particle varies its life and size by up

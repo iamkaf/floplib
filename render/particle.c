@@ -375,10 +375,10 @@ void pt_draw(struct pt_pool *f, const struct view *v, int32_t far)
         fade = t->fade && age > t->fade ? (age - t->fade) * 255 / (256 - t->fade) : 0;
         if (t->shape == PT_SPARK || t->shape == PT_RIBBON) {
             int32_t e[3], ce = vw_cam(v, b->e[0], b->e[1], b->e[2]).a, a = c.a < ce ? c.a : ce, w = r * 24;
-            if (t->shape == PT_RIBBON && a < w) {   /* a strip by the eye thins away, as a ball does */
+            if (t->shape == PT_RIBBON && a < w) {   /* a strip by the eye narrows away, as a ball shrinks */
                 if (a < w / 3)
                     continue;
-                fade = (int32_t)((i64)(w - a) * 255 / (w * 2 / 3)) > fade ? (int32_t)((i64)(w - a) * 255 / (w * 2 / 3)) : fade;
+                r = (int32_t)((i64)r * (a - w / 3) / (w - w / 3));
             }
             if (t->shape == PT_SPARK)
                 for (int k = 0; k < 3; k++)
@@ -388,10 +388,9 @@ void pt_draw(struct pt_pool *f, const struct view *v, int32_t far)
         }
         if (c.a < r * (t->shape == PT_BALL ? 3 : 2))   /* so near it would fill the picture: gone, */
             continue;
-        if (t->shape == PT_BALL && c.a < r * 8) {   /* and smoke thinning into the sky as the eye comes to it */
-            int32_t near = (int32_t)((i64)(r * 8 - c.a) * 255 / (r * 5));
-            fade = near > fade ? near : fade;
-        }
+        if (t->shape == PT_BALL && c.a < r * 8)   /* and smoke shrinking away as the eye comes to it: a fog to the
+                                                     sky's colour would be a flat shape where the sky is not that */
+            r = (int32_t)((i64)r * (c.a - r * 3) / (r * 5));
         if (dr_out(c) && (c.a < r || dr_out((struct cam){ c.r - (c.r > 0 ? r * 2 : -r * 2), c.u - (c.u > 0 ? r * 2 : -r * 2), c.a })))
             continue;                  /* wholly out of view */
         px = (int32_t)((i64)r * VW_F * v->zoom / 256 / c.a);   /* its radius on the picture, pixels */
