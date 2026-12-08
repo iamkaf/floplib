@@ -107,13 +107,14 @@ static int started;               /* flop_dev_begin has been called */
 NOINLINE static void quit(int code)
 {
     keep(1);
+    pad_lost();                   /* a DualSense still, which closing its node would not do */
     if (savefailed) warn_save(), code = 1;
     if (started) started = 0, flop_dev_end();   /* what the tools keep, written out */
     sc(SYS_exit, code, 0, 0);
     for (;;) {}
 }
 #else
-NOINLINE static void quit(int code) { keep(1); if (savefailed) warn_save(), code = 1; sc(SYS_exit, code, 0, 0); for (;;) {} }
+NOINLINE static void quit(int code) { keep(1); pad_lost(); if (savefailed) warn_save(), code = 1; sc(SYS_exit, code, 0, 0); for (;;) {} }
 #endif
 
 /* Asked to end from outside: SIGTERM, as a logout or a shutdown sends to
@@ -1421,11 +1422,11 @@ static void run(void)
         /* What the core asks for: the screen, the cursor, the grab. */
         u32 was = want;
         want = flop_want();
-        for (i = 0; i < FLOP_PADS; i++)   /* the pads' motors: what this shell does of flop_feel */
+        for (i = 0; i < FLOP_PADS; i++)   /* what the core asks of each pad */
             if (in.pads >> i & 1) {
                 struct flop_feel f;
                 flop_feel((u32)i, &f);
-                pad_rumble(i, f.heavy | (u32)f.light << 8);
+                pad_feel(i, &f);
             }
         if ((want & 0xff01) != shown) screen(shown = want & 0xff01);
         u32 cur = want & FLOP_WANT_MOUSE ? blank : want & FLOP_WANT_POINTER ? pointer() : 0;

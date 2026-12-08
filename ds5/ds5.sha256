@@ -1,0 +1,3 @@
+# Copied from ds5-native commit a9401c34afed51aab78ce0bf9d5b270e4af9f056 (freestanding/, MIT OR Apache-2.0, copyright Kaf; LICENSE beside these, ds5/pin): the DualSense's protocol in freestanding C, which the shells' base/ds5.c speaks.
+ca6b123b86d607ee8c2a94293856e06be01624451f86a34f0633776688d6add1  ds5/ds5p.h
+fa9838363f314ea8204b0c92040cf46ce3cf8c69fc644fd10eef61cc68d60435  ds5/ds5p.c

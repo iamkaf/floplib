@@ -1,26 +1,50 @@
 /* core.c: the example game's core, the whole of it. A square on a sky,
-   moved by the arrows, WASD, or any pad's d-pad or left stick; Space, or a
-   pad's A, sounds a tone, heard from where the square is, and rumbles that
-   pad; each pad's lightbar is the square's colour. A dot in the corner for
-   each pad in its slot. Escape, or a pad's Start, quits. Its colours are
-   the data file's one section, LOOK (look.py), found by ../base/data.c;
-   without it, or with a damaged file, the sky is red. It never calls the
-   OS, keeps all its state in `s`, and uses no floating point: the same
-   inputs give the same pictures, sound and hash from gcc and from clang. */
+   moved by the arrows, WASD, or any pad's d-pad or left stick, put where a
+   finger is on a touchpad, and steered by turning a pad while its L1 is
+   held; Space, or a pad's A, sounds a tone, heard from where the square
+   is, and rumbles that pad. Escape, or a pad's Start, quits. A dot in the
+   corner for each pad in its slot, and under it its battery. Its colours
+   are the data file's one section, LOOK (look.py), found by
+   ../base/data.c; without it, or with a damaged file, the sky is red.
+
+   What a pad can feel (flop_feel), each shown by one thing, for a shell to
+   do what it can of it:
+   - the motors: while A is held;
+   - the lightbar: the square's colour; the player LEDs: the slot's, as a
+     console lights them;
+   - the triggers: the left resists from a quarter of its pull; the right
+     is a gun's, resisting, then giving with a click; while X is held, both
+     buzz instead; while Y is held, the right is the pad's own effect,
+     given raw (a DualSense's "machine": two strengths in turn);
+   - the haptic waveform: while B is held, a low pulse, felt from where
+     the square is; and a knock on the side of the pad when the square
+     meets that side of the screen.
+
+   It never calls the OS, keeps all its state in `s`, and uses no floating
+   point: the same inputs give the same pictures, sound and hash from gcc
+   and from clang. */
 
 #include <stdint.h>
 #include "../floplib.h"
 #include "../base/data.h"
 
 #define SIDE 16                /* the square's side, in pixels */
+#define MOST 800               /* haptic frames a tick at most: 48 kHz at 60 */
+#define KNOCK 4                /* ticks a knock lasts */
 
 static struct {
     int32_t x, y;              /* the square's top left */
     uint32_t phase;            /* the tone's, a whole turn in 2^32 */
     uint32_t ticks;
+    uint32_t pulse[FLOP_PADS], click[FLOP_PADS];   /* the waveform's phases */
+    uint16_t buttons[FLOP_PADS];
     uint8_t  tone, pads, held; /* sounding; pads present; pads holding A */
+    uint8_t  knock[2];         /* ticks left of a knock on the left side, the right */
+    uint8_t  battery[FLOP_PADS], charging;
 } s;
 static uint32_t most = 1;      /* flop_screen's */
+static int16_t wave[FLOP_PADS][2 * MOST];   /* each pad's waveform this tick, made by flop_tick */
+static uint16_t nwave[FLOP_PADS];           /* its frames; 0 none */
 
 /* LOOK's colours, in look.py's order; red, the error picture, until it is read. */
 enum { SKY_TOP, SKY_BOTTOM, SQUARE, SOUNDING, PAD, COLOURS };
@@ -58,24 +82,36 @@ uint32_t flop_pointer(uint32_t *px)
     return 0;
 }
 uint32_t flop_want(void) { return (most < 3 ? most : 3) << 8 | FLOP_WANT_WINDOW; }
-/* Each pad: its motors while its A is held, the lightbar the square's
-   colour, and the player LED of its slot; nothing for the triggers and
-   no waveform. A shell does what it can of it. */
+
+static uint32_t colour(void) { return s.tone ? look[SOUNDING] : look[SQUARE]; }
+
+/* What each pad is asked to do: see the top. */
 void flop_feel(uint32_t pad, struct flop_feel *f)
 {
+    static const uint8_t leds[FLOP_PADS] = { 0x04, 0x0a, 0x15, 0x1b };   /* a console's players 1 to 4 */
+    uint16_t b = s.buttons[pad & 3];
     *f = (struct flop_feel){ 0 };
     if (s.held >> pad & 1) f->heavy = 0xc0, f->light = 0x80;
     f->set = FLOP_FEEL_LEDS | FLOP_FEEL_LIGHT;
-    f->leds = (uint8_t)(1u << pad);
-    f->rgb = s.tone ? look[SOUNDING] : look[SQUARE];
+    f->leds = leds[pad & 3];
+    f->rgb = colour();
+    if (b & FLOP_PAD_X) {
+        f->trigger[0] = (struct flop_trigger){ FLOP_TRIGGER_BUZZ, { 0, 200, 30 } };
+        f->trigger[1] = f->trigger[0];
+    } else {
+        f->trigger[0] = (struct flop_trigger){ FLOP_TRIGGER_RESIST, { 64, 160 } };
+        f->trigger[1] = (struct flop_trigger){ FLOP_TRIGGER_WEAPON, { 70, 160, 255 } };
+    }
+    if (b & FLOP_PAD_Y)   /* a DualSense's mode 0x27: zones 1 to 9, strengths 3 and 7, 5 Hz, 0.3 s each */
+        f->trigger[1] = (struct flop_trigger){ FLOP_TRIGGER_PAD, { 0x27, 0x02, 0x02, 3 | 7 << 3, 5, 3 } };
+    f->haptic = nwave[pad & 3] ? wave[pad & 3] : 0;
 }
 
 void flop_init(void)
 {
+    for (uint32_t i = 0; i < sizeof s; i++) ((uint8_t *)&s)[i] = 0;   /* its padding too, which flop_hash reads */
     s.x = (FLOP_W - SIDE) / 2;
     s.y = (FLOP_H - SIDE) / 2;
-    s.phase = s.ticks = 0;
-    s.tone = s.pads = s.held = 0;
 }
 
 uint32_t flop_hash(void)
@@ -86,21 +122,61 @@ uint32_t flop_hash(void)
     return h;
 }
 
+/* A triangle, -32768 to 32767, from a phase. */
+static int32_t tri(uint32_t phase)
+{
+    uint32_t t = phase >> 16;
+    return (int32_t)(t < 32768 ? t : 65535 - t) * 2 - 32768;
+}
+
+/* Pad n's waveform this tick, at its rate: the pulse while B is held, from
+   where the square is, and the knocks, each on its side; at most 0.8 of
+   full scale. */
+static void haptic(int n, const struct flop_pad *p)
+{
+    uint32_t frames = p->haptics / FLOP_HZ, i;
+    int32_t r = s.x + SIDE / 2, pulse = p->buttons & FLOP_PAD_B;
+    nwave[n] = 0;
+    if (!frames || frames > MOST || (!pulse && !s.knock[0] && !s.knock[1])) return;
+    for (i = 0; i < frames; i++) {
+        int32_t v = pulse ? tri(s.pulse[n]) * 3 / 8 : 0, k = tri(s.click[n]) * 13 / 32;
+        int32_t left = v * (FLOP_W - r) / FLOP_W, right = v * r / FLOP_W;
+        left += k * (int32_t)(s.knock[0] * frames - i) / (int32_t)(KNOCK * frames) * (s.knock[0] > 0);
+        right += k * (int32_t)(s.knock[1] * frames - i) / (int32_t)(KNOCK * frames) * (s.knock[1] > 0);
+        wave[n][2 * i] = (int16_t)left, wave[n][2 * i + 1] = (int16_t)right;
+        s.pulse[n] += (uint32_t)(80ull * 4294967296ull / p->haptics);
+        s.click[n] += (uint32_t)(150ull * 4294967296ull / p->haptics);
+    }
+    nwave[n] = (uint16_t)frames;
+}
+
 int flop_tick(const struct flop_input *in, uint32_t *px, int16_t *audio)
 {
-    int dx = 0, dy = 0, quit = flop_key(in, FLOP_KEY_ESCAPE);
+    int dx = 0, dy = 0, quit = flop_key(in, FLOP_KEY_ESCAPE), n;
+    int32_t wx = s.x, wy = s.y;
     dx += flop_key(in, FLOP_KEY_RIGHT) || flop_key(in, FLOP_KEY_LETTER('D'));
     dx -= flop_key(in, FLOP_KEY_LEFT) || flop_key(in, FLOP_KEY_LETTER('A'));
     dy += flop_key(in, FLOP_KEY_DOWN) || flop_key(in, FLOP_KEY_LETTER('S'));
     dy -= flop_key(in, FLOP_KEY_UP) || flop_key(in, FLOP_KEY_LETTER('W'));
     s.tone = (uint8_t)flop_key(in, FLOP_KEY_SPACE);
     s.pads = in->pads;
-    s.held = 0;
-    for (int n = 0; n < FLOP_PADS; n++) {
+    s.held = s.charging = 0;
+    for (n = 0; n < FLOP_PADS; n++) {
         const struct flop_pad *p = &in->pad[n];
+        s.buttons[n] = p->buttons;
+        s.battery[n] = p->battery;
+        if (p->power & FLOP_POWER_CHARGING) s.charging |= (uint8_t)(1 << n);
         if (!(in->pads >> n & 1)) continue;
         dx += (p->buttons & FLOP_PAD_RIGHT || p->lx > 12000) - (p->buttons & FLOP_PAD_LEFT || p->lx < -12000);
         dy += (p->buttons & FLOP_PAD_DOWN || p->ly < -12000) - (p->buttons & FLOP_PAD_UP || p->ly > 12000);
+        if (p->buttons & FLOP_PAD_LB) {        /* turning the pad steers: left turns left, tipping it away goes up */
+            s.x -= p->gyro[1] / 320;
+            s.y -= p->gyro[0] / 320;
+        }
+        if (p->more & FLOP_MORE_TOUCH0) {      /* a finger puts the square under it */
+            s.x = (int32_t)((uint32_t)p->touch[0][0] * (FLOP_W - SIDE) / 65535);
+            s.y = (int32_t)((uint32_t)p->touch[0][1] * (FLOP_H - SIDE) / 65535);
+        }
         if (p->buttons & FLOP_PAD_A) s.held |= (uint8_t)(1 << n), s.tone = 1;
         quit |= !!(p->buttons & FLOP_PAD_START);
     }
@@ -108,17 +184,28 @@ int flop_tick(const struct flop_input *in, uint32_t *px, int16_t *audio)
     s.y += 2 * (dy > 0) - 2 * (dy < 0);
     s.x = s.x < 0 ? 0 : s.x > FLOP_W - SIDE ? FLOP_W - SIDE : s.x;
     s.y = s.y < 0 ? 0 : s.y > FLOP_H - SIDE ? FLOP_H - SIDE : s.y;
+    for (n = 0; n < 2; n++)
+        if (s.knock[n]) s.knock[n]--;
+    if (s.x == 0 && wx != 0) s.knock[0] = KNOCK;   /* the square meets a side: knock on it */
+    if (s.x == FLOP_W - SIDE && wx != s.x) s.knock[1] = KNOCK;
+    if ((s.y == 0 || s.y == FLOP_H - SIDE) && wy != s.y) s.knock[0] = s.knock[1] = KNOCK;
+    for (n = 0; n < FLOP_PADS; n++) {
+        nwave[n] = 0;
+        if (in->pads >> n & 1) haptic(n, &in->pad[n]);
+    }
     s.ticks++;
 
-    /* The picture: a sky darkening downward, the square, the pads' dots. */
+    /* The picture: a sky darkening downward, the square, the pads' dots
+       and, under each, its battery, in the pads' colour while it charges. */
     for (int y = 0; y < FLOP_H; y++)
         for (int x = 0; x < FLOP_W; x++) {
             uint32_t c = sky(y, 16) | sky(y, 8) | sky(y, 0);
-            if (x >= s.x && x < s.x + SIDE && y >= s.y && y < s.y + SIDE)
-                c = s.tone ? look[SOUNDING] : look[SQUARE];
-            for (int n = 0; n < FLOP_PADS; n++)
-                if (s.pads >> n & 1 && y >= 4 && y < 8 && x >= 4 + 8 * n && x < 8 + 8 * n)
-                    c = s.held >> n & 1 ? look[SOUNDING] : look[PAD];
+            if (x >= s.x && x < s.x + SIDE && y >= s.y && y < s.y + SIDE) c = colour();
+            for (n = 0; n < FLOP_PADS; n++) {
+                if (!(s.pads >> n & 1) || x < 4 + 8 * n || x >= 8 + 8 * n) continue;
+                if (y >= 4 && y < 8) c = s.held >> n & 1 ? look[SOUNDING] : look[PAD];
+                if (y >= 10 && y < 10 + s.battery[n] / 10) c = s.charging >> n & 1 ? look[PAD] : look[SQUARE];
+            }
             px[y * FLOP_W + x] = c;
         }
 
@@ -127,9 +214,7 @@ int flop_tick(const struct flop_input *in, uint32_t *px, int16_t *audio)
     for (int i = 0; i < FLOP_SAMPLES; i++) {
         int32_t v = 0;
         if (s.tone) {
-            uint32_t t = s.phase >> 16;                       /* 0 to 65535, a turn */
-            v = (int32_t)(t < 32768 ? t : 65535 - t) - 16384; /* -16384 to 16383 */
-            v /= 4;
+            v = tri(s.phase) / 8;
             s.phase += (uint32_t)(440ull * 4294967296ull / FLOP_RATE);
         }
         int32_t r = s.x + SIDE / 2;                           /* 0 to FLOP_W */

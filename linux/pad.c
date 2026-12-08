@@ -2,8 +2,8 @@
    Included by main.c, which has sc(). pad_poll() once a tick fills the
    input's pads (floplib.h's flop_pad), each in the slot it took when it
    came, zeros in a slot with none; pad_lost() when the game comes back to
-   the front, or goes from it; pad_rumble() each tick with the core's
-   motors for each slot (flop_feel).
+   the front, or goes from it, and as it ends; pad_feel() each tick with
+   what the core asks of each slot's pad (flop_feel).
 
    Which devices: up to FLOP_PADS of /dev/input/eventN, N under 64, each
    with BTN_SOUTH, the first of the buttons the kernel's gamepad
@@ -44,7 +44,24 @@
    read, or a pad with no force feedback, refuses, and plays on still.
    Each upload lasts a second at most, should the game stall; closing the
    device (pad_lost, as the window goes from the front, or the game's
-   end) takes the effect away, and the motors stop. */
+   end) takes the effect away, and the motors stop.
+
+   A DualSense is read and driven through its own reports instead, by
+   hidraw (../base/ds5.c), which gives what evdev's gamepad does not: the
+   motion sensors, the touch points, the battery, the triggers' effects,
+   the lights and the haptic waveform. Its hidraw node is the one whose
+   HID device is its event device's: /sys/class/hidraw/hidrawM/device and
+   /sys/class/input/eventN/device/device end in the same name. Over USB
+   and Bluetooth alike, hid-playstation having switched a Bluetooth one to
+   full reports, and it is asked again. The person at the seat may open it
+   where a udev rule gives them the node (Steam's steam-devices, or
+   ds5-native's udev/70-ds5-native.rules); where none does, the pad is read
+   by evdev as any other, and rumbles by its force feedback.
+   pad_feel gives each pad what the core asks of it; pad_lost stills a
+   DualSense's motors, triggers and waveform before it lets it go, as
+   closing hidraw would leave them as they were. */
+
+#include "../base/ds5.c"
 
 #define EV_IOC(nr, len) (i64)((2ul << 30) | ((u64)(len) << 16) | ('E' << 8) | (nr))
 #define EVIOCGID        EV_IOC(0x02, 8)        /* struct input_id: bus, vendor, product, version */
@@ -52,12 +69,15 @@
 #define EVIOCGBITKEY    EV_IOC(0x21, 96)       /* EVIOCGBIT(EV_KEY, 96) */
 #define EVIOCGABS(c)    EV_IOC(0x40 + (c), 24)
 #define EVIOCSFF        (i64)((1ul << 30) | (48ul << 16) | ('E' << 8) | 0x80)   /* _IOW: struct ff_effect */
+#define HIDIOCGFEATURE(len) (i64)((3ul << 30) | ((u64)(len) << 16) | ('H' << 8) | 0x07)
 
 static struct pad {
     int on, fd, num, xpad, fx, kind;          /* open; its eventN; fx: the rumble's effect id, once uploaded, or -1; FLOP_KIND_ */
     unsigned rum;                             /* the motors as last sent: flop_feel's heavy, light << 8 */
     unsigned held, tapped;                    /* bit k: BTN_SOUTH + k; 15 to 18 the d-pad's buttons */
     int v[0x16], lo[0x16], hi[0x16];          /* each axis, by ABS_ code, and its range */
+    int ds, hid;                              /* a DualSense read by hidraw, and its node */
+    struct ds5 dsp;
 } pads[FLOP_PADS];
 static int padwait;
 
@@ -104,7 +124,58 @@ static int padaxis(const struct pad *d, int c, int lo, int hi)
 static void padclose(struct pad *d)
 {
     sc(3, d->fd, 0, 0);
+    if (d->ds) sc(3, d->hid, 0, 0);
     *d = (struct pad){ 0 };
+}
+
+static void padsend(void *to, const u8 *r, u32 n) { sc(1 /* write */, *(int *)to, (i64)r, n); }
+
+/* path's link's last part, into name (64 bytes): its length, or 0. */
+static int padlast(const char *path, char *name)
+{
+    char l[128];
+    i64 m = sc(89 /* readlink */, (i64)path, (i64)l, sizeof l), s = m;
+    while (s > 0 && l[s - 1] != '/') s--;
+    if (m <= 0 || m - s >= 64) return 0;
+    __builtin_memcpy(name, l + s, (u64)(m - s));
+    return (int)(m - s);
+}
+
+/* n as decimal at e (under 100), and then tail: past the tail's nul. */
+static char *padnum(char *e, int n, const char *tail)
+{
+    if (n >= 10) *e++ = (char)('0' + n / 10);
+    *e++ = (char)('0' + n % 10);
+    do *e++ = *tail; while (*tail++);
+    return e;
+}
+
+/* Event device n is a DualSense: read and drive it by its hidraw node, if
+   the person may open it. bus is evdev's: 3 USB, 5 Bluetooth. */
+static void padhid(struct pad *d, int n, unsigned bus, unsigned product)
+{
+    char sys[48] = "/sys/class/input/event", hp[40] = "/sys/class/hidraw/hidraw", dev[16] = "/dev/hidraw";
+    char a[64], b[64];
+    static u8 cal[DS5P_FEATURE_CALIBRATION_SIZE], fw[DS5P_FEATURE_FIRMWARE_SIZE];
+    int la, m, fd;
+    padnum(sys + 22, n, "/device/device");
+    if (!(la = padlast(sys, a))) return;
+    for (m = 0; m < 64; m++) {
+        padnum(hp + 24, m, "/device");
+        if (padlast(hp, b) != la || __builtin_memcmp(a, b, (u64)la)) continue;
+        padnum(dev + 11, m, "");
+        fd = (int)sc(2 /* open */, (i64)dev, 2 | 0x800 | 0x80000 /* O_RDWR | O_NONBLOCK | O_CLOEXEC */, 0);
+        if (fd < 0) return;                    /* not the person's: evdev, then */
+        cal[0] = DS5P_FEATURE_CALIBRATION, fw[0] = DS5P_FEATURE_FIRMWARE;
+        int nc = (int)sc(16, fd, HIDIOCGFEATURE(sizeof cal), (i64)cal);
+        int nf = (int)sc(16, fd, HIDIOCGFEATURE(sizeof fw), (i64)fw);
+        ds5_begin(&d->dsp, bus == 5, product == DS5P_EDGE, nc > 0 ? cal : 0, nc > 0 ? (u32)nc : 0, nf > 0 ? fw : 0,
+                  nf > 0 ? (u32)nf : 0);
+        sc(3, d->fd, 0, 0);                    /* its evdev node is not read */
+        d->fd = -1;
+        d->ds = 1, d->hid = fd;
+        return;
+    }
 }
 
 /* Look for pads for the free slots: event devices with BTN_SOUTH, but
@@ -140,6 +211,7 @@ static void padfind(void)
         d->kind = id[1] == 0x054c && (id[2] == 0x0ce6 || id[2] == 0x0df2) ? FLOP_KIND_DUALSENSE : FLOP_KIND_GENERIC;
         d->on = 1, d->num = n, d->fx = -1, d->tapped = 0;
         d->xpad = m >= 5 && __builtin_memcmp(link + m - 5, "/xpad", 5) == 0;
+        if (d->kind == FLOP_KIND_DUALSENSE) padhid(d, n, id[0], id[2]);
     }
 }
 
@@ -170,8 +242,10 @@ static void padmake(struct pad *d, struct flop_pad *g)
    window. Let them go, and ask afresh at the next poll. */
 static void pad_lost(void)
 {
-    for (int k = 0; k < FLOP_PADS; k++)
+    for (int k = 0; k < FLOP_PADS; k++) {
+        if (pads[k].ds) ds5_still(&pads[k].dsp, padsend, &pads[k].hid);
         if (pads[k].on) padclose(&pads[k]);
+    }
     padwait = 0;
 }
 
@@ -200,6 +274,14 @@ static void pad_rumble(int n, unsigned m)
     sc(1 /* write */, d->fd, (i64)&ev, sizeof ev);
 }
 
+/* What the core asks of slot n's pad (flop_feel): a DualSense's own
+   reports, or any other's motors. */
+static void pad_feel(int n, const struct flop_feel *f)
+{
+    if (pads[n].ds) ds5_feel(&pads[n].dsp, f, padsend, &pads[n].hid);
+    else pad_rumble(n, f->heavy | (unsigned)f->light << 8);
+}
+
 static void pad_poll(struct flop_input *in)
 {
     static struct { i64 t[2]; u16 type, code; int value; } ev[64];
@@ -216,6 +298,17 @@ static void pad_poll(struct flop_input *in)
         int dropped = 0;
         in->pad[k] = (struct flop_pad){ 0 };
         if (!d->on) continue;
+        if (d->ds) {                          /* a DualSense: its reports, each read whole */
+            static u8 rep[128];
+            while ((r = sc(0, d->hid, (i64)rep, sizeof rep)) > 0) ds5_read(&d->dsp, rep, (u32)r);
+            if (r != -11) {                   /* gone */
+                padclose(d);
+                continue;
+            }
+            ds5_pad(&d->dsp, &in->pad[k]);
+            in->pads |= (u8)(1u << k);
+            continue;
+        }
         while ((r = sc(0 /* read */, d->fd, (i64)ev, sizeof ev)) > 0)
             for (unsigned i = 0; i < r / sizeof ev[0]; i++) {
                 int b, c = ev[i].code, v = ev[i].value;

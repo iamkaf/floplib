@@ -1,0 +1,17 @@
+#!/bin/sh
+# ds5/pin [DS5_NATIVE]: floplib's copy of ds5-native's freestanding C layer
+# (~/code/ds5-native, iamkaf/ds5-native), made again from its last commit:
+# freestanding/ds5p.h and ds5p.c, its MIT licence, and ds5/ds5.sha256,
+# which names the commit and each file's hash. Change it in its own repo,
+# commit there, then run this from floplib's root.
+set -eu
+src=${1:-$HOME/code/ds5-native}
+git -C "$src" diff --quiet HEAD -- freestanding || { echo "ds5/pin: $src/freestanding has changes not committed" >&2; exit 1; }
+commit=$(git -C "$src" rev-parse HEAD)
+for f in ds5p.h ds5p.c; do git -C "$src" show "HEAD:freestanding/$f" > "ds5/$f"; done
+git -C "$src" show HEAD:LICENSE-MIT > ds5/LICENSE
+{
+    echo "# Copied from ds5-native commit $commit (freestanding/, MIT OR Apache-2.0, copyright Kaf; LICENSE beside these, ds5/pin): the DualSense's protocol in freestanding C, which the shells' base/ds5.c speaks."
+    sha256sum ds5/ds5p.h ds5/ds5p.c
+} > ds5/ds5.sha256
+echo "ds5: ds5-native $commit"

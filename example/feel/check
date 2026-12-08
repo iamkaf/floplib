@@ -1,0 +1,35 @@
+#!/bin/sh
+# example/feel/check: the reports floplib's shells send a DualSense for each
+# of the example's effects, by USB and by Bluetooth, held byte for byte
+# against what ds5-native's Rust crate sends for the same effects
+# (harness.c, reference.rs). Needs cc, and cargo with ds5-native checked out
+# beside floplib ($DS5_NATIVE to say where else); touches no device.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+ds5=$(cd "${DS5_NATIVE:-$root/../ds5-native}" && pwd)
+o=$root/build/feel
+mkdir -p "$o"
+cc -std=c11 -O2 -DHEDDLE_CHECKED -Wall -Wextra -Werror -include "$root/example/manifest.h" -o "$o/harness" \
+    "$here/harness.c" "$root/example/core.c" "$root/base/data.c" "$root/heddle/unpack.c" "$root/heddle/unsplit.c"
+cat > "$o/Cargo.toml" <<EOF
+[package]
+name = "feel-reference"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ds5-native = { path = "$ds5/crates/ds5-native" }
+
+[[bin]]
+name = "reference"
+path = "$here/reference.rs"
+
+[workspace]
+EOF
+cargo build -q --offline --release --manifest-path "$o/Cargo.toml"
+for link in usb bt; do
+    "$o/harness" $link > "$o/$link.txt"
+    "$o/target/release/reference" $link < "$o/$link.txt"
+done

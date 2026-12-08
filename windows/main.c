@@ -122,7 +122,7 @@ API UINT     waveOutUnprepareHeader(HANDLE, WAVEHDR *, UINT);
 API UINT     waveOutClose(HANDLE);
 API UINT     waveOutWrite(HANDLE, WAVEHDR *, UINT);
 
-#include "pad.c"               /* the gamepads, by XInput */
+#include "pad.c"               /* the gamepads, by XInput, winmm and HID */
 
 extern char __ImageBase;       /* the HINSTANCE, from the linker */
 
@@ -188,7 +188,8 @@ static int started;            /* flop_dev_begin has been called */
    person's speakers, pad or mouse. */
 static int unseen;
 #define pad_poll(in) (unseen ? (void)((in)->pads = 0) : pad_poll(in))
-#define pad_rumble(n, m) (unseen ? (void)0 : pad_rumble(n, m))
+#define pad_feel(n, f) (unseen ? (void)0 : pad_feel(n, f))
+#define pad_still(n) (unseen ? (void)0 : pad_still(n))
 static const uint8_t *devdata; /* the data file as the core has it */
 static uint32_t devndata;
 
@@ -482,7 +483,7 @@ static void quit(UINT code)
 {
     keep(1);                                        /* the last save, at rest */
     for (int n = 0; n < FLOP_PADS; n++)
-        pad_rumble(n, 0);                           /* XInput would keep them rumbling */
+        pad_still(n);                               /* XInput and a DualSense would keep them rumbling */
     if (savefailed) {
         MessageBoxA(0, GAME_NAME " could not save your progress.", GAME_NAME, 0x10);
         code = 1;
@@ -765,6 +766,9 @@ static LRESULT proc(HANDLE h, UINT m, WPARAM w, LPARAM l)
     case 0x020A:                                    /* WM_MOUSEWHEEL: 120 a notch, away from the player above 0 */
         wheel += (short)(w >> 16);
         return 0;
+    case 0x0219:                                    /* WM_DEVICECHANGE: a device came or went */
+        hidlook = 1;
+        break;
     }
     return DefWindowProcA(h, m, w, l);
 }
@@ -1006,7 +1010,7 @@ void start(void)
         if (win && (!front || mini)) {              /* not in front: wait for a message */
             capture(0);
             for (i = 0; i < FLOP_PADS; i++)
-                pad_rumble(i, 0);                   /* no ticks now: XInput would keep them rumbling */
+                pad_still(i);                       /* no ticks now: XInput and a DualSense would keep them going */
             MsgWaitForMultipleObjects(0, 0, 0, 0xFFFFFFFF, 0x04FF);
             continue;
         }
@@ -1113,10 +1117,10 @@ void start(void)
         uint32_t was = want;
         want = flop_want();
         for (i = 0; i < FLOP_PADS; i++)
-            if (in.pads >> i & 1) {                 /* the pads' motors: what this shell does of flop_feel */
+            if (in.pads >> i & 1) {                 /* what the core asks of each pad */
                 struct flop_feel f;
                 flop_feel((uint32_t)i, &f);
-                pad_rumble(i, f.heavy | (uint32_t)f.light << 8);
+                pad_feel(i, &f);
             }
         if (display_changed) {
             display_changed = 0;
