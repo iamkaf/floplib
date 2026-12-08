@@ -59,9 +59,17 @@
    by evdev as any other, and rumbles by its force feedback.
    pad_feel gives each pad what the core asks of it; pad_lost stills a
    DualSense's motors, triggers and waveform before it lets it go, as
-   closing hidraw would leave them as they were. */
+   closing hidraw would leave them as they were. Over USB, its waveform
+   goes to its sound card, by the sound server (hap.c). */
 
 #include "../base/ds5.c"
+
+#if DS5_RATE
+static void hap_feel(int k), hap_end(int k);   /* hap.c: a DualSense's haptics over USB */
+#else
+#define hap_feel(k) ((void)0)
+#define hap_end(k) ((void)0)
+#endif
 
 #define EV_IOC(nr, len) (i64)((2ul << 30) | ((u64)(len) << 16) | ('E' << 8) | (nr))
 #define EVIOCGID        EV_IOC(0x02, 8)        /* struct input_id: bus, vendor, product, version */
@@ -76,7 +84,7 @@ static struct pad {
     unsigned rum;                             /* the motors as last sent: flop_feel's heavy, light << 8 */
     unsigned held, tapped;                    /* bit k: BTN_SOUTH + k; 15 to 18 the d-pad's buttons */
     int v[0x16], lo[0x16], hi[0x16];          /* each axis, by ABS_ code, and its range */
-    int ds, hid;                              /* a DualSense read by hidraw, and its node */
+    int ds, hid, hidn;                        /* a DualSense read by hidraw, its node, and its number */
     struct ds5 dsp;
 } pads[FLOP_PADS];
 static int padwait;
@@ -124,7 +132,7 @@ static int padaxis(const struct pad *d, int c, int lo, int hi)
 static void padclose(struct pad *d)
 {
     sc(3, d->fd, 0, 0);
-    if (d->ds) sc(3, d->hid, 0, 0);
+    if (d->ds) sc(3, d->hid, 0, 0), hap_end((int)(d - pads));
     *d = (struct pad){ 0 };
 }
 
@@ -173,7 +181,7 @@ static void padhid(struct pad *d, int n, unsigned bus, unsigned product)
                   nf > 0 ? (u32)nf : 0);
         sc(3, d->fd, 0, 0);                    /* its evdev node is not read */
         d->fd = -1;
-        d->ds = 1, d->hid = fd;
+        d->ds = 1, d->hid = fd, d->hidn = m;
         return;
     }
 }
@@ -278,7 +286,7 @@ static void pad_rumble(int n, unsigned m)
    reports, or any other's motors. */
 static void pad_feel(int n, const struct flop_feel *f)
 {
-    if (pads[n].ds) ds5_feel(&pads[n].dsp, f, padsend, &pads[n].hid);
+    if (pads[n].ds) ds5_feel(&pads[n].dsp, f, padsend, &pads[n].hid), hap_feel(n);
     else pad_rumble(n, f->heavy | (unsigned)f->light << 8);
 }
 

@@ -6,14 +6,20 @@
    what ds5-native's Rust crate sends for the same effects. A hosted
    program; nothing here opens a device.
 
-     harness usb|bt
+     harness usb|bt|audio [RATE]
 
-   Each tick, on lines of their own: "i" and the DualSense's buttons, the
-   pad's (floplib.h's) and the motion clock; "w" and the waveform the core
-   asked for, or "-"; then "r" and each report sent. At the end "s", the
-   game ending, and the reports that still the pad. */
+   audio is USB with the controller's sound card open at RATE (48000 if
+   not given), as the shells open it: first "l" and the sound card's
+   stream as ds5p.h has it, its rate, channels, frame's bytes and the left
+   actuator's channel. Each tick, on lines of their own: "i" and the
+   DualSense's buttons, the pad's (floplib.h's) and the motion clock; "w"
+   and the waveform the core asked for, or "-"; then "r" and each report
+   sent; and with audio, "a" and the frames for the sound card, as bytes,
+   or "-". At the end "s", the game ending, and the reports that still the
+   pad. */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "../../floplib.h"
 #include "../../base/ds5.c"
@@ -42,10 +48,15 @@ static uint32_t held(int t)
 
 int main(int argc, char **argv)
 {
-    int bt = argc > 1 && !strcmp(argv[1], "bt");
-    struct ds5 d;
+    int bt = argc > 1 && !strcmp(argv[1], "bt"), audio = argc > 1 && !strcmp(argv[1], "audio");
+    static struct ds5 d;
     flop_init();
     ds5_begin(&d, bt, 0, 0, 0, 0, 0);
+    if (audio) {
+        uint32_t rate = argc > 2 ? (uint32_t)atoi(argv[2]) : DS5P_USB_RATE;
+        if (!ds5_usb(&d, rate)) return 1;
+        printf("l %d %d %d %d %u\n", DS5P_USB_RATE, DS5P_USB_CHANNELS, DS5P_USB_FRAME, DS5P_USB_HAPTICS, rate);
+    }
     for (int t = 0; t < 600; t++) {
         uint8_t r[DS5P_INPUT_BT] = { 0 }, *p = r + (bt ? 2 : 1);
         uint32_t b = held(t), ts = 9000000u + 50000u * (uint32_t)t;   /* 1/3 us a unit: 50,000 a tick */
@@ -80,6 +91,12 @@ int main(int argc, char **argv)
             printf("%04x", (uint16_t)f.haptic[i]);
         printf("\n");
         ds5_feel(&d, &f, put, 0);
+        if (audio) {
+            printf("a ");
+            if (!d.nusb) printf("-");
+            for (uint32_t i = 0; i < d.nusb * DS5P_USB_CHANNELS; i++) printf("%02x%02x", d.usb[i] & 255, (uint16_t)d.usb[i] >> 8);
+            printf("\n");
+        }
     }
     printf("s\n");
     ds5_still(&d, put, 0);

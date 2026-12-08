@@ -63,9 +63,18 @@
    its calibration (feature report 0x05) switches it to full reports. It
    takes the first slot neither XInput nor winmm has, and winmm passes
    over a DualSense while one is open here. Steam, or any program that
-   holds the device for itself, leaves it to XInput or winmm as before. */
+   holds the device for itself, leaves it to XInput or winmm as before.
+   Over USB, its waveform goes to its sound card, by winmm (hap.c). */
 
 #include "../base/ds5.c"
+
+#if DS5_RATE
+static void hap_begin(int k, const uint16_t *path), hap_feel(int k), hap_end(int k);   /* hap.c */
+#else
+#define hap_begin(k, path) ((void)0)
+#define hap_feel(k) ((void)0)
+#define hap_end(k) ((void)0)
+#endif
 
 API HANDLE LoadLibraryExA(const char *, HANDLE, uint32_t);
 API void  *GetProcAddress(HANDLE, const char *);
@@ -98,6 +107,7 @@ static int hidlook = 1, hidtried;                /* walk the HID devices at the 
 
 static void hidclose(struct hid *p)
 {
+    hap_end((int)(p - hids));
     CloseHandle(p->h);                           /* its reads and writes end, and say so in their OVERLAPPED */
     p->h = 0, p->slot = -1;
 }
@@ -208,6 +218,7 @@ static void hidfind(void)
         q->inlen = caps[2] > sizeof q->rbuf ? sizeof q->rbuf : caps[2];
         q->outlen = caps[3];
         q->rov = (OVERLAPPED){ 0, 0, 0, 0, 0 };
+        if (!bt) hap_begin((int)(q - hids), path);
         if (!ReadFile(h, q->rbuf, q->inlen, 0, &q->rov) && GetLastError() != 997) hidclose(q);
     }
     didone(set);
@@ -360,7 +371,7 @@ static void pad_rumble(int n, uint32_t m)
 static void pad_feel(int n, const struct flop_feel *f)
 {
     struct hid *p = hidat(n);
-    if (p) ds5_feel(&p->ds, f, hidsend, p);
+    if (p) ds5_feel(&p->ds, f, hidsend, p), hap_feel((int)(p - hids));
     else pad_rumble(n, f->heavy | (uint32_t)f->light << 8);
 }
 

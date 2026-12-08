@@ -1,7 +1,8 @@
 /* main.c: the Windows shell. No C runtime: the entry point is start(), and
    every Win32 type and call it uses is declared below, because the build runs
    on Linux with no Windows SDK. Only kernel32, user32, gdi32 and winmm, and
-   xinput1_4 loaded at run time for a gamepad (pad.c).
+   xinput1_4, hid, setupapi and cfgmgr32 loaded at run time for a gamepad
+   (pad.c, hap.c).
 
    The screen: the window opens on the monitor the pointer is on, as a
    borderless window over all of it, or framed at the size the settings ask
@@ -121,6 +122,8 @@ API UINT     waveOutReset(HANDLE);
 API UINT     waveOutUnprepareHeader(HANDLE, WAVEHDR *, UINT);
 API UINT     waveOutClose(HANDLE);
 API UINT     waveOutWrite(HANDLE, WAVEHDR *, UINT);
+API UINT     waveOutGetNumDevs(void);
+API UINT     waveOutMessage(HANDLE, UINT, uintptr_t, uintptr_t);
 
 #include "pad.c"               /* the gamepads, by XInput, winmm and HID */
 
@@ -130,6 +133,7 @@ extern char __ImageBase;       /* the HINSTANCE, from the linker */
 #define BARE   0x90000000u     /* fullscreen: visible, a popup with no frame */
 #define NBUF   4               /* sound buffers of one tick each */
 #define INQUEUE 0x10u          /* WHDR_INQUEUE */
+#include "hap.c"               /* a DualSense's haptics over USB, by winmm */
 
 static uint32_t pixels[FLOP_W * FLOP_H];
 #define TICK   (FLOP_SAMPLES * FLOP_CHANNELS)   /* samples a tick */

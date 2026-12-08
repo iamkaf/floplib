@@ -45,16 +45,16 @@ A DualSense, over USB or Bluetooth, shows the rest of what a game can ask of a p
 - the lightbar shows the square's colour;
 - the player lights;
 - the left trigger resists and the right one kicks like a gun (X makes both buzz);
-- B plays a haptic pulse;
+- B plays a haptic pulse (over USB through the controller's own sound card, as on a console; as rumble where it has none);
 - hold L1 to steer with the gyro;
 - the touchpad places the square;
 - the battery level shows as bars.
 
-`example/check/check` runs the example's tests. `example/feel/check` compares the shells' DualSense reports with [ds5-native](https://github.com/iamkaf/ds5-native)'s, byte for byte, with no controller needed.
+`example/check/check` runs the example's tests. `example/feel/check` compares the shells' DualSense reports, and the haptics sent to its sound card over USB, with [ds5-native](https://github.com/iamkaf/ds5-native)'s, byte for byte, with no controller needed. `example/feel/sink` plays the Linux shell's haptics into a stand-in sound card, in a sound server of its own inside a sandbox (it needs bwrap and PipeWire), and checks what arrives. `example/feel/wave` builds `wave.exe`, which tests the Windows shell's haptics against the machine's own sound cards.
 
 ## Make your own game
 
-**1. Write a manifest.** `manifest.h` holds your game's settings, one `#define` per line. `example/manifest.h` has all of them, and `floplib.h` explains each one.
+**1. Write a manifest.** `manifest.h` holds your game's settings, one `#define` per line. `example/manifest.h` has all of them, and `floplib.h` explains each one. Set `GAME_HAPTICS` only if your game plays a haptic waveform: without it, the shells leave out the code that plays one.
 
 ```c
 #define GAME_NAME     "My Game"      /* the window title */
@@ -107,8 +107,8 @@ At run time, the core passes the bytes it gets in `flop_load` to `flop_data_load
 | Path | What it is |
 |---|---|
 | `floplib.h` | The contract between a core and a shell. Start here. |
-| `linux/` | The Linux shell: a static x86-64 program with no C library. It talks to X11 and PulseAudio directly, reads pads through evdev, and reads a DualSense through hidraw. |
-| `windows/` | The Windows shell: Win32, waveOut, XInput, and a DualSense through HID. It is cross-built on Linux with clang and lld-link. |
+| `linux/` | The Linux shell: a static x86-64 program with no C library. It talks to X11 and PulseAudio directly, reads pads through evdev, and reads a DualSense through hidraw. Over USB, a DualSense's haptics go to its own sound card (`hap.c`). |
+| `windows/` | The Windows shell: Win32, waveOut, XInput, and a DualSense through HID, its haptics over USB going to its own sound card (`hap.c`). It is cross-built on Linux with clang and lld-link. |
 | `render/` | A software 3D renderer: textured, lit and fogged polygons, terrain, sky and shadows. Your game configures it in its own `render-game.h`, and `render/game.h` lists the options. |
 | `base/` | Helpers for the core: fixed-point maths, SSE2, data-file sections, loading a core from the data file, the loading picture, key tables and the DualSense. |
 | `model/` | `flm.c`, which reads models into the core: nodes, sockets, colliders, meshes, materials, textures, animations and skins. |

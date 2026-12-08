@@ -1,6 +1,8 @@
 #!/bin/sh
 # example/feel/check: the reports floplib's shells send a DualSense for each
-# of the example's effects, by USB and by Bluetooth, held byte for byte
+# of the example's effects, by USB and by Bluetooth, and by USB with its
+# sound card open the frames they give it, at its own rate and at another,
+# held byte for byte
 # against what ds5-native's Rust crate sends for the same effects
 # (harness.c, reference.rs). Needs cc, and cargo with ds5-native checked out
 # beside floplib ($DS5_NATIVE to say where else); touches no device.
@@ -29,7 +31,9 @@ path = "$here/reference.rs"
 [workspace]
 EOF
 cargo build -q --offline --release --manifest-path "$o/Cargo.toml"
-for link in usb bt; do
-    "$o/harness" $link > "$o/$link.txt"
-    "$o/target/release/reference" $link < "$o/$link.txt"
+for link in usb bt "audio 48000" "audio 44100"; do
+    f=$o/$(echo "$link" | tr ' ' -).txt
+    # shellcheck disable=SC2086
+    "$o/harness" $link > "$f"
+    "$o/target/release/reference" ${link%% *} < "$f"
 done

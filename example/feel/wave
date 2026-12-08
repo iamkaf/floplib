@@ -1,0 +1,25 @@
+#!/bin/sh
+# example/feel/wave: builds wave.c, beside this file, the Windows shell's
+# DualSense haptics over USB (windows/hap.c) against the machine's own
+# sound cards, into build/feel/wave.exe, cross-built as windows/build
+# builds the shell. Run it on Windows, from a console: "wave.exe" (wave.c
+# says what it does and what it prints).
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+o=$root/build/feel
+mkdir -p "$o"
+{ sed -n '1,2p' "$root/windows/kernel32.def"; sed '1,2d' "$root/windows/kernel32.def"
+  printf 'GetStdHandle\nExitProcess\nGetCommandLineA\n'; } > "$o/wave-kernel32.def"
+llvm-dlltool -m i386:x86-64 -d "$o/wave-kernel32.def" -l "$o/wave-kernel32.lib"
+llvm-dlltool -m i386:x86-64 -d "$root/windows/winmm.def" -l "$o/wave-winmm.lib"
+T=--target=x86_64-pc-windows-msvc
+FLAGS="-std=c11 -Oz -ffreestanding -nostdlib -fno-stack-protector -fno-asynchronous-unwind-tables
+       -Wall -Wextra -Werror -Wno-unused-function -include $root/example/manifest.h"
+# shellcheck disable=SC2086
+clang $T $FLAGS -c "$here/wave.c" -o "$o/wave.o"
+# shellcheck disable=SC2086
+clang $T $FLAGS -c "$root/base/rt.c" -o "$o/wave-rt.o"
+lld-link -nologo -nodefaultlib -subsystem:console -entry:start -out:"$o/wave.exe" "$o/wave.o" "$o/wave-rt.o" \
+    "$o/wave-kernel32.lib" "$o/wave-winmm.lib"
+echo "$o/wave.exe"

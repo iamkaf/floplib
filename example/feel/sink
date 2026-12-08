@@ -1,0 +1,137 @@
+#!/bin/sh
+# example/feel/sink: the Linux shell's DualSense haptics over USB
+# (linux/hap.c) against a stand-in for the controller's sound card, with no
+# controller. In a sandbox (bwrap) with a sound server of its own
+# (PipeWire, WirePlumber and pipewire-pulse) and no device of the machine's,
+# null sinks stand in for sound cards, each by its sysfs.path:
+#
+#   pad    four channels, under the made-up USB device usb9/9-1: the
+#          controller's, at 48000 Hz, then at 44100 Hz
+#   other  four channels, under usb9/9-10: another controller's, whose
+#          path begins as pad's does
+#   room   two channels, the default: the speakers
+#
+# sink.c plays a DualSense on USB under usb9/9-1 through hap.c for three
+# seconds while pad's monitor is recorded, the server's clock at pad's
+# rate as a sound card's would drive it: its stream must be on pad, at
+# pad's rate, four channels, and the recording must be the waveform,
+# upsampled as ds5-native upsamples, on channels 3 and 4, and nothing on 1
+# and 2. Then one under usb9/9-3, which has no sound card: no stream, and
+# its waveform left to rumble. Needs cc, bwrap, pipewire, wireplumber,
+# pipewire-pulse and pactl; touches no device and no sound of the
+# machine's.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+o=$root/build/feel
+mkdir -p "$o"
+cc -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-function -include "$root/example/manifest.h" \
+    -o "$o/sink" "$here/sink.c"
+if [ "${1-}" != inside ]; then
+    exec bwrap --unshare-all --die-with-parent --new-session --ro-bind / / --dev /dev --proc /proc \
+        --tmpfs /tmp --tmpfs /run --bind "$o" "$o" --setenv XDG_RUNTIME_DIR /run/feel --setenv HOME /tmp \
+        --setenv PIPEWIRE_RUNTIME_DIR /run/feel sh "$here/sink" inside
+fi
+
+mkdir -m 700 /run/feel
+pipewire > "$o/sink-pipewire.log" 2>&1 &
+for _ in $(seq 100); do [ -S /run/feel/pipewire-0 ] && break; sleep 0.05; done
+wireplumber > "$o/sink-wireplumber.log" 2>&1 &
+pipewire-pulse > "$o/sink-pulse.log" 2>&1 &
+for _ in $(seq 100); do [ -S /run/feel/pulse/native ] && break; sleep 0.05; done
+usb=/devices/pci0000:00/0000:00:14.0/usb9
+null() {   # NAME CHANNELS RATE SYSFS
+    map=front-left,front-right
+    [ "$2" = 4 ] && map=$map,rear-left,rear-right
+    pactl load-module module-null-sink sink_name="$1" rate="$3" channels="$2" channel_map=$map \
+        sink_properties="sysfs.path=$4" > /dev/null
+}
+null room 2 48000 /devices/pci0000:00/0000:00:1f.3/sound/card0
+pactl set-default-sink room
+null other 4 48000 $usb/9-10/9-10:1.0/sound/card8
+
+fail=0
+for rate in 48000 44100; do
+    pw-metadata -n settings 0 clock.force-rate $rate > /dev/null   # the server's clock at the card's rate, as a card's own
+    null pad 4 $rate $usb/9-1/9-1:1.0/sound/card9
+    parecord -d pad.monitor --raw --format=s16le --channels=4 --channel-map=front-left,front-right,rear-left,rear-right \
+        --rate=$rate 2> /dev/null | head -c $((rate * 8 * 4)) > "$o/sink-$rate.raw" &   # four seconds
+    rec=$!
+    sleep 0.3
+    "$o/sink" $usb/9-1 3 > "$o/sink-$rate.txt" &
+    play=$!
+    sleep 1.5
+    # Its stream, mid-way: on which sink, in what form.
+    pactl list sink-inputs | awk -v want="$(pactl list short sinks | awk '$2 == "pad" { print $1 }')" '
+        /^Sink Input/ { n++ } /Sink: / { sink = $2 } /Sample Specification:/ { spec = $3 " " $4 " " $5 }
+        END { print (n == 1 && sink == want) ? "on pad" : "not on pad", spec }' > "$o/sink-$rate.stream"
+    wait $play
+    wait $rec
+    pactl unload-module module-null-sink 2> /dev/null || true
+    null room 2 48000 /devices/pci0000:00/0000:00:1f.3/sound/card0
+    pactl set-default-sink room
+    null other 4 48000 $usb/9-10/9-10:1.0/sound/card8
+    python3 - "$o/sink-$rate.raw" $rate "$(cat "$o/sink-$rate.txt")" "$(cat "$o/sink-$rate.stream")" <<'PY' || fail=1
+import sys, array
+raw, rate, said, stream = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+s = array.array("h"); s.frombytes(open(raw, "rb").read())
+ch = [s[c::4] for c in range(4)]
+# What sink.c gives, and ds5-native's upsampler (ds5p_upsample), in whole numbers.
+def tri(i, c):
+    if c == 0:
+        l = i % 30; return (l if l < 15 else 30 - l) * 2400 - 18000
+    r = i % 60; return (r if r < 30 else 60 - r) * 1200 - 18000
+def upsampled(i0):    # from silence, from frame i0, the first of a tick
+    want = [[], []]
+    phase, last = 0, [0, 0]
+    for i in range(i0, i0 + 3 * 3000):
+        f = [tri(i, 0), tri(i, 1)]
+        while phase < rate:
+            t = (phase << 15) // rate
+            for c in range(2):
+                d = (f[c] - last[c]) * t
+                want[c].append(last[c] + (abs(d) // 32768) * (1 if d >= 0 else -1))
+            phase += 3000
+        phase -= rate
+        last = f
+    return want
+start = next((k for k, v in enumerate(ch[2]) if v), None)
+problems = []
+if not said.startswith("external 1 rate %d " % rate): problems.append("sink.c said: " + said)
+if stream != "on pad s16le 4ch %dHz" % rate: problems.append("its stream: " + stream)
+if any(ch[0]) or any(ch[1]): problems.append("sound on the speaker's channels")
+if start is None:
+    problems.append("nothing on the actuators")
+else:
+    # From the first frame that is not silence, ds5-native's frames, within 2 (the server's float).
+    # The stream begins with whichever tick the sound card was open by: the
+    # waveform's own period is 60 frames, a tick's 50, so one of six.
+    got = [ch[2][start - 1:], ch[3][start - 1:]]
+    n = min(len(got[0]), 5 * rate // 2)
+    def wrong(want): return [sum(abs(got[c][k] - want[c][k]) > 2 for k in range(n)) for c in range(2)]
+    off = min((wrong(upsampled(50 * j)) for j in range(6)), key=sum)
+    if n < rate * 5 // 2 or max(off) > 0:
+        gaps, z = [], 0
+        for k in range(n):
+            if got[0][k] or got[1][k]:
+                if z > 3: gaps.append("%d at %.3f s" % (z, (k - z) / rate))
+                z = 0
+            else:
+                z += 1
+        problems.append("the actuators: %d frames compared, %d and %d not ds5-native's; silent runs: %s"
+                        % (n, off[0], off[1], ", ".join(gaps) or "none"))
+    else:
+        print("%d Hz: %s, %d frames on the actuators, each ds5-native's; nothing on the speaker" % (rate, stream, n))
+if problems:
+    print("%d Hz: " % rate + "; ".join(problems)); sys.exit(1)
+PY
+done
+
+# A controller whose USB device has no sound card: no stream, and rumble.
+"$o/sink" $usb/9-3 3 > "$o/sink-none.txt"
+if grep -q "^external 0 rate 0 frames 0 looks 2" "$o/sink-none.txt" && [ -z "$(pactl list short sink-inputs)" ]; then
+    echo "no sound card of its own: no stream, looked for twice in three seconds, the waveform left to rumble"
+else
+    echo "no sound card of its own: $(cat "$o/sink-none.txt")"; fail=1
+fi
+exit $fail

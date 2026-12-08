@@ -15,3 +15,4 @@
 #define GAME_HZ       60                  /* ticks a second */
 #define GAME_RATE     48000               /* sample frames a second */
 #define GAME_CHANNELS 2                   /* stereo */
+#define GAME_HAPTICS  1                   /* a haptic waveform, on a DualSense (core.c) */

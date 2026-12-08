@@ -24,23 +24,30 @@
      (0 is none); RESIST is ds5-native's Feedback, WEAPON its Weapon (from
      zone 2 to 7, to a later zone up to 8), BUZZ its Vibration, PAD the
      eleven bytes as they are;
-   - the haptic waveform: over Bluetooth, 3,000 frames a second (when
-     FLOP_HZ divides it), sent 32 at a time as report 0x32, 16 bits made 8;
-     a stream goes on 24 silent blocks after the core's waveform stops, as
-     ds5-native's does, so the controller's buffer ends cleanly. Over USB
-     the controller's haptics are an audio device, which neither shell
-     opens yet; there the waveform plays as rumble, each block's peak on
-     its side, as ds5-native's session does over USB. */
+   - the haptic waveform, where the game plays one (GAME_HAPTICS), at
+     3,000 frames a second (when FLOP_HZ divides it), whichever way the
+     controller is connected. Over Bluetooth, sent 32 frames at a time as
+     report 0x32, 16 bits made 8; a stream goes on 24 silent blocks after
+     the core's waveform stops, as ds5-native's does, so the controller's
+     buffer ends cleanly. Over USB the controller's haptics are its sound
+     card's last two channels: once the shell has that open (ds5_usb, at
+     the rate it was opened at), each tick's waveform, or silence, goes
+     there, upsampled by straight lines between frames (ds5-native's
+     ds5p_upsample), for the shell to write; until then, and where it
+     cannot, the waveform plays as rumble, each block's peak on its side,
+     as ds5-native's session does over USB without its audio. */
 
 #include "../ds5/ds5p.c"
 
-#if DS5P_HAPTICS_RATE % FLOP_HZ == 0
+#if FLOP_HAPTICS && DS5P_HAPTICS_RATE % FLOP_HZ == 0
 #define DS5_RATE   DS5P_HAPTICS_RATE
 #define DS5_FRAMES (DS5P_HAPTICS_RATE / FLOP_HZ)   /* frames a tick */
 #else
-#define DS5_RATE   0                               /* no whole number of frames a tick: no waveform */
+#define DS5_RATE   0                               /* none asked for, or no whole number of frames a tick */
 #define DS5_FRAMES 0
 #endif
+#define DS5_USB_TOP  96000                         /* the highest sound card rate taken */
+#define DS5_USB_MOST (DS5_FRAMES * (DS5_USB_TOP / DS5P_HAPTICS_RATE) + 1)   /* its frames a tick, at most */
 
 struct ds5 {
     struct ds5p_session s;
@@ -50,6 +57,9 @@ struct ds5 {
     uint8_t  voice;                /* the core's waveform ran to the last block's end */
     uint16_t nacc;                 /* frames waiting for a whole block */
     int16_t  acc[2 * DS5P_BLOCK];
+    struct ds5p_upsampler up;      /* USB: to the sound card's rate, while it is open */
+    uint32_t nusb;                 /* frames in usb */
+    int16_t  usb[DS5_USB_MOST * DS5P_USB_CHANNELS];   /* this tick's, for the sound card */
 };
 
 typedef void ds5_send(void *to, const uint8_t *report, uint32_t n);
@@ -70,6 +80,21 @@ static void ds5_begin(struct ds5 *d, int bt, int edge, const uint8_t *cal, uint3
     d->in = (struct ds5p_input){ 0 };
     d->in.lx = d->in.ly = d->in.rx = d->in.ry = 128;
     d->seen = 0, d->nacc = 0, d->voice = 0;
+}
+
+/* Over USB, the controller's sound card, opened by the shell at rate
+   frames a second, or closed (0). While it is open, each ds5_feel leaves
+   the tick's waveform, or silence, in usb: nusb frames of
+   DS5P_USB_CHANNELS, for the shell to write there; and the waveform is not
+   rumble. 1 if taken: 0 by Bluetooth, without GAME_HAPTICS, or past
+   DS5_USB_TOP. */
+static inline int ds5_usb(struct ds5 *d, uint32_t rate)
+{
+    if (!DS5_RATE || d->s.bt || rate > DS5_USB_TOP) rate = 0;
+    ds5p_upsampler_init(&d->up, rate);
+    d->s.external = rate != 0;
+    d->nusb = d->nacc = 0, d->voice = 0;
+    return rate != 0;
 }
 
 /* An input report, as it came. */
@@ -169,13 +194,15 @@ static void ds5_feel(struct ds5 *d, const struct flop_feel *f, ds5_send *send, v
     o->leds = f->leds & 31, o->instant = 0;
     ds5_trigger(o->left, &f->trigger[0]);
     ds5_trigger(o->right, &f->trigger[1]);
-    /* The waveform, a block at a time, while the core gives one and while
-       the session goes on after it (the stream's tail, or a rumble that
-       one more silent block stops). It plays as ds5-native's mixer would
-       play it as one voice: there as a block begins if it ran to the last
-       one's end or starts now, and still playing at its end while the core
-       gives it. */
-    if (w || d->voice || (d->s.bt ? d->s.streaming : d->s.fb_low | d->s.fb_high)) {
+    /* The waveform: on the sound card, every tick, while it is open. Else
+       a block at a time, while the core gives one and while the session
+       goes on after it (the stream's tail, or a rumble that one more silent
+       block stops). It plays as ds5-native's mixer would play it as one
+       voice: there as a block begins if it ran to the last one's end or
+       starts now, and still playing at its end while the core gives it. */
+    if (DS5_RATE && d->s.external)
+        d->nusb = ds5p_upsample(&d->up, w, DS5_FRAMES, d->usb);
+    else if (w || d->voice || (d->s.bt ? d->s.streaming : d->s.fb_low | d->s.fb_high)) {
         for (int i = 0; i < DS5_FRAMES; i++) {
             d->acc[2 * d->nacc] = w ? w[2 * i] : 0;
             d->acc[2 * d->nacc + 1] = w ? w[2 * i + 1] : 0;

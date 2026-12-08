@@ -7,5 +7,7 @@ waveOutWrite
 waveOutReset
 waveOutUnprepareHeader
 waveOutClose
+waveOutGetNumDevs
+waveOutMessage
 joyGetPosEx
 joyGetDevCapsA

@@ -18,6 +18,9 @@
      GAME_CHANNELS       1 mono, 2 stereo
      GAME_POINTER_W, _H  the core's pointer, at most 32 each (16 by 16 if unset)
      GAME_SLOT           bytes in each of the save's two slots (16384 if unset)
+     GAME_HAPTICS        1: the core plays a haptic waveform (flop_feel's
+                         haptic); unset or 0, no pad offers one, and the
+                         shells carry none of the code that plays it
 
    and, as strings, the names the shells use: GAME_NAME (the window's
    title, the messages, the folder a save falls back to on Windows),
@@ -83,6 +86,11 @@
 #define FLOP_SLOT GAME_SLOT
 #else
 #define FLOP_SLOT 16384
+#endif
+#ifdef GAME_HAPTICS
+#define FLOP_HAPTICS GAME_HAPTICS
+#else
+#define FLOP_HAPTICS 0
 #endif
 
 _Static_assert(FLOP_RATE % FLOP_HZ == 0, "a tick must hold a whole number of sample frames");
@@ -201,7 +209,8 @@ struct flop_pad {
     uint8_t  more;             /* FLOP_MORE_* held, or pressed since the last tick, and the touch points on */
     uint8_t  battery;          /* 1 to 100, percent; 0 not known */
     uint8_t  power;            /* FLOP_POWER_* */
-    uint16_t haptics;          /* the haptic waveform's rate, frames a second, that this pad plays; 0 none */
+    uint16_t haptics;          /* the haptic waveform's rate, frames a second, that this pad plays; 0 none
+                                  (always 0 without GAME_HAPTICS) */
     uint16_t spare;            /* 0 */
     int16_t  gyro[3];          /* turning, degrees a second times 16: about x (+ its top tips away
                                   from the player), y (+ it turns left) and z (+ its right side drops) */

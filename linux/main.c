@@ -1,6 +1,7 @@
 /* main.c: the Linux shell. A static x86-64 executable with no C library:
    raw system calls, the X11 protocol by hand for the window and the input,
-   and the PulseAudio native protocol by hand for the sound.
+   and the PulseAudio native protocol by hand for the sound, and for a
+   DualSense's haptics over USB (hap.c).
 
    The window: the core's picture goes up as one PutImage into a pixmap of
    its size; RENDER scales it to the window with a nearest-neighbour transform,
@@ -833,6 +834,8 @@ static void stream_ready(void)
     psend(&au, 20 + sizeof au.s);
     psend(&au, 20 + sizeof au.s);
 }
+
+#include "hap.c"                  /* a DualSense's haptics over USB, by the sound server */
 
 /* ---- the data file ---- */
 

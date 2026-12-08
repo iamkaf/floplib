@@ -3,6 +3,7 @@
 //! file builds it against the ds5-native checkout beside floplib.
 //!
 //!     harness usb | reference usb
+//!     harness audio 44100 | reference audio
 //!
 //! Each effect the example asks for (example/core.c, in floplib.h's terms) is stated again here
 //! in the crate's own terms, by hand: its motors, its lights, its triggers. Its haptic waveform is
@@ -10,6 +11,12 @@
 //! block by block, as the shells play it. The crate's `Session` makes the reports, which must
 //! be the shells' byte for byte, every tick, in order. It also checks that each DualSense button
 //! became the pad's button floplib.h says.
+//!
+//! With `audio`, USB with the controller's sound card open: the session plays no haptics of its
+//! own (`SessionHaptics::External`), and each tick's waveform, upsampled by the crate's
+//! `usb_audio::Upsampler` to the rate the harness opened it at, must be the shells' frames for
+//! the sound card, byte for byte; the stream's layout (rate, channels, frame, the actuators'
+//! channel) must be the crate's.
 
 use std::collections::VecDeque;
 use std::io::BufRead;
@@ -19,7 +26,8 @@ use ds5_native::haptics::{Frame, RenderContext, Source, Status};
 use ds5_native::protocol::bt_audio::BufferDepth;
 use ds5_native::protocol::input::{REPORT_ID_USB, USB_SIZE};
 use ds5_native::protocol::{Buttons, OutputState, PlayerLeds, Rgb, Rumble, TriggerEffect};
-use ds5_native::session::{Poll, Session};
+use ds5_native::protocol::usb_audio::{self, Upsampler};
+use ds5_native::session::{Poll, Session, SessionHaptics};
 use ds5_native::Transport;
 
 const FRAMES: usize = 3000 / 60; // the haptic frames of one of the example's ticks
@@ -114,8 +122,13 @@ fn drain(s: &mut Session, out: &mut Vec<String>) {
 }
 
 fn main() {
-    let bt = std::env::args().nth(1).as_deref() == Some("bt");
+    let link = std::env::args().nth(1).unwrap_or_default();
+    let (bt, audio) = (link == "bt", link == "audio");
     let mut s = Session::new(if bt { Transport::Bluetooth } else { Transport::Usb });
+    let mut up: Option<Upsampler> = None;
+    if audio {
+        s.set_haptics_mode(SessionHaptics::External);
+    }
     s.set_buffer_depth(BufferDepth::Balanced); // as the shells set it
     let lines: Vec<String> = std::io::stdin().lock().lines().map(Result::unwrap).collect();
 
@@ -130,7 +143,7 @@ fn main() {
                 eprintln!("tick {tick}:\n  Rust:   {want:?}\n  shells: {got:?}");
             }
         }
-        *reports += got.len();
+        *reports += got.iter().filter(|g| !g.starts_with("a ")).count();
         want.clear();
         got.clear();
     };
@@ -159,6 +172,38 @@ fn main() {
                 r[1 + 27..1 + 31].copy_from_slice(&v[2].to_le_bytes());
                 s.handle_input(&r).unwrap();
             }
+            "l" => {
+                let v: Vec<u32> = rest.split(' ').map(|x| x.parse().unwrap()).collect();
+                let crate_says = [
+                    usb_audio::RATE,
+                    usb_audio::CHANNELS as u32,
+                    usb_audio::FRAME_SIZE as u32,
+                    usb_audio::HAPTICS_CHANNEL as u32,
+                ];
+                if v[..4] != crate_says {
+                    wrong += 1;
+                    eprintln!("the sound card's stream: the shells {:?}, the crate {crate_says:?}", &v[..4]);
+                }
+                up = Some(Upsampler::new(v[4]));
+            }
+            "w" if audio => {
+                *s.output_mut() = effects(held);
+                let frames: Vec<[i16; 2]> = (0..FRAMES)
+                    .map(|i| {
+                        let at = |k: usize| {
+                            if rest == "-" { 0 } else { u16::from_str_radix(&rest[4 * k..4 * k + 4], 16).unwrap() as i16 }
+                        };
+                        [at(2 * i), at(2 * i + 1)]
+                    })
+                    .collect();
+                drain(&mut s, &mut want);
+                let mut bytes = Vec::new();
+                up.as_mut().expect("an l line first").push(&frames, |f| {
+                    bytes.extend(f.iter().flat_map(|v| v.to_le_bytes()));
+                });
+                want.push(if bytes.is_empty() { "a -".into() } else { format!("a {}", hex(&bytes)) });
+            }
+            "a" => got.push(line.clone()),
             "w" => {
                 *s.output_mut() = effects(held);
                 let frames: Option<Vec<Frame>> = (rest != "-").then(|| {
@@ -220,12 +265,17 @@ fn main() {
         }
     }
     check(tick - 1, &mut want, &mut got, &mut wrong, &mut reports);
-    let link = if bt { "Bluetooth" } else { "USB" };
+    let link = match &up {
+        _ if bt => "Bluetooth".to_string(),
+        Some(u) => format!("USB, its sound card at {} Hz", u.rate()),
+        None => "USB".to_string(),
+    };
     if wrong > 0 {
         eprintln!("{link}: {wrong} of {tick} ticks differ");
         std::process::exit(1);
     }
-    println!("{link}: {tick} ticks, {reports} reports, every one the Rust crate's");
+    let what = if audio { "reports and each tick's frames for the sound card" } else { "reports" };
+    println!("{link}: {tick} ticks, {reports} {what}, every one the Rust crate's");
 }
 
 /// The crate's button for bit `n` of its bit set.
