@@ -7,79 +7,118 @@
   <picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/Written_in-freestanding_C-a78bfa.svg?logo=lu:Code&amp;variant=secondary&amp;mode=dark" /><img alt="Written in freestanding C" src="https://shieldcn.dev/badge/Written_in-freestanding_C-a78bfa.svg?logo=lu:Code&amp;variant=secondary&amp;mode=light" /></picture>
 </p>
 
-The SDK for making whole games that ship on one 1.44 MB floppy disk and run natively from it, on Linux and Windows.
+An SDK for making whole games that fit on one 1.44 MB floppy disk and run natively from it, on Linux and Windows.
 
-A game is a freestanding C core that never calls the OS: each tick it takes the player's input and gives back one picture and one slice of sound, the same every time for the same inputs. floplib gives it the thin shells that own the window, the sound and the pads on each system, and the tools that pack, check, replay and put the game on a disk.
+It was drawn out of Pinion, an open-world RPG on a floppy, for Racing Stars, a 3D racing game. Both games are private for now.
 
-It is being drawn out of Pinion, an open-world RPG on a floppy, for Racing Stars, a 3D racing game; both are private for now. So far it holds the contract, the shells, the data file's packer, the renderer and the check.
+## How a floplib game works
+
+A game has three parts:
+
+- **The core** is your game, in freestanding C. It never calls the operating system. Each tick it takes the player's input and returns one picture and one slice of sound. The same inputs always give the same output, from gcc or clang.
+- **The shells** come from floplib, one per system. They open the window, play the sound, read the keyboard, mouse and pads, and call your core. A shell is the only code that touches the OS.
+- **The data file** holds everything else the game needs: models, pictures, sound and, optionally, the core itself. floplib's packer builds it.
+
+Both executables pack themselves and unpack in memory when run, so the whole game stays small.
+
+## Try the example
+
+You need gcc, clang, lld, llvm-objcopy, llvm-objdump, llvm-dlltool and liblzma. Python 3 is only used to pack the executables.
 
 ```sh
 git clone https://github.com/iamkaf/floplib.git
 cd floplib
-example/build      # build/example/EXAMPLE.COM, EXAMPLE.EXE and EXAMPLE.DAT
+example/build             # makes build/example/EXAMPLE.COM, EXAMPLE.EXE and EXAMPLE.DAT
+build/example/EXAMPLE.COM
 ```
 
-## What is here
+The example is a whole game in one file (`example/core.c`): a square you move around.
 
-| | |
+| Input | What it does |
 |---|---|
-| `floplib.h` | the contract between a core and a shell, all of it: read it first |
-| `linux/` | the Linux shell: a static x86-64 program with no C library, X11 and PulseAudio spoken by hand, evdev pads and a DualSense through hidraw; its build and packer |
-| `windows/` | the Windows shell: Win32, waveOut, XInput, a DualSense through HID and another Sony pad through winmm, cross-built on Linux with clang and lld-link; its build and packer |
-| `render/` | the software 3D renderer: convex polygons clipped and rasterized into one depth buffer, lit by a sun and fogged, a texture generated or an image (a model's atlas) on each (`draw.c`); the view (`view.c`); the frame and its dithered finish (`frame.c`); generated textures (`tex.c`); the ground as a clipmap (`terrain.c`); the sky (`sky.c`); every shadow by one light (`shadow.c`, `cast.c`); Pixzip's picture reader (`pixzip.c`). A game says what it is to draw in its own `render-game.h` (`render/game.h` says what) |
-| `base/` | `rt.c`, the four functions compilers call; `fix.c`, the fixed-point maths; `sse.h`, SSE2 on any machine; `data.c`, a core's sections of the data file; `image.c`, a core loaded from the data file; `card.c`, the picture shown while the data file is read; `keys.h`, the shells' key tables; `ds5.c`, the DualSense's state and `flop_feel` in its reports, which both shells include |
-| `pack/` | the data file's packer in C (`pack.c`, built with one `cc` line, needing liblzma and no Python), the core's image packed into its section (its `image`, by `image.ld`) and the card's section (`card.h`); and the same in Python, the reference the C is held to byte for byte (`pack`, `datafile.py`, which says the format, `image`, `core.py`, `card.py`; `python3 tests/pack.py`) |
-| `heddle/` | the code filter and LZMA codec that pack the executables and the core, Python and C ([iamkaf/heddle](https://github.com/iamkaf/heddle), pinned in `heddle/heddle.sha256`) |
-| `ds5/` | the DualSense's protocol in freestanding C, from [iamkaf/ds5-native](https://github.com/iamkaf/ds5-native), pinned in `ds5/ds5.sha256` (`ds5/pin` copies it again) |
-| `check/` | the check any game's is made of (`check/README.md`): the store that keeps every build step and subject by the files it read, for every worktree of every game on the machine; the runner of a game's subjects on a clock; the harness, a core headless on scripted input, hashed; sessions kept and played again |
-| `example/` | a whole game in one file: a square, a tone, the keys and the pads, and a data file of one section, its colours; `feel/check` holds the shells' DualSense reports to the Rust crate's |
-| `model/` | `flm.c`, the reader of a model: the node tree with its names (sockets among them) and colliders, the triangles, materials, textures, animations and skins, freestanding, for a core |
-| `tools/glb/` | `glb.c`, a glTF 2.0 binary (`.glb`) into a model (`FORMAT.md`), built with one `cc` line; it names what it drops. With `-t FILE`, the textures many models share go in one file, each once |
-| `tests/` | the models' tests: `python3 tests/test.py`, and the test models, made by headless Blender (`tests/models/make.py`); the packer's: `python3 tests/pack.py`; the renderer's image on a face: `tests/image.c`, which says its one `cc` line |
+| Arrows, WASD or a pad's stick | move the square |
+| Space or a pad's A | play a tone from where the square is, and rumble the pad |
+| Escape or Start | quit |
 
-## How a game uses floplib
+A DualSense, over USB or Bluetooth, shows the rest of what a game can ask of a pad:
 
-**1. A manifest.** The game's choices, one `#define` a line, in its `manifest.h`: the picture's size, ticks a second, the sound's rate and channels, and its names (`example/manifest.h` has all of them; `floplib.h` says what each does).
+- the lightbar shows the square's colour;
+- the player lights;
+- the left trigger resists and the right one kicks like a gun (X makes both buzz);
+- B plays a haptic pulse;
+- hold L1 to steer with the gyro;
+- the touchpad places the square;
+- the battery level shows as bars.
+
+`example/check/check` runs the example's tests. `example/feel/check` compares the shells' DualSense reports with [ds5-native](https://github.com/iamkaf/ds5-native)'s, byte for byte, with no controller needed.
+
+## Make your own game
+
+**1. Write a manifest.** `manifest.h` holds your game's settings, one `#define` per line. `example/manifest.h` has all of them, and `floplib.h` explains each one.
 
 ```c
-#define GAME_NAME     "My Game"      /* the window's title */
-#define GAME_ID       "mygame"       /* the window's class, the save's folder */
-#define GAME_DATA     "MYGAME.DAT"   /* the data file, beside the executables */
+#define GAME_NAME     "My Game"      /* the window title */
+#define GAME_ID       "mygame"       /* the window class and save folder */
+#define GAME_DATA     "MYGAME.DAT"   /* the data file, next to the executables */
 #define GAME_SAVE     "MYGAME.SAV"
 #define GAME_LINUX    "LINUX.COM"
 #define GAME_WINDOWS  "WINDOWS.EXE"
-#define GAME_ENV      "MYGAME"       /* MYGAME_READ_RATE, ... */
-#define GAME_W        640
+#define GAME_ENV      "MYGAME"       /* prefix for environment settings */
+#define GAME_W        640            /* picture size */
 #define GAME_H        360
-#define GAME_HZ       60
-#define GAME_RATE     48000
+#define GAME_HZ       60             /* ticks per second */
+#define GAME_RATE     48000          /* sound */
 #define GAME_CHANNELS 2
 ```
 
-**2. A core.** Freestanding C that includes the manifest and `floplib.h` and defines the twelve `flop_*` functions the header declares. `flop_tick` is the game: it takes the devices as they are (keys by place, typed text, the mouse, the wheel, up to four pads, each with what it has of a kind, motion sensors, touch points and a battery) and writes the whole picture and the tick's sound; `flop_feel` asks each pad for what the core wants of it (the motors, the triggers' resistance, the lights and a haptic waveform), and a shell does what it can. It never calls the OS, allocates, reads a clock or uses floating point it has not proved bit-exact, so the same inputs give the same pictures, sound and `flop_hash` from gcc and clang. Link `base/rt.c` with it.
+**2. Write the core.** Include your manifest and `floplib.h`, then define the twelve `flop_*` functions the header declares. The main one is `flop_tick`:
 
-**3. The executables.** Pin floplib by commit (a `floplib.sha256` naming the commit and each file's hash, say) and run its builds from the game's root:
-
-```sh
-floplib/linux/build   --core "core.o rt.o" manifest.h build   # build/LINUX.COM, gcc objects
-floplib/windows/build --core "core.o rt.o" manifest.h build   # build/WINDOWS.EXE, clang objects
+```c
+int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio);
 ```
 
-**4. The data file.** The game lists its sections in a file its manifest names (`GAME_SECTIONS`), a line a maker of them: a program in any language beside that file, or a C file there, which the packer compiles; it writes each section as a line, `TAG SIZE`, then its bytes. floplib's packer makes `GAME_DATA` of them, run from the game's root, with floplib's own maker of the core's image, `core` (`pack/pack.c` says how, and `pack/datafile.py` the format):
+`in` holds the keyboard, typed text, mouse, wheel and up to four pads, with motion sensors, touch and battery where a pad has them. You write the whole picture into `pixels` and this tick's sound into `audio`. `flop_feel` lets you drive each pad's motors, trigger resistance, lights and haptics. The shell does whatever that pad supports.
+
+The core must not call the OS, allocate memory or read a clock, and may only use floating point you have shown to be bit-exact. Link `base/rt.c` with it.
+
+**3. Build the executables.** Pin floplib in your repo at one commit, then run its build scripts from your game's root:
+
+```sh
+floplib/linux/build   --core "core.o rt.o" manifest.h build   # build/LINUX.COM, from gcc objects
+floplib/windows/build --core "core.o rt.o" manifest.h build   # build/WINDOWS.EXE, from clang objects
+```
+
+With `--image` instead of `--core`, neither executable contains the core. The data file carries it once, compiled by gcc, and both shells load it from there. Windows then runs exactly the same instructions as Linux, and the core takes space on the disk only once.
+
+**4. Pack the data file.** List your sections in the file your manifest names as `GAME_SECTIONS`, one maker per line. A maker is a program in any language, or a C file the packer compiles. It prints each section as a `TAG SIZE` line followed by its bytes.
 
 ```sh
 cc -O2 floplib/pack/pack.c floplib/pack/heddle.c -llzma -o flop-pack
-./flop-pack                    # build/GAME_DATA
-./flop-pack image core.elf core.map build/core   # the section CORE, for GAME_CORE's command to run
+./flop-pack                                        # writes build/GAME_DATA
+./flop-pack image core.elf core.map build/core     # the CORE section, for --image
 ```
 
-A game whose makers are Python modules can use the Python packer instead, `floplib/pack/pack` (`datafile.py` says what a module may have), which makes the same bytes. The core gives `flop_load`'s bytes to `flop_data_load` (`base/data.c`) and finds each section by its tag.
+At run time, the core passes the bytes it gets in `flop_load` to `flop_data_load` (`base/data.c`) and finds each section by its tag. `pack/datafile.py` documents the format. A Python packer, `pack/pack`, makes the same bytes, for makers written as Python modules.
 
-**5. The check.** The game lists its subjects in a file, a line a subject: its name, its form (quick, full, soak) and the commands it runs; its manifest names its check module (`GAME_CHECK`), which gives the runner the file, the build, the caps and the rest (`check/README.md`), and a command of its own calls `check/runner.py`'s `main()`. Every subject is a step of the store, run again only when a file it read has changed; a harness of the core (`check/harness/build`) runs it on scripted input and prints each tick's hashes, and a session kept as it was played (`check/replay/`) plays again on the code now.
+**5. Add a check (optional).** floplib's check runs your game's tests and remembers each result by the files it read, so only what a change touches runs again. A headless harness of the core plays scripted input and hashes every tick, and recorded play sessions can be replayed on new code. `check/README.md` shows how to set it up, and `example/check/` is a working one.
 
-Each executable packs itself and unpacks in memory when run. With `--core` the core is linked into each shell, compiled for each system. With `--image` instead, neither executable holds the core: the data file carries it once, in its section `CORE`, compiled by gcc, and both shells load it from there (`base/image.c` says the format), so Windows runs the very instructions Linux does and the core is on the disk once. A game's harness can link the core and call it directly, as a shell does; and with `-DFLOP_DEV` a shell gives a game's dev tools what only a shell can (the end of `floplib.h`).
+## What is in this repository
 
-**The example.** `example/build` makes `build/example/EXAMPLE.COM`, `EXAMPLE.EXE` and `EXAMPLE.DAT` from this tree alone: arrows, WASD or a pad move the square, Space or a pad's A sounds a tone heard from where the square is (and rumbles that pad, whose lightbar shows the square's colour), Escape or Start quits; its colours are its data file's one section, `LOOK`, and without the file the sky is red. A DualSense, by USB or Bluetooth, shows the rest of `flop_feel`: its player lights, the left trigger resisting and the right one a gun's (X makes both buzz, Y sets the right one's raw bytes), B a pulse heard in its haptics from where the square is and a knock when the square meets a side (on USB, as rumble), L1 with the gyro to steer, the touchpad to place the square, and its battery as bars under its dot; `example/feel/check` holds the shells' reports for all of it to [ds5-native](https://github.com/iamkaf/ds5-native)'s, byte for byte, with no controller. Its check, `example/check/check`, runs three subjects by floplib's runner and store: the core plays a script alike from gcc and clang, the keys do what this paragraph says, and a session kept as it was played plays again so. It needs gcc, clang, lld and llvm-objcopy, llvm-objdump and llvm-dlltool, liblzma for the data file's packer, and Python 3 to pack the executables (`linux/pack`, `windows/pack`); the data file needs no Python.
+| Path | What it is |
+|---|---|
+| `floplib.h` | The contract between a core and a shell. Start here. |
+| `linux/` | The Linux shell: a static x86-64 program with no C library. It talks to X11 and PulseAudio directly, reads pads through evdev, and reads a DualSense through hidraw. |
+| `windows/` | The Windows shell: Win32, waveOut, XInput, and a DualSense through HID. It is cross-built on Linux with clang and lld-link. |
+| `render/` | A software 3D renderer: textured, lit and fogged polygons, terrain, sky and shadows. Your game configures it in its own `render-game.h`, and `render/game.h` lists the options. |
+| `base/` | Helpers for the core: fixed-point maths, SSE2, data-file sections, loading a core from the data file, the loading picture, key tables and the DualSense. |
+| `model/` | `flm.c`, which reads models into the core: nodes, sockets, colliders, meshes, materials, textures, animations and skins. |
+| `tools/glb/` | `glb.c`, which converts glTF binaries (`.glb`) to floplib's model format (`FORMAT.md`). It builds with one `cc` line. |
+| `pack/` | The data-file packer, in C, with a Python version used as a byte-for-byte reference. |
+| `check/` | The test runner, its result cache, the headless harness and session replay. |
+| `heddle/` | [Heddle](https://github.com/iamkaf/heddle), the code filter and LZMA codec that compress the executables and the core. It is pinned in `heddle/heddle.sha256`. |
+| `ds5/` | [ds5-native](https://github.com/iamkaf/ds5-native)'s DualSense protocol in freestanding C. It is pinned in `ds5/ds5.sha256`, and `ds5/pin` updates it. |
+| `example/` | The example game and its checks. |
+| `tests/` | Tests for the models, the packer and the renderer. Run `python3 tests/test.py` and `python3 tests/pack.py`. |
 
 ## Contributing and security
 
