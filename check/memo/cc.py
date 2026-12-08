@@ -556,7 +556,11 @@ COVER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cover.c")
 def cover_object(exe, ident, env=None):
     """check/memo/cover.c compiled by this compiler: (object, what it said, ok)."""
     slice_ = getattr(memo.share, "NAME", None)     # where a harness run by hand moves itself (cover.c)
-    return compile_one(exe, ident, ["-O2", "-w"] + SECTIONS + ([f'-DFLOP_SLICE_DEFAULT="{slice_}"'] if slice_ else []),
+    # As its bytes, never a string in quotes: Windows' programs and an
+    # MSYS2 one read a quote in a command line differently, and MSYS2's gcc
+    # took -DX=\"...\" and all after it for one argument ("no input files").
+    name = [f"-DFLOP_SLICE_CHARS={','.join(str(b) for b in slice_.encode())}"] if slice_ else []
+    return compile_one(exe, ident, ["-O2", "-w"] + SECTIONS + name,
                        os.path.relpath(COVER, memo.ROOT), None, env, memo.ROOT)
 
 

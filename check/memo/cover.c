@@ -322,7 +322,14 @@ __attribute__((constructor(102))) static void flop_cover_start(void)
 #include <sys/wait.h>
 
 #ifndef FLOP_SLICE_DEFAULT
-#define FLOP_SLICE_DEFAULT ""      /* the game's slice, from its share's NAME (check/memo/cc.py) */
+/* The game's slice, from its share's NAME, which check/memo/cc.py gives
+   as its bytes (FLOP_SLICE_CHARS): no quote in the command line. */
+#ifdef FLOP_SLICE_CHARS
+static const char flop_slice_default[] = { FLOP_SLICE_CHARS, 0 };
+#define FLOP_SLICE_DEFAULT flop_slice_default
+#else
+#define FLOP_SLICE_DEFAULT ""
+#endif
 #endif
 #include <unistd.h>
 
@@ -463,7 +470,7 @@ void flop_cover_load(const char *path)
 /* A harness run straight from a shell (by hand, or by a replay)
    would compete with its person's own programs at an app's weight: so,
    outside the game's slice ($FLOP_SLICE, else the share's NAME, which
-   check/memo/cc.py compiles this with as FLOP_SLICE_DEFAULT) and outside any
+   check/memo/cc.py compiles this with as FLOP_SLICE_CHARS) and outside any
    check (FLOP_TRACED, FLOP_SLICED), it moves itself there first, a
    scope of its own, as the game's tools do; with no systemd, or if the move
    fails, it runs where it is. Into the work slice inside it
