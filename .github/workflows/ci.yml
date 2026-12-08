@@ -57,6 +57,8 @@ jobs:
         run: tests/jolt
       - name: Particles
         run: tests/particle
+      - name: A sound placed in 3D
+        run: tests/place
       - name: The voice
         run: tests/voice
       - name: The synthesizer and the meter
