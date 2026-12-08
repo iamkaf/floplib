@@ -1,0 +1,22 @@
+#!/bin/sh
+# tests/place: a sound placed in 3D (sound/place.h), by tests/place.c,
+# built by gcc and by clang, each run, their traces alike; and
+# sound/place.c built freestanding for Linux and Windows, needing nothing
+# but base/fix.c's. Run from the repository's root; into build/place/.
+set -eu
+out=build/place
+mkdir -p "$out"
+for cc in gcc clang; do
+    $cc -O2 -Wall -Wextra -Werror -include example/manifest.h -I . -o "$out/place-$cc" tests/place.c sound/place.c base/fix.c
+    "$out/place-$cc" > "$out/trace-$cc" || { grep FAIL "$out/trace-$cc" >&2; exit 1; }
+    tail -1 "$out/trace-$cc"
+done
+cmp -s "$out/trace-gcc" "$out/trace-clang" || { echo "FAIL tests/place: gcc's and clang's traces differ" >&2; exit 1; }
+flags="-ffreestanding -fno-builtin -nostdlib -O2 -Wall -Wextra -Werror -include example/manifest.h -c"
+gcc $flags sound/place.c -o "$out/free-gcc.o"
+clang --target=x86_64-pc-windows-msvc $flags sound/place.c -o "$out/free-win.o"
+for o in "$out/free-gcc.o" "$out/free-win.o"; do
+    und=$(llvm-nm -u "$o" | awk '{print $NF}' | grep -v '^fx_' || true)
+    [ -z "$und" ] || { echo "FAIL tests/place: sound/place.c needs $und ($o)" >&2; exit 1; }
+done
+echo "ok: tests/place"
