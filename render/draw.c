@@ -30,6 +30,7 @@ int dr_decal;
 int dr_soft;
 int dr_lay;
 int dr_both;
+const struct dr_tex *dr_tex;
 uint8_t *dr_mark;
 uint8_t dr_markv = 1;
 int32_t dr_box[4];
@@ -245,6 +246,8 @@ struct tp {
                                           blinks and steady walk) */
     uint32_t eu, ev;                   /* the eye in the same coordinates, */
     int32_t dd, sh;                    /* and its distance from the face, Q12 metres; 2^sh texels a metre */
+    int32_t ku8, kv8;                  /* Q8: log2 of how far each axis is stretched by the eye's travel
+                                          (tex.h's tex_motion); 0 without */
 };
 
 /* log2, in Q2, of x, from its top three bits. Below 4 it has fewer, and
@@ -446,6 +449,15 @@ static void span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int xe, i
         r = TX_LOG - m;
         w = (1 << r) - 1;
         tex = tp->tile + mip[m];
+        if (tp->ku8 | tp->kv8) {       /* each axis stretched by the eye's travel along it (tex.h's tex_motion), by
+                                          the same share of the pattern as the level of detail: its coordinate
+                                          and step shifted down, from where the tile's coordinates start, so
+                                          that the stretch is anchored in the world (the span ends by setting
+                                          u and v afresh) */
+            int32_t e = bayer4[(y & 3) * 4 + (x / SPAN & 3)] * 12 + 6, ku = (tp->ku8 + e) >> 8, kv = (tp->kv8 + e) >> 8;
+            u = (u + tp->ou) >> ku, du >>= ku;
+            v = (v + tp->ov) >> kv, dv >>= kv;
+        }
         if (!amp)                      /* faded out: the surface's own tone, no texel read */
             for (k = 0; k < n; k++, x++, z += dz, l += dl, f += df, u += (uint32_t)du, v += (uint32_t)dv) {
                 if ((int32_t)z <= zb[x])
@@ -1094,13 +1106,42 @@ static int32_t pave_step(int ramp)
     return n < 2 ? 0 : 255 / (n - 1);
 }
 int32_t tex_travel;
+int32_t tex_motion[3];
+
+/* log2 of how far the eye's travel along an axis g (Q16) must stretch it
+   to pass under half a texel a tick, Q8; 0 when it need not. */
+static int32_t stretch(const i64 *g, int sh)
+{
+    i64 t = ((i64)tex_motion[0] * g[0] + (i64)tex_motion[1] * g[1] + (i64)tex_motion[2] * g[2]) >> 16;   /* Q12 m */
+    int32_t k;
+
+    t = t < 0 ? -t : t;
+    t = t << sh >> 3;                  /* twice it, in 1/256 texel */
+    if (t <= 256)
+        return 0;
+    k = lg8((uint32_t)(t < 0xffffffff ? t : 0xffffffff)) - 8 * 256;
+    return k > 10 * 256 ? 10 * 256 : k;
+}
+
+/* A point's coordinate along the axis g (Q16) from k at o, in 1/256
+   texel of a material of 2^sh texels a metre: Q12 metres times Q16 over
+   2^(20 - sh). */
+static i64 axis(const i64 *g, i64 k, const i64 *o, i64 x, i64 y, i64 z, int sh)
+{
+    return ((x - o[0]) * g[0] + (y - o[1]) * g[1] + (z - o[2]) * g[2] + (k << 16)) >> (20 - sh);
+}
+
 static const struct tp *texture(struct tp *tp, const struct dv *v, int n, int ramp, struct sv *s)
 {
-    int i, m = (flat ? tx_flat : tx_of)[ramp & (FR_RAMPS - 1)], sh;
+    const struct dr_tex *dt = dr_tex;
+    int i, m = dt && dt->mat >= 0 ? (int)dt->mat : (flat ? tx_flat : tx_of)[ramp & (FR_RAMPS - 1)], sh;
     int32_t near = TX_FAR;
-    i64 w[DR_MAXN + 5][3], nx = 0, ny = 0, nz = 0, d, len, ux = 16384, uz = 0, vy = 0, vz = 16384, os, ot;
+    i64 w[DR_MAXN + 5][3], nx = 0, ny = 0, nz = 0, d, len, os, ot;
+    /* The axes, Q16 a metre a metre, and where they start: the ground's x
+       and z; a wall's its own horizontal and up; or the caller's (dr_tex). */
+    i64 gu[3] = { 65536, 0, 0 }, gv[3] = { 0, 0, 65536 }, o[3] = { 0, 0, 0 }, u0 = 0, v0 = 0;
 
-    if (flat == 2 && ramp == RP_GRASS)
+    if (flat == 2 && ramp == RP_GRASS && !dt)
         m = TX_SLABS;                  /* finish 2: the open ground paved as the streets are */
     if (!seen || m < 0 || tex_off)
         return 0;
@@ -1129,13 +1170,15 @@ static const struct tp *texture(struct tp *tp, const struct dv *v, int n, int ra
     d = (nx * w[0][0] + ny * w[0][1] + nz * w[0][2]) / len;
     d = d < 0 ? -d : d;
     d = d < 64 ? 64 : d;
-    /* A wall's axes: its own horizontal, and up. */
     len = fx_sqrt((uint64_t)(nx * nx + nz * nz));
-    if (m >= TX_WALL && m < TX_COUNT && len > (ny < 0 ? -ny : ny)) {
-        ux = nz * 16384 / len;
-        uz = -nx * 16384 / len;
-        vy = 16384;
-        vz = 0;
+    if (dt)
+        for (i = 0; i < 3; i++)
+            gu[i] = dt->u[i], gv[i] = dt->v[i], o[i] = dt->o[i], u0 = dt->u0, v0 = dt->v0;
+    else if (m >= TX_WALL && m < TX_COUNT && len > (ny < 0 ? -ny : ny)) {   /* a wall: its own horizontal, and up */
+        gu[0] = nz * 16384 / len * 4;
+        gu[2] = -nx * 16384 / len * 4;
+        gv[1] = 65536;
+        gv[2] = 0;
     }
     sh = tx_mat[m].sh;
     tp->tile = tx_tile[m];
@@ -1157,21 +1200,26 @@ static const struct tp *texture(struct tp *tp, const struct dv *v, int n, int ra
         uint32_t t = (uint32_t)tex_travel << sh >> 4;   /* in 1/256 texel */
         tp->gone = t < 128 ? -1000 : lg4(t) - 32 + 4;   /* a joint is passed, as the eye sees it, at half its width a tick */
     }
+    tp->ku8 = tp->kv8 = 0;
+    if (!flat && (tex_motion[0] | tex_motion[1] | tex_motion[2])) {
+        tp->ku8 = stretch(gu, sh);
+        tp->kv8 = stretch(gv, sh);
+    }
     if (flat && 2 * lg8((uint32_t)(near > 1 ? near : 1)) + tp->lal >= (tp->joint + 8) * 64)
         return 0;
-    /* In 1/256 texel, Q12 metres times Q14 over 2^(18 - sh), from a whole
-       tile below the first corner, so that they stay small. */
-    os = ((vw.x + w[0][0]) * ux + (vw.z + w[0][2]) * uz) >> (18 - sh) & -(i64)(TX_SIZE << 8);
-    ot = ((vw.y + w[0][1]) * vy + (vw.z + w[0][2]) * vz) >> (18 - sh) & -(i64)(TX_SIZE << 8);
+    /* In 1/256 texel, from a whole tile below the first corner, so that
+       they stay small. */
+    os = axis(gu, u0, o, vw.x + w[0][0], vw.y + w[0][1], vw.z + w[0][2], sh) & -(i64)(TX_SIZE << 8);
+    ot = axis(gv, v0, o, vw.x + w[0][0], vw.y + w[0][1], vw.z + w[0][2], sh) & -(i64)(TX_SIZE << 8);
     tp->ou = (uint32_t)os;             /* where they start, for the stones' names (span's piece) */
     tp->ov = (uint32_t)ot;
-    tp->eu = (uint32_t)((((i64)vw.x * ux + (i64)vw.z * uz) >> (18 - sh)) - os);   /* the eye's, for a stone's distance */
-    tp->ev = (uint32_t)((((i64)vw.y * vy + (i64)vw.z * vz) >> (18 - sh)) - ot);
+    tp->eu = (uint32_t)(axis(gu, u0, o, vw.x, vw.y, vw.z, sh) - os);   /* the eye's, for a stone's distance */
+    tp->ev = (uint32_t)(axis(gv, v0, o, vw.x, vw.y, vw.z, sh) - ot);
     tp->dd = (int32_t)d;
     tp->sh = sh;
     for (i = 0; i < n; i++) {
-        s[i].s = ((((vw.x + w[i][0]) * ux + (vw.z + w[i][2]) * uz) >> (18 - sh)) - os) * s[i].z >> 8;
-        s[i].t = ((((vw.y + w[i][1]) * vy + (vw.z + w[i][2]) * vz) >> (18 - sh)) - ot) * s[i].z >> 8;
+        s[i].s = (axis(gu, u0, o, vw.x + w[i][0], vw.y + w[i][1], vw.z + w[i][2], sh) - os) * s[i].z >> 8;
+        s[i].t = (axis(gv, v0, o, vw.x + w[i][0], vw.y + w[i][1], vw.z + w[i][2], sh) - ot) * s[i].z >> 8;
     }
     return tp;
 }

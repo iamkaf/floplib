@@ -31,7 +31,8 @@
    - RD_GROUND(x, z): the ground a body's shadow falls on (cast.c), a
      room's floor included. Default wd_height.
    - The shadows (shadow.c):
-     RD_CASTERS, a file of rows, each CASTER(part, n, call), n how many
+     RD_CASTERS, a file of rows (a header name, "x.h" or <x.h>), each
+     CASTER(part, n, call), n how many
      casters the part has now and call handing caster i's solids to
      `out` if it reaches the box x0, z0 .. x1, z1 (shadow.h's
      sh_solid_fn), or LATE(part, call), a shadow the part lays itself

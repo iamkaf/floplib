@@ -15,7 +15,8 @@
      pixel is in the world: the ground's from x and z; a wall's from its
      own horizontal axis and y; anything facing mostly up from x and z.
      So draw.c needs the view each frame: call tex_view after dr_begin,
-     before anything is drawn. Without it the frame is drawn flat.
+     before anything is drawn. Without it the frame is drawn flat. A
+     polygon drawn under draw.h's dr_tex takes them from it instead.
    - Texture is full strength up to TX_NEAR from the eye and fades to flat
      at TX_FAR, by which the smaller copies have taken it to its mean, so
      no floor's pattern stops at a line; beyond that, a polygon costs what
@@ -78,6 +79,21 @@ void tex_view(const struct view *v);   /* in draw.c */
    finish's paving has such joints; the other worlds' textures are as
    they were. */
 extern int32_t tex_travel;
+
+/* How far the eye moved this tick, Q12 metres in the world, set by a
+   game whose eye is fast (a car's chase camera); 0, the default, leaves
+   every surface as it was. A surface whose texels slide past the eye
+   faster than half a texel a tick shows each pixel a new texel every
+   frame, and the whole of it boils (Racing Stars' study: 5% of the
+   picture's pixels changing and changing back at any racing speed). So
+   each of a surface's two texture axes is stretched by how far the eye
+   passes along it in a tick, to under half a texel, the stretch between
+   two doublings dithered over spans by the picture's ordered pattern as
+   the level of detail is: a road's grain is drawn out into streaks along
+   it at speed, as a blur would leave it, and kept across it. The
+   stretched pattern is anchored in the world, so polygons meet. The
+   finish (frame.h's look.flat) is left as it was. */
+extern int32_t tex_motion[3];
 
 /* Where mip level m starts in a tile. */
 #define TX_MIP(m) ((TX_SIZE * TX_SIZE - (TX_SIZE * TX_SIZE >> 2 * (m))) * 4 / 3)

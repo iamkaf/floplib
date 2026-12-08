@@ -135,6 +135,24 @@ extern int dr_soft;
    they are drawn in. The caller sets it back to 0. */
 extern int dr_lay;
 
+/* While dr_tex points at one, a polygon takes its texture's coordinates
+   from it and not from where it lies in the world (tex.h): a road's along
+   and across, which run with the road through its curves. A point p has
+   u0 + (p - o) . u along and v0 + (p - o) . v across, in Q12 metres, u
+   and v in Q16, each about unit length in the surface's plane (texels
+   are the material's own size a metre). The map is the polygon's whole
+   plane, so a strip drawn as two triangles, each with the map its three
+   corners make exact, meets the next strip without a seam. mat is the
+   material (tex.h's TX_), or -1 for the ramp's own. The caller sets it
+   back to 0. */
+struct dr_tex {
+    int32_t o[3];                      /* where u0 and v0 are, Q12 metres */
+    int32_t u[3], v[3];                /* the two axes, Q16 a metre a metre */
+    int32_t u0, v0;                    /* the coordinates at o, Q12 metres */
+    int32_t mat;
+};
+extern const struct dr_tex *dr_tex;
+
 void    dr_begin(void);
 int32_t dr_light(i64 nx, i64 ny, i64 nz);   /* a face's light from its outward normal, any length */
 int32_t dr_fog(struct cam c);               /* fog at a point */
