@@ -197,7 +197,13 @@ def remember(ident, comp, src, root, key, deps, absent):
     tmp = f"{path}.{os.getpid()}.{threading.get_ident()}"
     with open(tmp, "w") as f:
         f.write(json.dumps({"entries": entries[:ENTRIES]}))
-    memo.port.replace(tmp, path)       # Windows: another reads it meanwhile
+    try:
+        memo.port.replace(tmp, path)   # Windows: another reads it meanwhile
+    except PermissionError:
+        # Held past replace()'s tries (Windows: other compiles reading it,
+        # the virus scanner): the manifest only saves a preprocessing, so
+        # this one is not remembered and the compile goes on.
+        os.remove(tmp)
 
 
 def shas(paths, pids=None, cwd=None):
