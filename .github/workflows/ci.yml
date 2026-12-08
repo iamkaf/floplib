@@ -53,6 +53,8 @@ jobs:
         run: tests/roll
       - name: The feel of a blow
         run: tests/jolt
+      - name: Particles
+        run: tests/particle
       - name: The voice
         run: tests/voice
       - run: example/build

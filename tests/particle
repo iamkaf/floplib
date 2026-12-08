@@ -1,0 +1,24 @@
+#!/bin/sh
+# tests/particle: particles (render/particle.h), by tests/particle.c, built
+# by gcc and by clang, each run, their traces alike; and render/particle.c
+# built freestanding for Linux and Windows, needing nothing but the
+# renderer's and base/fix.c's. Run from the repository's root; into
+# build/particle/.
+set -eu
+out=build/particle
+mkdir -p "$out"
+for cc in gcc clang; do
+    $cc -O2 -Wall -Wextra -Werror -include example/manifest.h -I tests -I . -o "$out/particle-$cc" tests/particle.c \
+        render/particle.c render/draw.c render/frame.c render/view.c render/tex.c base/fix.c -lm
+    "$out/particle-$cc" > "$out/trace-$cc" || { grep FAIL "$out/trace-$cc" >&2; exit 1; }
+    tail -1 "$out/trace-$cc"
+done
+cmp -s "$out/trace-gcc" "$out/trace-clang" || { echo "FAIL tests/particle: gcc's and clang's traces differ" >&2; exit 1; }
+flags="-ffreestanding -fno-builtin -nostdlib -O2 -Wall -Wextra -Werror -include example/manifest.h -c"
+gcc $flags render/particle.c -o "$out/free-gcc.o"
+clang --target=x86_64-pc-windows-msvc $flags render/particle.c -o "$out/free-win.o"
+for o in "$out/free-gcc.o" "$out/free-win.o"; do
+    und=$(llvm-nm -u "$o" | awk '{print $NF}' | grep -v '^fx_\|^dr_\|^vw_\|^fr_' || true)
+    [ -z "$und" ] || { echo "FAIL tests/particle: render/particle.c needs $und ($o)" >&2; exit 1; }
+done
+echo "ok: tests/particle"
