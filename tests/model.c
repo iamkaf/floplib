@@ -6,7 +6,10 @@
    moves only the paint's material; the place's light dims every colour
    but those that give light, and white leaves the picture as it was;
    what gives light, with its ramp set, is drawn at its full colour; and it prints a hash of the pictures, which the same
-   test built by gcc and by clang must print alike.
+   test built by gcc and by clang must print alike. Built with -DMD_POSED=1
+   it holds posed drawing too: at the rest pose it is the picture drawn at
+   rest, every node hidden it draws nothing, and every node moved a metre
+   to the side moves the picture.
 
      cc -O2 -I tests -I . -o model tests/model.c render/model.c render/draw.c render/frame.c \
         render/view.c render/tex.c base/fix.c model/flm.c -lm
@@ -246,6 +249,48 @@ int main(int argc, char **argv)
         if (md_load(blob, n))
             fail("the blob did not load again");
     }
+#if MD_POSED
+    {   /* posed: at rest the same picture; every part hidden, none; every part moved, moved */
+        static struct flm_trs pose[256];
+        static int32_t world[256][12];
+        static uint8_t hide[256];
+        struct view vw;
+        int32_t b[3][3] = { { -16384, 0, 0 }, { 0, 16384, 0 }, { 0, 0, -16384 } };
+        int same = 0, cov = 0, moved = 0, i;
+        vw_set(&vw, 0, FX_M, 0, 0, 0);
+        flm_rest(&md[body].m, pose);
+        flm_world(&md[body].m, pose, world);
+        draw(body, 0x8000, 0);
+        memcpy(first, px, sizeof px);
+        fr_clear();
+        dr_begin();
+        if (md_draw_posed(body, &vw, 0, 0, 6 * FX_M, (const int32_t (*)[3])b, 16, 0, (const int32_t (*)[12])world, 0) <= 0)
+            fail("posed at rest, it drew nothing");
+        fr_finish(px);
+        for (k = 0; k < FR_W * FR_H; k++)
+            if (fr_z[k])
+                cov++, same += px[k] == first[k];
+        if (same * 100 < cov * 99)
+            fail("posed at rest, it is not the picture drawn at rest");
+        for (i = 0; i < md[body].m.nodes; i++)
+            hide[i] = 1;
+        if (md_draw_posed(body, &vw, 0, 0, 6 * FX_M, (const int32_t (*)[3])b, 16, 0, (const int32_t (*)[12])world, hide))
+            fail("every part hidden, it drew something");
+        for (i = 0; i < md[body].m.nodes; i++)
+            world[i][3] += 65536 / 2;  /* half a metre along glTF's x: its left, the picture's right, turned to the eye */
+        fr_clear();
+        dr_begin();
+        md_draw_posed(body, &vw, 0, 0, 6 * FX_M, (const int32_t (*)[3])b, 16, 0, (const int32_t (*)[12])world, 0);
+        fr_finish(px);
+        for (k = 0; k < FR_W * FR_H; k++)
+            if (fr_z[k])
+                moved += k % FR_W >= FR_W / 2 ? 1 : -1;
+        if (moved <= 0)
+            fail("every part moved aside, the picture did not move");
+        for (k = 0; k < FR_W * FR_H; k++)
+            seen = (seen ^ (fr_z[k] ? px[k] : 0xff000000u)) * 0x01000193u;
+    }
+#endif
 
     /* the wheel alone */
     if (draw(wheel, 0x4000, 0) <= 0 || covered() < 50)

@@ -596,6 +596,30 @@ void flm_world(const struct flm *m, const struct flm_trs *pose, int32_t (*out)[1
     }
 }
 
+void flm_invert(const int32_t a[12], int32_t out[12])
+{
+    int64_t c[9], det;
+    int32_t o[12];
+    int r, k;
+
+    c[0] = (int64_t)a[5] * a[10] - (int64_t)a[6] * a[9], c[1] = (int64_t)a[6] * a[8] - (int64_t)a[4] * a[10];
+    c[2] = (int64_t)a[4] * a[9] - (int64_t)a[5] * a[8], c[3] = (int64_t)a[2] * a[9] - (int64_t)a[1] * a[10];
+    c[4] = (int64_t)a[0] * a[10] - (int64_t)a[2] * a[8], c[5] = (int64_t)a[1] * a[8] - (int64_t)a[0] * a[9];
+    c[6] = (int64_t)a[1] * a[6] - (int64_t)a[2] * a[5], c[7] = (int64_t)a[2] * a[4] - (int64_t)a[0] * a[6];
+    c[8] = (int64_t)a[0] * a[5] - (int64_t)a[1] * a[4];
+    det = (a[0] * c[0] + a[1] * c[1] + a[2] * c[2]) >> 16;   /* Q32 */
+    for (r = 0; r < 12; r++)
+        o[r] = r % 5 == 0 ? 65536 : 0;
+    if (det)
+        for (r = 0; r < 3; r++) {
+            for (k = 0; k < 3; k++)
+                o[r * 4 + k] = (int32_t)(c[k * 3 + r] * 65536 / det);
+            o[r * 4 + 3] = (int32_t)(-((int64_t)o[r * 4] * a[3] + (int64_t)o[r * 4 + 1] * a[7] + (int64_t)o[r * 4 + 2] * a[11]) >> 16);
+        }
+    for (r = 0; r < 12; r++)
+        out[r] = o[r];
+}
+
 void flm_apply(const int32_t a[12], const int32_t p[3], int32_t o[3])
 {
     int32_t t[3];

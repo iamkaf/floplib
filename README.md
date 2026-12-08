@@ -121,7 +121,7 @@ A Python packer, `pack/pack`, is the reference, for makers written as Python mod
 | `windows/` | The Windows shell: Win32, waveOut, XInput, and a DualSense through HID, its haptics over USB going to its own sound card (`hap.c`). It is cross-built on Linux with clang and lld-link. |
 | `render/` | A software 3D renderer: textured, lit and fogged polygons, terrain, sky and shadows. Your game configures it in its own `render-game.h`, and `render/game.h` lists the options. With `RD_ROLL` in its manifest the view rolls, for a game that flies. |
 | `base/` | Helpers for the core: fixed-point maths, SSE2, data-file sections, loading a core from the data file, the loading picture, key tables and the DualSense. |
-| `model/` | `flm.c`, which reads models into the core: nodes, sockets, colliders, meshes, materials, textures, animations and skins; and `clip.c`, which plays a model's clips, looping or holding, faded one into the next. `render/model.c` draws them with the renderer, and casts their shadows. |
+| `model/` | `flm.c`, which reads models into the core: nodes, sockets, colliders, meshes, materials, textures, animations and skins; and `clip.c`, which plays a model's clips, looping or holding, faded one into the next. `render/model.c` draws them with the renderer, at rest or posed by a clip (`MD_POSED`), and casts their shadows. |
 | `tools/glb/` | `glb.c`, which converts glTF binaries (`.glb`) to floplib's model format (`FORMAT.md`). It builds with one `cc` line. |
 | `pack/` | The data-file packer, in C, with a Python version used as a byte-for-byte reference. |
 | `check/` | The test runner, its result cache, the headless harness and session replay. |

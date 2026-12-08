@@ -25,6 +25,9 @@
 #ifndef MD_PIECES
 #define MD_PIECES 2048
 #endif
+#ifndef MD_POSED_NODES
+#define MD_POSED_NODES 1024
+#endif
 
 struct md_model md[MD_MODELS];
 int md_n;
@@ -62,6 +65,12 @@ static struct flm shared;              /* the textures' file the models share */
 static int32_t piece[MD_PIECES][2][3];
 int32_t (*md_piece)[2][3] = piece;
 static int npiece;
+#if MD_POSED
+static uint16_t vnode[MD_VERTS], tnode[MD_TRIS];   /* the node each vertex and triangle is on */
+static int32_t unrest[MD_POSED_NODES][12];         /* each node's rest matrix, inverted (Q16, glTF's frame) */
+static int nunrest;
+
+#endif
 
 static int same(const char *a, const char *b)
 {
@@ -302,6 +311,13 @@ static int bake(struct md_model *o)
             return 1;
     flm_rest(m, pose);
     flm_world(m, pose, world);
+#if MD_POSED
+    if (nunrest + m->nodes > MD_POSED_NODES)
+        return 1;
+    o->n0 = nunrest;
+    for (i = 0; i < m->nodes; i++)
+        flm_invert(world[i], unrest[nunrest++]);
+#endif
     for (i = 0; i < m->nodes; i++) {
         struct flm_node node;
         struct flm_mesh mesh;
@@ -337,6 +353,9 @@ static int bake(struct md_model *o)
             for (j = 0; j < 3; j++)
                 mn[nv][j] = (int8_t)(len ? (i64)q[j] * 127 / len : 0);
             muv[nv][0] = v.t[0], muv[nv][1] = v.t[1];
+#if MD_POSED
+            vnode[nv] = (uint16_t)i;
+#endif
             nv++;
         }
         for (p = mesh.first_part; p < mesh.first_part + mesh.parts; p++) {
@@ -376,6 +395,9 @@ static int bake(struct md_model *o)
                 q->img = (uint16_t)mat_img[part.material];
                 q->two = (mat.flags & FLM_DOUBLE_SIDED) && mat.alpha != FLM_OPAQUE;
                 q->glow = (mat.flags & FLM_UNLIT) || glows(q->img, base + (int)t[0], base + (int)t[1], base + (int)t[2]);
+#if MD_POSED
+                tnode[nt] = (uint16_t)i;
+#endif
                 nt++;
             }
         }
@@ -392,6 +414,9 @@ int md_load(const uint8_t *p, uint32_t size)
 
 #define U32(at) ((uint32_t)(at)[0] | (uint32_t)(at)[1] << 8 | (uint32_t)(at)[2] << 16 | (uint32_t)(at)[3] << 24)
     md_n = 0, nv = 0, nt = 0, nimg = 0, ntex = 0, npx = 0, npiece = 0, glow_ramp = -1;
+#if MD_POSED
+    nunrest = 0;
+#endif
     if (size < 4 || (n = U32(q)) > MD_MODELS + 1 || n < 1)
         return 1;
     q += 4;
@@ -516,3 +541,136 @@ void md_cast(int k, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3], 
         cs_fill(w, 3);
     }
 }
+
+#if MD_POSED
+/* ---------------------------------------------------------------- posed */
+
+static int32_t move[256][12];          /* each node's move from rest to the pose, the renderer's frame, its translation Q12 */
+
+/* every node's move: world after its rest inverted, x turned round on both sides */
+static void moves(const struct md_model *o, const int32_t (*world)[12])
+{
+    int i, r;
+
+    for (i = 0; i < o->m.nodes && i < 256; i++) {
+        int32_t *d = move[i];
+        flm_mul(world[i], unrest[o->n0 + i], d);
+        d[1] = -d[1], d[2] = -d[2], d[4] = -d[4], d[8] = -d[8], d[3] = -d[3];
+        for (r = 0; r < 3; r++)
+            d[r * 4 + 3] >>= 4;
+    }
+}
+
+/* a direction (any length) through node i's move */
+static void turn(int i, i64 x, i64 y, i64 z, i64 out[3])
+{
+    const int32_t *d = move[i];
+    int r;
+
+    for (r = 0; r < 3; r++)
+        out[r] = (d[r * 4] * x + d[r * 4 + 1] * y + d[r * 4 + 2] * z) >> 16;
+}
+
+static void place_posed(const struct md_model *o, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3],
+                        int32_t scale, int mirror)
+{
+    int i, j;
+
+    for (i = 0; i < o->nv; i++) {
+        const int32_t *p = mv[o->v0 + i];
+        const int32_t *d = move[vnode[o->v0 + i]];
+        i64 q[3];
+        for (j = 0; j < 3; j++)
+            q[j] = ((d[j * 4] * (i64)p[0] + d[j * 4 + 1] * (i64)p[1] + d[j * 4 + 2] * (i64)p[2]) >> 16) + d[j * 4 + 3];
+        if (mirror)
+            q[0] = -q[0];
+        for (j = 0; j < 3; j++)
+            wp[i][j] = (j == 0 ? x : j == 1 ? y : z)
+                     + (int32_t)((q[0] * basis[j][0] + q[1] * basis[j][1] + q[2] * basis[j][2]) * scale >> 18);
+    }
+}
+
+int md_draw_posed(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3],
+                  int32_t scale, int mirror, const int32_t (*world)[12], const uint8_t *hide)
+{
+    static struct cam cam[MD_VERTS];
+    static int32_t light[MD_VERTS], fog[MD_VERTS];
+    const struct md_model *o;
+    int i, j, drawn = 0;
+
+    if (k < 0 || k >= md_n || md[k].m.nodes > 256)
+        return 0;
+    o = md + k;
+    moves(o, world);
+    place_posed(o, x, y, z, basis, scale, mirror);
+    for (i = 0; i < o->nv; i++) {
+        const int8_t *n = mn[o->v0 + i];
+        i64 t[3], w[3];
+        cam[i] = vw_cam(v, wp[i][0], wp[i][1], wp[i][2]);
+        fog[i] = dr_fog(cam[i]);
+        turn(vnode[o->v0 + i], n[0], n[1], n[2], t);
+        if (mirror)
+            t[0] = -t[0];
+        for (j = 0; j < 3; j++)
+            w[j] = (t[0] * basis[j][0] + t[1] * basis[j][1] + t[2] * basis[j][2]) >> 7;
+        light[i] = n[0] | n[1] | n[2] ? dr_light(w[0], w[1], w[2]) : -1;
+    }
+    for (i = 0; i < o->nt; i++) {
+        const struct tri *q = mt + o->t0 + i;
+        i64 n[3], t[3], s;
+        struct dv d[3];
+        int32_t flat = -1;
+        if ((hide && hide[tnode[o->t0 + i]]) || (dr_out(cam[q->v[0]]) & dr_out(cam[q->v[1]]) & dr_out(cam[q->v[2]])))
+            continue;
+        turn(tnode[o->t0 + i], q->n[0], q->n[1], q->n[2], t);
+        if (mirror)
+            t[0] = -t[0];
+        for (j = 0; j < 3; j++)
+            n[j] = (t[0] * basis[j][0] + t[1] * basis[j][1] + t[2] * basis[j][2]) >> 14;
+        s = n[0] * (v->x - wp[q->v[0]][0]) + n[1] * (v->y - wp[q->v[0]][1]) + n[2] * (v->z - wp[q->v[0]][2]);
+        if (s <= 0 && !q->two)
+            continue;
+        for (j = 0; j < 3; j++) {
+            int vi = q->v[j];
+            d[j].c = cam[vi];
+            d[j].f = fog[vi];
+            if (q->glow && glow_ramp >= 0)
+                d[j].l = 255;          /* it gives light: its full colour (md_light) */
+            else if (s <= 0 || light[vi] < 0) {
+                if (flat < 0)
+                    flat = s <= 0 ? dr_light(-n[0], -n[1], -n[2]) : dr_light(n[0], n[1], n[2]);
+                d[j].l = flat;
+            } else
+                d[j].l = light[vi];
+            d[j].u = muv[o->v0 + vi][0] + (img_paint[q->img] ? md_paint * 8192 : 0), d[j].v = muv[o->v0 + vi][1];
+        }
+        dr_img = &img[q->img];
+        dr_poly(d, 3, q->glow && glow_ramp >= 0 ? glow_ramp : 0, 0);
+        drawn++;
+    }
+    dr_img = 0;
+    return drawn;
+}
+
+void md_cast_posed(int k, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3], int32_t scale, int mirror,
+                   const int32_t (*world)[12], const uint8_t *hide)
+{
+    const struct md_model *o;
+    int i, j;
+
+    if (k < 0 || k >= md_n || md[k].m.nodes > 256)
+        return;
+    o = md + k;
+    moves(o, world);
+    place_posed(o, x, y, z, basis, scale, mirror);
+    for (i = 0; i < o->nt; i++) {
+        const struct tri *q = mt + o->t0 + i;
+        int32_t w[3][3];
+        if (hide && hide[tnode[o->t0 + i]])
+            continue;
+        for (j = 0; j < 3; j++)
+            w[j][0] = wp[q->v[j]][0], w[j][1] = wp[q->v[j]][1], w[j][2] = wp[q->v[j]][2];
+        cs_fill(w, 3);
+    }
+}
+#endif

@@ -161,5 +161,7 @@ void flm_matrix(const struct flm_trs *trs, int32_t out[12]);
 void flm_mul(const int32_t a[12], const int32_t b[12], int32_t out[12]);   /* a after b */
 void flm_world(const struct flm *m, const struct flm_trs *pose, int32_t (*out)[12]);
 void flm_apply(const int32_t mx[12], const int32_t p[3], int32_t out[3]);
+/* a matrix inverted (out may be a); one with no volume (a scale of 0) as the one that moves nothing */
+void flm_invert(const int32_t a[12], int32_t out[12]);
 
 #endif

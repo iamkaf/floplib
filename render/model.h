@@ -40,9 +40,19 @@
    model in its own colours, nothing drawn so. A game that sets none of
    this draws as before.
 
+   Posed: a game whose models are rigid parts on hinges, played from
+   clips (model/clip.h), defines MD_POSED 1 in its render-game.h, and
+   draws each at a pose with md_draw_posed: world is a matrix a node, as
+   flm_world makes them (Q16, the model's own glTF frame), and each
+   node's triangles are moved from where they stood at rest to where
+   world puts the node. A part can be left out (a shell shed): hide, a
+   byte a node, non-zero for each not drawn, or 0 for none. Without
+   MD_POSED, model.c is compiled as it was.
+
    The limits are a game's to raise, by defining them before this header
    is first included (its render-game.h): MD_MODELS, MD_VERTS, MD_TRIS,
-   MD_IMAGES, MD_TEX, MD_TEXELS, MD_PIXELS and MD_PIECES. */
+   MD_IMAGES, MD_TEX, MD_TEXELS, MD_PIXELS, MD_PIECES and, posed,
+   MD_POSED_NODES, every model's nodes. */
 
 #ifndef RD_MODEL_H
 #define RD_MODEL_H
@@ -54,6 +64,9 @@
 #ifndef MD_MODELS
 #define MD_MODELS 64                   /* models, every one's */
 #endif
+#ifndef MD_POSED
+#define MD_POSED 0
+#endif
 
 struct md_model {
     char name[48];
@@ -62,6 +75,9 @@ struct md_model {
     int32_t radius;                    /* round its origin, Q12 m */
     int32_t lo[3], hi[3];              /* its box, Q12 m */
     int c0, nc;                        /* its pieces' boxes (md_piece), the triangles that touch one another */
+#if MD_POSED
+    int n0;                            /* its nodes' rest matrices, inverted, from here (model.c) */
+#endif
 };
 
 extern struct md_model md[MD_MODELS];
@@ -93,5 +109,15 @@ extern int32_t (*md_piece)[2][3];
 /* The same model's triangles in the world, each handed to the sun's mask
    for its shadow (cast.h's cs_fill), between cs_begin and cs_end. */
 void md_cast(int k, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3], int32_t scale, int mirror);
+
+#if MD_POSED
+/* Model k drawn, and cast, at a pose (above): placed as md_draw places
+   it, each node first moved to where world (a matrix a node, Q16, glTF's
+   frame) puts it, a node whose hide byte is non-zero left out. */
+int md_draw_posed(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3],
+                  int32_t scale, int mirror, const int32_t (*world)[12], const uint8_t *hide);
+void md_cast_posed(int k, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3], int32_t scale, int mirror,
+                   const int32_t (*world)[12], const uint8_t *hide);
+#endif
 
 #endif
