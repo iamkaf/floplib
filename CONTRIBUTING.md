@@ -14,7 +14,7 @@ You need, on Linux:
 
 - gcc, which builds the Linux shell and a core for Linux;
 - clang, lld and LLVM's binary tools (`llvm-objcopy`, `llvm-objdump`, `llvm-dlltool`), which cross-build the Windows shell (CI uses LLVM 22; 18 is too old);
-- liblzma's headers, for the data file's packer;
+- liblzma's headers, for the test that holds the C packer to the Python's bytes;
 - Python 3 with Pillow, for the tests and to pack the executables;
 - Rust (cargo) and a checkout of [ds5-native](https://github.com/iamkaf/ds5-native), for the DualSense check only.
 

@@ -23,7 +23,7 @@ Both executables pack themselves and unpack in memory when run, so the whole gam
 
 ## Try the example
 
-You need gcc, clang, lld, llvm-objcopy, llvm-objdump, llvm-dlltool and liblzma. Python 3 is only used to pack the executables.
+You need gcc, clang, lld, llvm-objcopy, llvm-objdump and llvm-dlltool. Python 3 is only used to pack the executables.
 
 ```sh
 git clone https://github.com/iamkaf/floplib.git
@@ -92,13 +92,23 @@ With `--image` instead of `--core`, neither executable contains the core. The da
 
 **4. Pack the data file.** List your sections in the file your manifest names as `GAME_SECTIONS`, one maker per line. A maker is a program in any language, or a C file the packer compiles. It prints each section as a `TAG SIZE` line followed by its bytes.
 
+The packer is one C program, `flop-pack`. Download it from a [release](https://github.com/iamkaf/floplib/releases) (Linux, macOS and Windows), or build it. It needs no library beyond C's own:
+
 ```sh
-cc -O2 floplib/pack/pack.c floplib/pack/heddle.c -llzma -o flop-pack
+cc -O2 floplib/pack/pack.c floplib/pack/heddle.c -o flop-pack     # gcc or clang
+cl /O2 floplib\pack\pack.c floplib\pack\heddle.c /Fe:flop-pack.exe  # MSVC
+```
+
+Then run it from your game's root:
+
+```sh
 ./flop-pack                                        # writes build/GAME_DATA
 ./flop-pack image core.elf core.map build/core     # the CORE section, for --image
 ```
 
-At run time, the core passes the bytes it gets in `flop_load` to `flop_data_load` (`base/data.c`) and finds each section by its tag. `pack/datafile.py` documents the format. A Python packer, `pack/pack`, makes the same bytes, for makers written as Python modules.
+At run time, the core passes the bytes it gets in `flop_load` to `flop_data_load` (`base/data.c`) and finds each section by its tag. `pack/datafile.py` documents the format.
+
+A Python packer, `pack/pack`, is the reference, for makers written as Python modules. It compresses with liblzma, so its bytes differ from `flop-pack`'s by a few per section. Build `flop-pack` with `-DHEDDLE_LIBLZMA` and `-llzma` and it makes the Python's bytes exactly.
 
 **5. Add a check (optional).** floplib's check runs your game's tests and remembers each result by the files it read, so only what a change touches runs again. A headless harness of the core plays scripted input and hashes every tick, and recorded play sessions can be replayed on new code. `check/README.md` shows how to set it up, and `example/check/` is a working one.
 
