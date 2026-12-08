@@ -9,3 +9,4 @@ floplib is the SDK every one of Kaf's floppy games is built on (Kaf, 7 Dec: ever
 - **Rules it keeps:** freestanding C, no C library; native executables only; Linux cannot be dropped, Windows wanted; a core never calls the OS and is deterministic.
 - **Kaf** uses they/them. Answer first, keep it short.
 - **Git:** commit as `Kaf <53307144+iamkaf@users.noreply.github.com>`. Pushing, and making the GitHub repo, need Kaf's word.
+- **No Wine on kaffe** (it builds a prefix in Kaf's home, and spins). A Windows build runs on Glass, and only when a task says so.
