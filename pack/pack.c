@@ -1,8 +1,10 @@
 /* pack/pack.c: floplib's packer, in C. A game's data file from the
-   sections its manifest lists, and the section CORE from a core's image.
-   The Python beside it (pack, datafile.py, image, member.py, core.py) is the
-   reference it is held to, byte for byte (tests/pack.py); a game needs no
-   Python to use this.
+   sections its manifest lists, the section CORE from a core's image, and
+   the shells' executables packed (exe.c, included here). The Python beside
+   it (pack, datafile.py, image, member.py, core.py, and linux/pack.py and
+   windows/pack.py) is the reference it is held to, byte for byte
+   (tests/pack.py); a game needs no Python to use this. flop-pack, beside
+   it, builds it once for the machine and runs it.
 
        cc -O2 pack/pack.c pack/heddle.c -o flop-pack
        cl /O2 pack\pack.c pack\heddle.c /Fe:flop-pack.exe
@@ -50,7 +52,15 @@
 
    pack/image's work: OUT/CORE, OUT/core.img and OUT/CORE.parts of a core
    linked by image.ld (pack/image says the image, the section and what it
-   refuses). --blind: the checks' second image, not read back. */
+   refuses). --blind: the checks' second image, not read back.
+
+       flop-pack linux LINKED.ELF LINKED.MAP OUT
+       flop-pack windows LINKED.EXE LINKED.MAP OUT.EXE
+
+   A shell's executable as linux/build or windows/build links it, packed
+   into OUT, which unpacks itself, with OUT.parts beside it (exe.c;
+   linux/pack.py and windows/pack.py say the files and what they
+   refuse). */
 #define main heddle_main
 #include "../heddle/pack.c"
 #undef main
@@ -747,15 +757,21 @@ static int64_t signed_le(const uint8_t *p, size_t n)     /* int.from_bytes(p[:n]
    setting but for a 2 MiB window. */
 static const setting CORE = { 1u << 21, 64, 256, MF_BT3, MODE_NORMAL };
 
-/* What the image is made of, object by object, from the link's map: the
-   regex of pack/image's parts(), ^ \.\S+\s+0x(hex)\s+0x(hex) (\S+\.o)$,
-   its whitespace across a wrapped line too. */
-static void map_parts(buf *out, const char *mapfile, uint64_t end)
+/* GNU ld's -Map: its input sections, as (address, size, object), the
+   object's file name without its directory. The regex of pack/image's
+   parts() and linux/pack.py's read_map(), ^ \.\S+\s+0x(hex)\s+0x(hex)
+   (\S+\.o)$, its whitespace across a wrapped line too (a long section
+   name puts the address on the next line); *fill* lines have no object. */
+typedef struct {
+    uint64_t addr, size;
+    char *obj;
+} span;
+
+static span *ld_map(const char *mapfile, size_t *count)
 {
     buf m = { 0 };
-    char *names[4096];
-    uint64_t sizes[4096];
-    int nnames = 0;
+    span *out = NULL;
+    size_t n = 0;
     load(&m, mapfile);
     put1(&m, 0);
     const char *t = (const char *)m.b;
@@ -799,13 +815,38 @@ static void map_parts(buf *out, const char *mapfile, uint64_t end)
             continue;
         }
         p = q < len ? q + 1 : len;
-        if (v[0] >= end)
-            continue;
-        size_t b = q - 2;                          /* the object's name, without its directory or .o */
-        size_t a = b;
+        size_t a = q;
         while (a > o && t[a - 1] != '/')
             a--;
-        char *name = text("%.*s.c", (int)(b - a), t + a);
+        if (!(n & (n + 1)) && !(out = realloc(out, (2 * n + 2) * sizeof *out)))
+            stop("out of memory");
+        out[n++] = (span){ v[0], v[1], text("%.*s", (int)(q - a), t + a) };
+    }
+    free(m.b);
+    *count = n;
+    return out;
+}
+
+static void free_spans(span *s, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+        free(s[i].obj);
+    free(s);
+}
+
+/* What the image is made of, object by object, from the link's map: each
+   object below end, named for its source (pack/image's parts()). */
+static void map_parts(buf *out, const char *mapfile, uint64_t end)
+{
+    char *names[4096];
+    uint64_t sizes[4096];
+    int nnames = 0;
+    size_t nspans;
+    span *spans = ld_map(mapfile, &nspans);
+    for (size_t k = 0; k < nspans; k++) {
+        if (spans[k].addr >= end)
+            continue;
+        char *name = text("%.*s.c", (int)strlen(spans[k].obj) - 2, spans[k].obj);
         int i = 0;
         while (i < nnames && strcmp(names[i], name))
             i++;
@@ -815,14 +856,14 @@ static void map_parts(buf *out, const char *mapfile, uint64_t end)
             names[nnames] = name, sizes[nnames++] = 0;
         } else
             free(name);
-        sizes[i] += v[1];
+        sizes[i] += spans[k].size;
     }
     for (int i = 0; i < nnames; i++) {
         char *l = text("%llu %s\n", (unsigned long long)sizes[i], names[i]);
         put(out, l, strlen(l));
         free(l), free(names[i]);
     }
-    free(m.b);
+    free_spans(spans, nspans);
 }
 
 static int image(int argc, char **argv)
@@ -1045,6 +1086,8 @@ static int image(int argc, char **argv)
     return 0;
 }
 
+#include "exe.c"
+
 /* ======== the command ======== */
 
 int main(int argc, char **argv)
@@ -1054,6 +1097,14 @@ int main(int argc, char **argv)
     if (argc > 1 && !strcmp(argv[1], "image")) {
         who = "floplib pack/image";
         return image(argc - 2, argv + 2);
+    }
+    if (argc > 1 && !strcmp(argv[1], "linux")) {
+        who = "floplib linux/pack";
+        return pack_linux(argc - 2, argv + 2);
+    }
+    if (argc > 1 && !strcmp(argv[1], "windows")) {
+        who = "floplib windows/pack";
+        return pack_windows(argc - 2, argv + 2);
     }
     for (int i = 1; i < argc; i++) {
         const char **to = !strcmp(argv[i], "--manifest") ? &man : !strcmp(argv[i], "--into") ? &into
@@ -1065,7 +1116,9 @@ int main(int argc, char **argv)
             *to = argv[++i];
         else
             stop("usage: flop-pack [--manifest MANIFEST] [--into DIR | -o FILE] [--core DIR] [--from FILE] [-v]\n"
-                 "       flop-pack image CORE.ELF CORE.MAP OUT [--blind] [--entries N]");
+                 "       flop-pack image CORE.ELF CORE.MAP OUT [--blind] [--entries N]\n"
+                 "       flop-pack linux LINKED.ELF LINKED.MAP OUT\n"
+                 "       flop-pack windows LINKED.EXE LINKED.MAP OUT.EXE");
     }
     if (!out || !from)                  /* -o and --from need no manifest */
         manifest(man);

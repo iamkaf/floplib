@@ -1,19 +1,60 @@
-#!/usr/bin/env python3
-"""pack/flop-pack: floplib's packer in C (pack.c), built for this machine
-once and kept (datafile.py's packer()), run with the arguments given: for a
-game whose tools are Python and shell, which then name it by one path.
-
-    floplib/pack/flop-pack image CORE.ELF CORE.MAP OUT [--blind] [--entries N]
-    floplib/pack/flop-pack [--manifest MANIFEST] [--into DIR | -o FILE] ...
-
-pack.c says what each does. A game with no Python builds pack.c itself."""
-import os
-import subprocess
-import sys
-
-sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import datafile  # noqa: E402
-
-if __name__ == "__main__":
-    sys.exit(subprocess.run([datafile.packer(), *sys.argv[1:]]).returncode)
+#!/bin/sh
+# pack/flop-pack: floplib's packer in C (pack.c), built for this machine
+# once and kept, run with the arguments given: for a game's build scripts,
+# which then name it by one path. pack.c says what each verb does.
+#
+#   floplib/pack/flop-pack [--manifest MANIFEST] [--into DIR | -o FILE] ...
+#   floplib/pack/flop-pack image CORE.ELF CORE.MAP OUT [--blind] [--entries N]
+#   floplib/pack/flop-pack linux LINKED.ELF LINKED.MAP OUT
+#   floplib/pack/flop-pack windows LINKED.EXE LINKED.MAP OUT.EXE
+#
+# $FLOP_PACK, if set, is one built elsewhere, which is run instead (the
+# liblzma build, -DHEDDLE_LIBLZMA, makes the Python reference's bytes).
+# Else pack.c is compiled with $CC (else the first of cc, gcc, clang and
+# MSVC's cl on PATH; on Windows cl, clang, cc, gcc) into $FLOPLIB_BIN
+# ($XDG_CACHE_HOME/floplib/bin, ~/.cache if not set), named by a checksum
+# of the compiler and the sources, so every checkout on the machine with
+# the same files runs the same one. Two builds at once are fine: each
+# compiles beside the other and moves its program into place whole.
+#
+# A POSIX shell, a C compiler and C's library: no Python.
+set -eu
+[ -z "${FLOP_PACK-}" ] || exec "$FLOP_PACK" "$@"
+here=$(cd "$(dirname "$0")" && pwd)
+exe= try="cc gcc clang cl"
+case $(uname -s) in             # Windows: a gcc there may be a cross compiler, for programs it cannot run
+MINGW* | MSYS* | CYGWIN*) exe=.exe try="cl clang cc gcc" ;;
+esac
+cc=${CC-}
+if [ -z "$cc" ]; then
+    for c in $try; do
+        if command -v "$c" >/dev/null 2>&1; then cc=$c; break; fi
+    done
+    [ -n "$cc" ] || { echo "floplib pack/flop-pack: no C compiler (cc, gcc, clang or cl) on PATH, and no \$CC" >&2; exit 1; }
+fi
+key=$( {
+    echo "$cc"
+    "$cc" --version 2>&1 || true
+    cat "$here"/*.c "$here"/*.h "$here"/../heddle/*.c "$here"/../heddle/*.h \
+        "$here"/../heddle/lzma/*.c "$here"/../heddle/lzma/*.h
+} | cksum | { read -r sum size; echo "$sum-$size"; })
+bin=${FLOPLIB_BIN:-${XDG_CACHE_HOME:-$HOME/.cache}/floplib/bin}
+tool=$bin/flop-pack-$key$exe
+if [ ! -x "$tool" ]; then
+    mkdir -p "$bin"
+    tmp=$(mktemp -d "$bin/flop-pack.XXXXXX")
+    trap 'rm -rf "$tmp"' EXIT
+    case $(basename "$cc" .exe) in
+    cl)                         # MSVC, in Windows' own paths
+        w() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else echo "$1"; fi; }
+        "$cc" -nologo -O2 "-Fe$(w "$tmp/flop-pack$exe")" "-Fo$(w "$tmp")/" "$(w "$here/pack.c")" "$(w "$here/heddle.c")" \
+            >"$tmp/log" 2>&1 \
+            || { cat "$tmp/log" >&2; exit 1; } ;;
+    *)
+        "$cc" -std=c11 -O2 -o "$tmp/flop-pack$exe" "$here/pack.c" "$here/heddle.c" -lpthread ;;
+    esac
+    mv -f "$tmp/flop-pack$exe" "$tool"
+    rm -rf "$tmp"
+    trap - EXIT
+fi
+exec "$tool" "$@"

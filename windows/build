@@ -8,8 +8,8 @@
 # MANIFEST is the game's manifest.h (./manifest.h), OUT the directory it
 # builds into (build):
 #
-#   OUT/GAME_WINDOWS          what ships: packed, unpacks itself (stub.c, pack)
-#   OUT/GAME_WINDOWS.parts    what it is made of, for a size report (pack)
+#   OUT/GAME_WINDOWS          what ships: packed, unpacks itself (stub.c, ../pack/exe.c)
+#   OUT/GAME_WINDOWS.parts    what it is made of, for a size report (../pack/exe.c)
 #   OUT/windows/GAME_WINDOWS  the same program unpacked, to compare
 #
 # With --image the core is not in it: the data file carries it once for
@@ -25,6 +25,10 @@
 # FLOPLIB_CC, if set, compiles: "$FLOPLIB_CC --into DIR COMPILER FLAGS -c
 # FILES" leaves each FILE's object in DIR, as a cache of compiled objects
 # would; else each is compiled here, one by one.
+#
+# The packing is floplib's packer in C, ../pack/flop-pack windows
+# (../pack/exe.c), built once for this machine, or $FLOP_PACK, one built
+# elsewhere: a shell, the compilers and C's library, and no Python.
 set -eu
 fl=$(dirname "$0")/..
 image= core= linked=
@@ -112,7 +116,7 @@ if ! $LINK -entry:stub -merge:.idata=.stub -merge:.stubd=.stub -merge:.stubr=.st
     exit 1
 fi
 grep -v "^lld-link: warning: .idata=.rdata: already merged into .stub$" "$o/link.log" >&2 || true
-"$fl/windows/pack" "$o/linked.exe" "$o/linked.map" "$out/$exe"
+"$fl/pack/flop-pack" windows "$o/linked.exe" "$o/linked.map" "$out/$exe"
 
 echo "$o/$exe: $(wc -c < "$o/$exe") bytes unpacked"
 echo "$out/$exe: $(wc -c < "$out/$exe") bytes packed"

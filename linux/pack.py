@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""linux/pack: pack a Linux executable linked by packed.ld into one that
+"""linux/pack.py: pack a Linux executable linked by packed.ld into one that
 unpacks itself.
 
-    floplib/linux/pack LINKED.ELF LINKED.MAP OUT
+    python3 floplib/linux/pack.py LINKED.ELF LINKED.MAP OUT
 
 LINKED.MAP is GNU ld's -Map. Beside OUT it writes OUT.parts, what the file
 is made of, for a size report: a line a part, its bytes, its kind and its
@@ -26,6 +26,10 @@ So no memory is ever both writable and executable. No section headers: the
 kernel never reads them. Any other shape of input is refused, with the
 reason: the packer was not written for it, and would lose what it does not
 know about.
+
+The reference: floplib's packer in C packs the same way (flop-pack
+linux, pack/exe.c), which linux/build runs and which needs no Python;
+tests/pack.py holds its files to these, byte for byte.
 """
 import os
 import re
@@ -46,7 +50,7 @@ SYMS = ("__prog", "__prog_size", "__code", "__code_size", "__file", "__stream", 
 
 
 def die(msg):
-    sys.exit(f"pack: {msg}")
+    sys.exit(f"floplib linux/pack: {msg}")
 
 
 def read_elf(img):
@@ -146,7 +150,7 @@ def write_parts(path, lmap, stubsec, prog, data, streamsize, filesize):
 
 def main():
     if len(sys.argv) != 4:
-        die("usage: pack LINKED.ELF LINKED.MAP OUT")
+        die("usage: linux/pack.py LINKED.ELF LINKED.MAP OUT")
     src, mapfile, out = sys.argv[1:]
     img = open(src, "rb").read()
     entry, secs, syms = read_elf(img)

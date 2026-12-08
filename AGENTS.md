@@ -14,7 +14,8 @@ floplib is an SDK for whole games that ship on one 1.44 MB floppy disk and run n
 - **Freestanding C, no C library,** for everything a game ships: the shells, the renderer, the core's helpers. Assembly only for small pieces. The tools and tests run on the machine that builds a game, and may use its C library.
 - **A core never calls the OS and is deterministic:** the same inputs give the same pictures, sound and `flop_hash` from gcc and clang. It never allocates, reads a clock or uses floating point it has not proved bit-exact.
 - **Native executables only.** Linux cannot be dropped; Windows is wanted. Windows executables are cross-built on Linux with clang and lld-link.
-- **The C is held to the Python.** Where a tool exists in both (the data file's packer, the model reader's reference), the Python is the reference and the C makes the same bytes; a change goes into both.
+- **A game builds with no Python.** What a game's build runs is C, or a POSIX shell script that only runs programs: the shells' builds, the packer (`pack/pack.c`, `pack/flop-pack`), the makers. Python is the tests' reference only.
+- **The C is held to the Python.** Where a tool exists in both (the packer of the data file, the core's section and the executables, the makers, the model reader's reference), the Python is the reference and the C makes the same bytes; a change goes into both.
 - **Bytes are measured.** A change to anything a game ships says what it costs on the disk.
 - **Comments say what the code does and why,** for a reader who has only this repository.
 

@@ -23,7 +23,7 @@ Both executables pack themselves and unpack in memory when run, so the whole gam
 
 ## Try the example
 
-You need gcc, clang, lld, llvm-objcopy, llvm-objdump and llvm-dlltool. Python 3 is only used to pack the executables.
+You need a POSIX shell, gcc, clang, lld, llvm-objcopy, llvm-objdump and llvm-dlltool. No Python: the build compiles floplib's packer, which is C, with the machine's C compiler and packs everything with it.
 
 ```sh
 git clone https://github.com/iamkaf/floplib.git
@@ -90,9 +90,11 @@ floplib/windows/build --core "core.o rt.o" manifest.h build   # build/WINDOWS.EX
 
 With `--image` instead of `--core`, neither executable contains the core. The data file carries it once, compiled by gcc, and both shells load it from there. Windows then runs exactly the same instructions as Linux, and the core takes space on the disk only once.
 
+Each build packs its executable with floplib's packer, `flop-pack` (step 4): `pack/flop-pack`, a shell script, compiles it once with the machine's C compiler (`$CC`, else `cc`) into a cache (`$FLOPLIB_BIN`, else `~/.cache/floplib/bin`) and runs it. Set `FLOP_PACK` to use one you built or downloaded instead.
+
 **4. Pack the data file.** List your sections in the file your manifest names as `GAME_SECTIONS`, one maker per line. A maker is a program in any language, or a C file the packer compiles. It prints each section as a `TAG SIZE` line followed by its bytes.
 
-The packer is one C program, `flop-pack`. Download it from a [release](https://github.com/iamkaf/floplib/releases) (Linux, macOS and Windows), or build it. It needs no library beyond C's own:
+The packer is one C program, `flop-pack`. `floplib/pack/flop-pack` builds it and runs it, or download it from a [release](https://github.com/iamkaf/floplib/releases) (Linux, macOS and Windows), or build it yourself. It needs no library beyond C's own:
 
 ```sh
 cc -O2 floplib/pack/pack.c floplib/pack/heddle.c -o flop-pack     # gcc or clang
@@ -104,6 +106,7 @@ Then run it from your game's root:
 ```sh
 ./flop-pack                                        # writes build/GAME_DATA
 ./flop-pack image core.elf core.map build/core     # the CORE section, for --image
+./flop-pack linux linked.elf linked.map LINUX.COM  # what linux/build runs, and windows/build its own
 ```
 
 At run time, the core passes the bytes it gets in `flop_load` to `flop_data_load` (`base/data.c`) and finds each section by its tag. `pack/datafile.py` documents the format.
@@ -117,7 +120,9 @@ floplib has two makers of its own, each one C file and C's library:
 
 Run from your game's root, each reads its files where the Python says (`content/music/tunes.txt`, `content/words/cast.txt` and `lines.txt`) or where `--tunes`, `--cast` and `--lines` name them. Put the programs beside your sections file and list them there. MSVC builds them too (`cl /O2 floplib\pack\tunes.c /Fe:tunes.exe`).
 
-A Python packer, `pack/pack`, is the reference, for makers written as Python modules. It compresses with liblzma, so its bytes differ from `flop-pack`'s by a few per section. Build `flop-pack` with `-DHEDDLE_LIBLZMA` and `-llzma` and it makes the Python's bytes exactly.
+A Python packer, `pack/pack`, is the reference, for makers written as Python modules; `pack/image`, `linux/pack.py` and `windows/pack.py` are the references of the core's section and the executables. They compress with liblzma, so their bytes differ from `flop-pack`'s by a few per stream. Build `flop-pack` with `-DHEDDLE_LIBLZMA` and `-llzma` and it makes the Python's bytes exactly.
+
+**A game with no Python** builds as the example does (`example/build`): a shell script that compiles the core, runs `linux/build` and `windows/build`, and runs `pack/flop-pack` on sections whose makers are programs or C files, never Python modules. With `--image`, the core's section is `flop-pack image`, run by the command the manifest names as `GAME_CORE`. Python is then only for floplib's own tests, as their reference.
 
 **5. Add a check (optional).** floplib's check runs your game's tests and remembers each result by the files it read, so only what a change touches runs again. A headless harness of the core plays scripted input and hashes every tick, and recorded play sessions can be replayed on new code. `check/README.md` shows how to set it up, and `example/check/` is a working one.
 
@@ -134,7 +139,7 @@ A Python packer, `pack/pack`, is the reference, for makers written as Python mod
 | `model/` | `flm.c`, which reads models into the core: nodes, sockets, colliders, meshes, materials, textures, animations and skins; and `clip.c`, which plays a model's clips, looping or holding, faded one into the next. `render/model.c` draws them with the renderer, at rest or posed by a clip (`MD_POSED`), and casts their shadows. |
 | `tools/loud/` | The sound standard (`standard.txt`): a class for each kind of sound, its loudness and its ceilings on peak and harshness, and the meter that holds a sound to it by BS.1770 (`loud.h` for a game's harness, `loud.c` on a WAV). It builds with one `cc` line. |
 | `tools/glb/` | `glb.c`, which converts glTF binaries (`.glb`) to floplib's model format (`FORMAT.md`). It builds with one `cc` line. |
-| `pack/` | The data-file packer, in C, with a Python version used as a byte-for-byte reference. `tunes.c` makes a game's music (TUNE) from a text of instruments and pieces, and `words.c` its cast and lines (WORD), with Yapper's phrase compiler; `tunes.py` and `words.py` are their references, and the Python packer runs the C ones when the C packer packs. |
+| `pack/` | The packer, in C (`pack.c`, which `flop-pack` builds and runs): the data file, the core's section and the shells' executables (`exe.c`), with a Python version of each used as a byte-for-byte reference. `tunes.c` makes a game's music (TUNE) from a text of instruments and pieces, and `words.c` its cast and lines (WORD), with Yapper's phrase compiler; `tunes.py` and `words.py` are their references, and the Python packer runs the C ones when the C packer packs. |
 | `check/` | The test runner, its result cache, the headless harness and session replay. |
 | `heddle/` | [Heddle](https://github.com/iamkaf/heddle), the code filter and LZMA codec that compress the executables and the core. It is pinned in `heddle/heddle.sha256`. |
 | `ds5/` | [ds5-native](https://github.com/iamkaf/ds5-native)'s DualSense protocol in freestanding C. It is pinned in `ds5/ds5.sha256`, and `ds5/pin` updates it. |

@@ -2,7 +2,7 @@
 (pack/pack, datafile.py, image, card.py), the reference, byte for byte.
 Run from the repository's root:
 
-  python3 tests/pack.py [--made FILE --data FILE] [--image DIR]
+  python3 tests/pack.py [--made FILE --data FILE] [--image DIR] [--shells DIR]
 
 pack.c, built by gcc and by clang with every warning an error, as it is
 and with liblzma (-DHEDDLE_LIBLZMA), and: the liblzma build's files the
@@ -21,13 +21,23 @@ the streams' bytes, each stream read back to the same section. Of:
   core.img and CORE.parts by pack/image and by pack.c's image, and --blind
   too; and an image with an 8 KB stack frame (tests/pack/deep.c), which
   both refuse;
+- the example's executables, linked by linux/build and windows/build
+  and packed by pack.c (flop-pack linux and windows, pack/exe.c), and by
+  linux/pack.py and windows/pack.py, with their .parts; by the SDK's
+  encoder, the same but for the stream, which unpacks to the same
+  program; and the inputs both refuse, in the same words;
 - cards made by card.h (tests/pack/card.c) and by card.py, and those both
-  refuse.
+  refuse;
+- the example built whole (example/build) with no Python on PATH.
 
 A game holds the C to its own files: --made FILE --data FILE packs FILE,
 which its packer wrote with --made, by the liblzma build, and compares it
 with its data file; --image DIR makes the section of DIR/core.elf and
-DIR/core.map and compares it with DIR's CORE, core.img and CORE.parts.
+DIR/core.map and compares it with DIR's CORE, core.img and CORE.parts;
+--shells DIR packs a game's executables again from what its builds
+linked in DIR (its build directory: DIR/linux/linked.elf and .map,
+DIR/windows/linked.exe and .map) and compares them, and their .parts, with
+those in DIR.
 
 Python here is only the test and its reference: the packer is C, and needs
 none.
@@ -257,6 +267,112 @@ def image(c):
               r.stderr.strip() or "it took it")
 
 
+def fnv(data, h=0x811C9DC5):
+    for b in data:
+        h = (h ^ b) * 16777619 & 0xFFFFFFFF
+    return h
+
+
+def shells(c):
+    """The example's shells, linked by linux/build and windows/build and
+    packed by pack.c (flop-pack linux and windows, pack/exe.c) and by
+    linux/pack.py and windows/pack.py; the inputs both refuse."""
+    sys.path.insert(0, os.path.join(ROOT, "heddle"))
+    import heddle  # noqa: E402  ../heddle/heddle.py, the reader
+    d = os.path.join(OUT, "shells")
+    shutil.rmtree(d, ignore_errors=True)
+    flags = ["-std=c11", "-Os", "-ffreestanding", "-nostdlib", "-fno-stack-protector",
+             "-fno-asynchronous-unwind-tables", "-ffunction-sections", "-fdata-sections", "-Wall", "-Wextra",
+             "-Werror", "-include", "example/manifest.h"]
+    for system, cc in (("linux", ["gcc", "-fno-pic"]), ("windows", ["clang", "--target=x86_64-pc-windows-msvc"])):
+        objs = []
+        os.makedirs(os.path.join(d, "core-" + system))
+        for src in ("example/core.c", "base/rt.c", "base/data.c"):
+            objs.append(os.path.join(d, "core-" + system, os.path.basename(src)[:-2] + ".o"))
+            run(*cc, *flags, "-c", src, "-o", objs[-1], cwd=ROOT)
+        run(f"{system}/build", "--core", " ".join(objs), "example/manifest.h", d, cwd=ROOT,
+            env={**os.environ, "FLOP_PACK": c["xz"]})
+    for system, exe, linked in (("linux", "EXAMPLE.COM", "linked.elf"), ("windows", "EXAMPLE.EXE", "linked.exe")):
+        ins = [os.path.join(d, system, linked), os.path.join(d, system, "linked.map")]
+        py, sdk = os.path.join(d, "py-" + exe), os.path.join(d, "sdk-" + exe)
+        run(sys.executable, f"{system}/pack.py", *ins, py, cwd=ROOT)
+        run(c["sdk"], system, *ins, sdk, cwd=ROOT)
+        built = os.path.join(d, exe)
+        same(f"the example's {exe}, by {system}/build on pack.c, and by {system}/pack.py", py, built)
+        lines = [open(f + ".parts").read().split("\n")[1:] for f in (py, built, sdk)]
+        check(f"the example's {exe}.parts, by each packer", lines[0] == lines[1], "they differ")
+        # The SDK's: the same parts but for the stream's bytes, which unpack
+        # to the same program, and the stub's words of it right.
+        def layout(f):
+            """(headers, stub, stream) of a packed file's parts: the
+            headers' line, the stub's lines up to the stream's."""
+            rows = [x.split() for x in open(f + ".parts").read().split("\n")[1:] if x and not x.startswith("  ")]
+            sizes = [int(r[0].replace(",", "")) for r in rows]
+            k = [r[1] for r in rows].index("packed")
+            extra = 8 if system == "linux" else 0       # the hash and the scratch's size, before the stream
+            return sizes[0], sum(sizes[1:k]) - extra, extra, sizes[k]
+        (h, n, extra, m), (h2, n2, _, m2) = layout(sdk), layout(py)
+        a, b = read(sdk), read(py)
+        sa, sb = a[h + n + extra:h + n + extra + m], b[h2 + n2 + extra:h2 + n2 + extra + m2]
+        scratch = struct.unpack_from("<I", sa, 8)[0]
+        if system == "linux":
+            words = struct.pack("<II", fnv(struct.pack("<I", scratch) + sa), scratch) == a[h + n:h + n + 8]
+        else:
+            words = struct.pack("<II", m, fnv(sa)) in a[h:h + n]
+        same_parts = [x for x in lines[2] if "packed" not in x and "padding  alignment" not in x[:30]] == \
+            [x for x in lines[0] if "packed" not in x and "padding  alignment" not in x[:30]]
+        check(f"the example's {exe} by the SDK's encoder: the Python's but for its stream",
+              (h, n) == (h2, n2) and same_parts and words and heddle.unpack(sa) == heddle.unpack(sb),
+              "it is not")
+    # What both refuse, in the same words.
+    bad = os.path.join(d, "bad")
+    os.makedirs(bad)
+    cut = os.path.join(bad, "cut.elf")
+    with open(cut, "wb") as f:
+        f.write(read(os.path.join(d, "linux", "linked.elf"))[:4096])
+    empty = os.path.join(bad, "empty.map")
+    open(empty, "w").close()
+    lmap, wmap = os.path.join(d, "linux", "linked.map"), os.path.join(d, "windows", "linked.map")
+    for system, src, mapfile, why in (
+            ("linux", lmap, lmap, "not an x86-64 ELF executable"),
+            ("linux", os.path.join(d, "linux", "linux.elf"), lmap, "not one pack was written for"),
+            ("linux", cut, lmap, "no section headers"),
+            ("windows", os.path.join(d, "linux", "linked.elf"), wmap, "is not an x86-64 PE file"),
+            ("windows", os.path.join(d, "windows", "EXAMPLE.EXE"), wmap, "not .stub"),
+            ("windows", os.path.join(d, "windows", "linked.exe"), empty, "not one symbol `packed`")):
+        out = os.path.join(bad, "out")
+        said = []
+        for cmd in ([sys.executable, f"{system}/pack.py"], [c["sdk"], system]):
+            r = subprocess.run([*cmd, src, mapfile, out], cwd=ROOT, capture_output=True, text=True)
+            said.append((r.returncode != 0, r.stderr.strip()))
+        check(f"{system}/pack.py and pack.c refuse {os.path.basename(src)} with {os.path.basename(mapfile)}, alike",
+              said[0] == said[1] and said[0][0] and why in said[0][1], f"{said[0]} against {said[1]}")
+
+
+def no_python():
+    """The example built whole, its shells and its data file, with no
+    Python on PATH: every program on PATH but Python's, the packer built
+    by the build itself."""
+    bare, bin_ = os.path.join(OUT, "bare-path"), os.path.join(OUT, "bare-bin")
+    for p in (bare, bin_):
+        shutil.rmtree(p, ignore_errors=True)
+        os.makedirs(p)
+    for directory in os.environ.get("PATH", "").split(os.pathsep):
+        if not os.path.isdir(directory):
+            continue
+        for name in os.listdir(directory):
+            path, link = os.path.join(directory, name), os.path.join(bare, name)
+            if "python" in name.lower() or os.path.lexists(link):
+                continue
+            if os.path.isfile(path) and os.access(path, os.X_OK):
+                os.symlink(path, link)
+    env = {"PATH": bare, "HOME": os.environ.get("HOME", "/"), "FLOPLIB_BIN": bin_}
+    r = subprocess.run(["sh", "example/build"], cwd=ROOT, capture_output=True, text=True, env=env)
+    found = [p for p in os.listdir(bare) if "python" in p.lower()]
+    check("the example built whole with no Python on PATH", not r.returncode and not found,
+          (r.stdout + r.stderr).strip()[-2000:] or f"python on PATH: {found}")
+
+
 def cards():
     """Cards by card.h and card.py, and the ones both refuse."""
     exe = os.path.join(OUT, "card")
@@ -299,6 +415,31 @@ def game(c, made, data, image_dir):
             same(f"{image_dir}'s {n}, by pack.c", os.path.join(image_dir, n), os.path.join(o, n))
 
 
+def game_shells(c, d):
+    """A game's shipped executables, in its build directory d, packed again
+    from what its linux/build and windows/build linked there, by the
+    liblzma build, and held to it: each file whose .parts says
+    linux/pack or windows/pack wrote it."""
+    o = os.path.join(OUT, "game", "shells")
+    os.makedirs(o, exist_ok=True)
+    found = 0
+    for name in sorted(os.listdir(d)):
+        if not name.endswith(".parts"):
+            continue
+        with open(os.path.join(d, name)) as f:
+            first = f.readline()
+        for system, linked in (("linux", "linked.elf"), ("windows", "linked.exe")):
+            if first.rstrip().endswith(f"written by floplib/{system}/pack"):
+                exe = name[:-len(".parts")]
+                run(c["xz"], system, os.path.join(d, system, linked), os.path.join(d, system, "linked.map"),
+                    os.path.join(o, exe))
+                same(f"{d}'s {exe}, by pack.c", os.path.join(d, exe), os.path.join(o, exe))
+                tails = [open(os.path.join(x, name)).read().split("\n", 1)[1] for x in (d, o)]
+                check(f"{d}'s {name}, by pack.c", tails[0] == tails[1], "they differ")
+                found += 1
+    check(f"{d} has packed executables", found, "none: no .parts written by linux/pack or windows/pack")
+
+
 def main():
     args = sys.argv[1:]
 
@@ -309,19 +450,23 @@ def main():
             del args[i:i + 2]
             return v
         return None
-    made, data, image_dir = opt("--made"), opt("--data"), opt("--image")
+    made, data, image_dir, shells_dir = opt("--made"), opt("--data"), opt("--image"), opt("--shells")
     if args or bool(made) != bool(data):
         sys.exit(__doc__)
     os.makedirs(OUT, exist_ok=True)
     print("pack.c, held to the Python:")
     c = build()
-    if made or image_dir:
+    if made or image_dir or shells_dir:
         game(c, made, data, image_dir)
+        if shells_dir:
+            game_shells(c, shells_dir)
     else:
         example(c)
         streams(c)
         image(c)
+        shells(c)
         cards()
+        no_python()
     if fails:
         sys.exit(f"{len(fails)} failed")
     print("ok")

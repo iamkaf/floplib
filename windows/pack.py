@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""windows/pack: pack a linked Windows executable into one that unpacks
+"""windows/pack.py: pack a linked Windows executable into one that unpacks
 itself.
 
-    floplib/windows/pack LINKED.EXE LINKED.MAP OUT.EXE
+    python3 floplib/windows/pack.py LINKED.EXE LINKED.MAP OUT.EXE
 
 LINKED.MAP is lld-link's -lldmap. Beside OUT.EXE it writes OUT.EXE.parts,
-what the file is made of, as linux/pack does.
+what the file is made of, as linux/pack.py does.
 
 The input is linked at a fixed address with no relocations, its entry point
 is stub() in stub.c, and its last section, .stub, holds the stub, the decoder
@@ -22,6 +22,10 @@ place (../heddle/unsplit.c), which leaves that bss zero again. The
 loader still finds and fills the imports in .stub; the stub fills in the
 rest. Any other shape of input is
 refused: the packer was not written for it.
+
+The reference: floplib's packer in C packs the same way (flop-pack
+windows, pack/exe.c), which windows/build runs and which needs no Python;
+tests/pack.py holds its files to these, byte for byte.
 """
 import os
 import re
@@ -36,7 +40,7 @@ FNV_SEED = 0x811C9DC5  # stub.c
 
 
 def die(msg):
-    sys.exit(f"pack: {msg}")
+    sys.exit(f"floplib windows/pack: {msg}")
 
 
 def member(mem, lo, hi):
@@ -147,7 +151,7 @@ def write_parts(path, img, lmap, stub, hdrsize, stubsize, streamsize, filesize, 
 
 def main():
     if len(sys.argv) != 4:
-        die("usage: pack LINKED.EXE LINKED.MAP OUT.EXE")
+        die("usage: windows/pack.py LINKED.EXE LINKED.MAP OUT.EXE")
     src, mapfile, out = sys.argv[1:]
     img = bytearray(open(src, "rb").read())
     pe = struct.unpack_from("<I", img, 0x3C)[0]
