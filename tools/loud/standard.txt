@@ -1,0 +1,96 @@
+# tools/loud/standard.txt: the sound standard, for every game on floplib.
+# Nobody making a game this way can always listen: a level is never set by
+# guess. Each sound a game makes belongs to a class below, each class has
+# a loudness to sit at and ceilings on its peak and its harshness, and a
+# game measures each of its sounds alone, played through its own mixer,
+# with loud.h (or loud.c on a WAV) and holds it to its class. The game
+# keeps its own list of which sound is of which class.
+#
+# How it is measured (loud.h):
+#   loudness  LUFS, ITU-R BS.1770-4: K-weighted, as an ear weighs it, never
+#             raw RMS. A sound that goes on (a voice, music, a bed, a loop) by
+#             its integrated loudness, gated, so pauses do not count; a sound
+#             that ends (a blow, a shot, a chime) by its loudest 400 ms, the
+#             momentary maximum of EBU Tech 3341.
+#   top       the loudest 400 ms a sound that goes on may reach, LUFS.
+#   peak      the highest sample, dBFS.
+#   edge      the loudest 400 ms of what is at 2 kHz and above alone, LUFS:
+#             how loud the part that hurts is.
+#   harsh     the share of the energy at 2 kHz and above, percent; hiss, the
+#             share at 6 kHz and above.
+#   body      the share below 200 Hz, percent. A blow is felt there, but a
+#             sound that is nothing else is silence on a small speaker
+#             however loud the meter says it is: an effect keeps at least a
+#             seventh of its energy above 200 Hz.
+#
+# Where the numbers come from:
+#   - The voice is the anchor, at -24 LUFS. Sony's Audio Standards Working
+#     Group (ASWG-R001; Garry Taylor, designingsound.org, 30 Jul 2012, and
+#     Audiokinetic's "Loudness Processing Best Practices", ch. 1, 2024) asks a
+#     console game for -23 to -24 LUFS over a session, within 2 LU, a true
+#     peak under -1 dBTP and a loudness range under 20 LU; EBU R 128 asks
+#     broadcast for -23 LUFS and -1 dBTP; ATSC A/85 for -24 LKFS; Netflix for
+#     dialogue at -27 LKFS, within 2 LU, measured over the speech alone. A
+#     game is listened to as these are, on the same speakers at the same
+#     volume knob, so a voice here is as loud as a voice there.
+#   - Everything else is placed against the voice, inside ASWG's 20 LU: the
+#     loudest thing (a near blow) 4 LU over it, the quietest bed 14 under.
+#     These offsets are no standard's: they are the mixer's usual order
+#     (speech, then what happens near, then music, then the place).
+#   - Peaks: the meter reads samples, not BS.1770's true peak, which can
+#     stand 2 dB higher between samples, so a whole mix stays under -3
+#     dBFS where the standards say -1 dBTP, and one sound alone under -6:
+#     room for a voice and a blow at once.
+#   - Harshness: the ear is most sensitive from 2 to 5 kHz (ISO 226:2003's
+#     equal-loudness contours dip deepest there), and a loud sound there
+#     hurts first. The ceilings were fitted to a listener's verdicts on
+#     the first floplib game's sounds, each measured against its voice:
+#       hurt                   edge                harsh  hiss
+#       a flagship's shot      +19 LU over the voice   83 %   71 %
+#       a battery of guns      +18                     69 %   59 %
+#       a shell                +21                     90 %   78 %
+#       music "a bit harsh"    -2                       1 %    0 %
+#     and guns 10 LU under the voice, then 20 more under it while someone
+#     spoke: "I can't even hear".
+#
+# class NAME  by  target  within  top  peak  edge  harsh  hiss  body
+#   by: I integrated, M the loudest 400 ms, A integrated if it loops, else M.
+#   near is given 6 either side: a blow shorter than the 400 ms it is
+#   measured over reads lower than it is heard, and its peak is held.
+#   target and within: LUFS and LU either side. "-" is no limit.
+class voice   I   -24   2    -     -6   -28   15    3     -
+class music   I   -30   3   -24    -9   -40    5    1     -
+class bed     I   -38   4   -32   -15   -46   10    2     -
+class wind    I   -44   4   -38   -21   -52   10    2     -
+class near    A   -20   6    -     -6   -30   40   15    85
+class far     A   -32   4    -    -12   -42   40   15    85
+class ui      M   -30   4    -    -12   -38   40   15     -
+#
+#   voice  anyone speaking
+#   music  a piece, and anything composed that plays as one
+#   bed    a place's air where no music plays over it
+#   wind   a place's air under music: the wind, the water, a place's
+#          works. 14 LU under the music, not 8: a listener found an air
+#          10 LU under the tune "kinda loud". No piece carries a bed of
+#          noise of its own: a steady noise under a quiet tune is heard as
+#          static ("maybe it's static, it's still there")
+#   near   what happens to the player or beside them: a blow, a shot, the
+#          world breaking. Felt: a low body, never a knife
+#   far    what is small or far off: a footfall, a click, a train passing
+#   ui     the interface: a box opens, a choice moves, something is gained
+#
+# While someone speaks, each class gives way by so many dB, and no more,
+# down over 6 ticks (at 60 a second) as the voice starts, back over 40
+# once it has ended. Broadcast dips music 6 to 12 dB under speech; music is
+# already 6 LU under the voice here, so it gives 6 more, and what is near
+# gives least: it is the event the line is about. (A listener, of
+# everything dropping until the voice stood 15 dB clear: "attenuated too
+# hard".)
+#     class  dB
+under music   6
+under bed     6
+under near    3
+under far     6
+under ui      0
+under down    6
+under up      40
