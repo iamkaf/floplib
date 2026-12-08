@@ -1,7 +1,8 @@
 /* data.c: a core's sections of the data file (data.h). It needs
    heddle_unpack (../heddle/unpack.c), the decoder, linked in once: a core
    linked into a shell has the shell's; a core of its own, an image, its
-   own. Whatever the bytes, it reads none of the file past size and writes
+   own, which may be the checked decoder (HEDDLE_CHECKED), since every
+   stream it is given is whole. Whatever the bytes, it reads none of the file past size and writes
    none of copy past room. */
 
 #include "data.h"
@@ -34,7 +35,7 @@ int flop_data_load(const void *file, uint32_t size, uint8_t *copy, uint32_t room
                    flop_settle *settle, uint32_t *used)
 {
     const uint8_t *f = file, *e;
-    uint32_t h = FLOP_DATA_SEED, i, at, u = 0, n, m;
+    uint32_t h = FLOP_DATA_SEED, i, at, u = 0, n, m, mine;
 
     nsec = 0;
     *used = 0;
@@ -50,12 +51,14 @@ int flop_data_load(const void *file, uint32_t size, uint8_t *copy, uint32_t room
         m = le32(e + 8);
         dir[i].tag = le32(e);
         dir[i].at = u;
-        dir[i].size = le32(e + 4);
-        if (dir[i].tag == FLOP_TAG('C', 'O', 'R', 'E') || dir[i].tag == FLOP_TAG('C', 'A', 'R', 'D'))
-            dir[i].size = 0;    /* the core's own image, and the picture the shells draw while the
-                                   file is read: the shell's to unpack (image.c, card.c) */
+        /* The core's own image, and the picture the shells draw while the
+           file is read, are the shell's to unpack (image.c, card.c): kept
+           as nothing here, and not given to the decoder. Every other
+           stream is, with its size, so the checked decoder takes it. */
+        mine = dir[i].tag != FLOP_TAG('C', 'O', 'R', 'E') && dir[i].tag != FLOP_TAG('C', 'A', 'R', 'D');
+        dir[i].size = mine ? le32(e + 4) : 0;
         if (m > size - at || dir[i].size > room - u ||
-            heddle_unpack(f + at, m, copy + u, dir[i].size))
+            (mine && heddle_unpack(f + at, m, copy + u, dir[i].size)))
             return 1;
         if (settle && settle(dir[i].tag, copy + u, &dir[i].size, room - u))
             return 1;
