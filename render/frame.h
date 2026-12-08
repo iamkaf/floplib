@@ -9,6 +9,9 @@
    by comparing those fractions with an ordered pattern fixed to the screen.
    So light, shade, fog and glow are all mixes of palette entries, and a
    new palette is a new world (the art-dither study).
+   A game that asks for a clean picture (game.h's RD_CLEAN) has no
+   pattern: each pixel shows its level as its ramp's two nearest entries
+   mixed in full colour, and the overlay mixed over it by its amount.
 
    The rules:
    - The picture is FR_W x FR_H, row 0 at the top, rows packed.

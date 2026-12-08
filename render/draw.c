@@ -459,7 +459,28 @@ static void span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int xe, i
            ordered pattern's sixteen, so that as the depth under a row
            moves a little, a span here and there changes, not every other
            one along it at once (in quarters of a level, by a 2 x 2) */
+#if RD_CLEAN
+        /* The clean picture (game.h's RD_CLEAN), on the soft finish: the
+           span's two nearest levels, each texel the two mixed by how far
+           the span lies between them, where the pattern gave some spans
+           one and some the other. */
+        int32_t fr = 0, sh1 = 0, r1 = 0, w1 = 0;
+        const uint8_t *tex1 = 0;
+        if (!flat) {
+            m = lod8 >> 8;
+            m = m > TX_LOG ? TX_LOG : m;
+            fr = m < TX_LOG ? lod8 & 255 : 0;
+            sh1 = 9 + m - (m == TX_LOG);
+            r1 = TX_LOG - (sh1 - 8);
+            w1 = (1 << r1) - 1;
+            tex1 = tp->tile + mip[sh1 - 8];
+        } else
+            m = (lod8 + bayer4[(y & 3) * 4 + (x / SPAN & 3)] * 12 + 6) >> 8;
+#define TEXEL ((tex[((v >> sh & w) << r) + (u >> sh & w)] * (256 - fr) + tex1[((v >> sh1 & w1) << r1) + (u >> sh1 & w1)] * fr) >> 8)
+#else
         m = (lod8 + bayer4[(y & 3) * 4 + (x / SPAN & 3)] * 12 + 6) >> 8;
+#define TEXEL tex[((v >> sh & w) << r) + (u >> sh & w)]
+#endif
         m = m > TX_LOG ? TX_LOG : m;
         sh = 8 + m;
         r = TX_LOG - m;
@@ -488,7 +509,7 @@ static void span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int xe, i
                     continue;
                 zb[x] = (int32_t)z;
                 lv = (int32_t)(l >> 16 & 255);
-                c = tex[((v >> sh & w) << r) + (u >> sh & w)] - 128;
+                c = TEXEL - 128;
                 c += (tx_tile[TX_GRAIN][(v >> 5 & (TX_SIZE - 1)) << TX_LOG | (u >> 5 & (TX_SIZE - 1))] - 128) * fine >> 8;
                 lv += (c * amp >> 16) * (lv + 64) >> 8;
                 lv = lv < 0 ? 0 : lv > 255 ? 255 : lv;
@@ -553,7 +574,7 @@ static void span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int xe, i
                     continue;
                 zb[x] = (int32_t)z;
                 lv = (int32_t)(l >> 16 & 255);
-                c = tex[((v >> sh & w) << r) + (u >> sh & w)] - 128;
+                c = TEXEL - 128;
                 lv += (c * amp >> 16) * (lv + 64) >> 8;
                 lv = lv < 0 ? 0 : lv > 255 ? 255 : lv;
                 g[x] = base | (uint32_t)lv << 8 | (uint32_t)(f >> 16 & 255) << 16;
@@ -586,6 +607,7 @@ static void span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int xe, i
         zq = zq1;
         a = a1;
     }
+#undef TEXEL
 }
 
 /* A row of an image on a face (dr_img): span()'s steps, a texel each

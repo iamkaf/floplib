@@ -1,4 +1,4 @@
-/* frame.c: the frame and the dither finish (frame.h). */
+/* frame.c: the frame and the dither finish (frame.h), or the clean one (game.h's RD_CLEAN). */
 
 #include "game.h"
 #include "frame.h"
@@ -13,6 +13,36 @@ int32_t  fr_z[FR_W * FR_H];
 static uint32_t col[FR_RAMPS][8];
 static uint32_t span[FR_RAMPS];
 static const uint8_t bayer[16] = { 8, 136, 40, 168, 200, 72, 232, 104, 56, 184, 24, 152, 248, 120, 216, 88 };
+
+#if RD_CLEAN
+/* The clean finish (game.h's RD_CLEAN): no pattern. Each ramp's 256
+   levels as colours, each its two nearest entries mixed by how far it
+   lies between them, level 255 the last entry; the overlay mixed over it
+   by its amount. What the pattern showed as a mix of pixels, one pixel
+   shows in full colour: the same colour, on average, without the grain. */
+static uint32_t lut[FR_RAMPS][256];
+
+/* a and b mixed, k / 256 of b (k 0 .. 256): red and blue at once, then green */
+static inline uint32_t mixc(uint32_t a, uint32_t b, uint32_t k)
+{
+    return (((a & 0xff00ffu) * (256 - k) + (b & 0xff00ffu) * k) >> 8 & 0xff00ffu)
+           | (((a & 0xff00u) * (256 - k) + (b & 0xff00u) * k) >> 8 & 0xff00u);
+}
+
+/* c under word v's overlay, by its amount */
+static inline uint32_t fogged(uint32_t c, uint32_t v)
+{
+    uint32_t amt = v >> 16 & 255;
+
+    return amt ? mixc(c, lut[v >> 4 & 15][v >> 24], amt + (amt >> 7)) : c;
+}
+
+/* the soft finish's pixel of word v */
+static inline uint32_t clean(uint32_t v)
+{
+    return fogged(lut[v & 15][v >> 8 & 255], v);
+}
+#endif
 
 /* A city's finish (look.flat, the architecture study). Each level's place
    along its ramp, pulled towards the nearest entry, so that a face is one
@@ -457,10 +487,16 @@ static uint32_t img_px(uint32_t v, uint32_t c, uint32_t t)
 {
     uint32_t amt = v >> 16 & 255, k = img_k[v >> 8 & 255], o, sh, w;
 
+#if RD_CLEAN
+    (void)t;
+    if (!flat)
+        return fogged(((c & 0xff00ff) * k >> 8 & 0xff00ff) | ((c & 0xff00) * k >> 8 & 0xff00), v);
+#else
     if (!flat && amt > t) {
         o = v >> 4 & 15;
         return col[o][((v >> 24) * span[o] + t) >> 8];
     }
+#endif
     o = ((c & 0xff00ff) * k >> 8 & 0xff00ff) | ((c & 0xff00) * k >> 8 & 0xff00);   /* red and blue at once, then green */
     if (!flat || !(w = ((hz[amt] + t) >> 8) * hazemax / 3))
         return o;
@@ -517,6 +553,13 @@ void fr_look(const struct look *g)
         for (i = 0; i < 8; i++)
             col[r][i] = l->pal[l->ramp[r].e[i < n ? i : n - 1] & 15];
     }
+#if RD_CLEAN
+    for (r = 0; r < FR_RAMPS; r++)
+        for (i = 0; i < 256; i++) {
+            uint32_t p = ((uint32_t)i * span[r] * 256 + 127) / 255, e = p >> 8;
+            lut[r][i] = mixc(col[r][e], col[r][e < 7 ? e + 1 : 7], p & 255);
+        }
+#endif
     flat = l->flat;
     hazergb = l->haze;
     hazemax = l->hazemax;
@@ -562,18 +605,33 @@ static void finish_rolled(uint32_t *pixels, int32_t a)
             iy = iy < 0 ? 0 : iy >= FR_H ? FR_H - 1 : iy;
             i = iy * FR_W + ix;
             v = fr_g[i], r = v & 15, amt = v >> 16 & 255, o = v >> 4 & 15;
+#if RD_CLEAN
+            (void)o;                   /* the clean finish reads the overlay's ramp in fogged() */
+#endif
             if (fr_iz[i] && fr_iz[i] == fr_z[i])   /* an image's */
                 pixels[y * FR_W + x] = img_px(v, fr_ic[i], t);
             else if (ownz[i] && ownz[i] == fr_z[i] && ownr[i]) {   /* a figure's, as below */
                 uint32_t e = ((v >> 8 & 255) * 3 + 128) >> 8, f2 = ownr[i];
+#if RD_CLEAN
+                pixels[y * FR_W + x] = flat ? fhcol[(hz[amt] + t) >> 8][f2][e] : fogged(fcol[f2][e], v);
+#else
                 pixels[y * FR_W + x] = flat ? fhcol[(hz[amt] + t) >> 8][f2][e] : amt <= t ? fcol[f2][e] : col[o][((v >> 24) * span[o] + t) >> 8];
+#endif
             } else if (ownz[i] && ownz[i] == fr_z[i] && owned >> r & 1) {
                 uint32_t e = ((v >> 8 & 255) * ospan[r] + 128) >> 8;
+#if RD_CLEAN
+                pixels[y * FR_W + x] = flat ? ohcol[(hz[amt] + t) >> 8][r][e] : fogged(ocol[r][e], v);
+#else
                 pixels[y * FR_W + x] = flat ? ohcol[(hz[amt] + t) >> 8][r][e] : amt <= t ? ocol[r][e] : col[o][((v >> 24) * span[o] + t) >> 8];
+#endif
             } else if (flat)
                 pixels[y * FR_W + x] = hcol[(hz[v >> 16 & 255] + t) >> 8][r][(pos[r][v >> 8 & 255] + t) >> 8];
             else
+#if RD_CLEAN
+                pixels[y * FR_W + x] = clean(v);
+#else
                 pixels[y * FR_W + x] = amt > t ? col[o][((v >> 24) * span[o] + t) >> 8] : col[r][((v >> 8 & 255) * span[r] + t) >> 8];
+#endif
         }
     }
     for (k = 0; k < nobox + ntrect; k++) {   /* the boxes left clear for the next frame */
@@ -631,8 +689,12 @@ void fr_finish(uint32_t *pixels)
                         if (flat)
                             out[k] = hcol[(hz[v >> 16 & 255] + t) >> 8][r][(pos[r][v >> 8 & 255] + t) >> 8];
                         else {
+#if RD_CLEAN
+                            out[k] = clean(v);
+#else
                             uint32_t o = v >> 4 & 15, amt = v >> 16 & 255;
                             out[k] = amt > t ? col[o][((v >> 24) * span[o] + t) >> 8] : col[r][((v >> 8 & 255) * span[r] + t) >> 8];
+#endif
                         }
                     }
                 }
@@ -672,22 +734,35 @@ void fr_finish(uint32_t *pixels)
             if (!ownz[i])
                 continue;
             v = fr_g[i], t = row[x & 3], r = v & 15, amt = v >> 16 & 255, o = v >> 4 & 15;
+#if RD_CLEAN
+            (void)o;
+#endif
             if (ownz[i] == fr_z[i] && ownr[i]) {   /* a figure's: its level picks one of four */
                 uint32_t e = ((v >> 8 & 255) * 3 + 128) >> 8, f = ownr[i];
                 if (flat)
                     pixels[i] = fhcol[(hz[amt] + t) >> 8][f][e];
+#if RD_CLEAN
+                else
+                    pixels[i] = fogged(fcol[f][e], v);
+#else
                 else if (amt <= t)
                     pixels[i] = fcol[f][e];
                 else
                     pixels[i] = col[o][((v >> 24) * span[o] + t) >> 8];
+#endif
             } else if (ownz[i] == fr_z[i] && owned >> r & 1) {
                 uint32_t e = ((v >> 8 & 255) * ospan[r] + 128) >> 8;   /* its nearest: one tone a face */
                 if (flat)
                     pixels[i] = ohcol[(hz[amt] + t) >> 8][r][e];
+#if RD_CLEAN
+                else
+                    pixels[i] = fogged(ocol[r][e], v);
+#else
                 else if (amt <= t)
                     pixels[i] = ocol[r][e];
                 else
                     pixels[i] = col[o][((v >> 24) * span[o] + t) >> 8];
+#endif
             }
             ownz[i] = 0;
             ownr[i] = 0;

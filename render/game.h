@@ -25,6 +25,14 @@
      travel to stretch the texture by (tex.h's tex_motion): dr_poly is
      compiled without them, and costs what it did before them; set, they
      are not read. Default 0.
+   - RD_CLEAN: 1 for a clean picture, no ordered pattern on it: the soft
+     finish (frame.h) shows each level as its ramp's two nearest entries
+     mixed by how far it lies between them, and the fog over it mixed in
+     by its amount, each in full colour; and a textured span takes its two
+     nearest levels of detail mixed (draw.c), where the pattern chose one.
+     The hard finish (look.flat) and the sky's own patterns (place.h's
+     arch.dither, sky.bands) are as they were. Default 0: the pattern, and
+     the code compiled as it was.
    - RD_HEARING and RD_HEAR_SIDE(w, n): while RD_HEARING, each face
      dr_poly is given, its n corners back in the world (int32_t [n][3],
      Q12 m), for a check of what stands where. Default none.
@@ -75,6 +83,9 @@
 #endif
 #ifndef RD_PLAIN
 #define RD_PLAIN 0
+#endif
+#ifndef RD_CLEAN
+#define RD_CLEAN 0
 #endif
 #ifndef RD_OWN_GIVEN
 #define RD_OWN_GIVEN 0xffffffffu
