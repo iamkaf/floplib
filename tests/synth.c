@@ -1,7 +1,8 @@
 /* tests/synth.c: the synthesizer (sound/synth.c) on the section that
    pack/tunes.py made of tests/tunes/tunes.txt (tests/synth makes it):
-   it loads, plays the first piece 20 s, fades into the second over 2 s
-   and on 8 s more, and prints a hash of the samples, its state's hash,
+   it loads, plays the first piece 20 s, its layer 1 heard from 5 s to
+   12 s (eased in and out over 1 s), fades into the second over 2 s and
+   on 8 s more, and prints a hash of the samples, its state's hash,
    the loudest sample and whether any sounded; gcc and clang must print
    the same. With an argument, the samples go to that file too, a WAV. */
 #include <stdio.h>
@@ -20,6 +21,7 @@ int main(int argc, char **argv)
     uint32_t h = 0x811c9dc5u, frames = 0;
     int top = 0;
 
+    static int32_t loud[30];           /* each second's loudest sample */
     if (!n || sy_load(sec, (uint32_t)n))
         return fprintf(stderr, "tests/synth: the section is refused\n"), 1;
     if (sy_pieces() != 2 || sy_find("two") != 1 || sy_find("three") != -1)
@@ -31,12 +33,15 @@ int main(int argc, char **argv)
     for (int t = 0; t < 30 * FLOP_HZ; t++) {
         if (t == 20 * FLOP_HZ)
             sy_play(1, 2 * FLOP_HZ);
+        if (t == 5 * FLOP_HZ || t == 12 * FLOP_HZ)
+            sy_layers(t == 5 * FLOP_HZ ? 2 : 0, FLOP_HZ);
         memset(mix, 0, sizeof mix);
         sy_render(mix, FLOP_SAMPLES);
         for (int i = 0; i < FLOP_SAMPLES * 2; i++) {
             int32_t v = mix[i] > 32767 ? 32767 : mix[i] < -32768 ? -32768 : mix[i];
             int16_t o = (int16_t)v;
             top = abs(v) > top ? abs(v) : top;
+            loud[t / FLOP_HZ] = abs(v) > loud[t / FLOP_HZ] ? abs(v) : loud[t / FLOP_HZ];
             h = (h ^ (uint16_t)o) * 0x01000193u;
             if (w)
                 fwrite(&o, 2, 1, w);
@@ -50,5 +55,7 @@ int main(int argc, char **argv)
         fclose(w);
     }
     printf("%08x %08x top %d %s\n", h, sy_hash(), top, top > 1000 ? "sounds" : "silent");
+    if (!(loud[8] > loud[3] && loud[16] < loud[8]))   /* the layer heard while asked for, and not after */
+        return fprintf(stderr, "tests/synth: layer 1 is not heard while asked for (%d, %d, %d)\n", loud[3], loud[8], loud[16]), 1;
     return top > 1000 ? 0 : 1;
 }

@@ -28,7 +28,10 @@ The text, '#' a comment, a word=value list after each keyword:
         wet        how much of it is heard (default 0.25)
         damp       the low-pass in its loop (default 3000 Hz)
 
-    channel INSTRUMENT gain=G pan=P
+    channel INSTRUMENT gain=G pan=P layer=L
+        layer      0 (the default) always heard; 1 to 7 heard as the game
+                   says (sound/synth.h's sy_layers): a piece's calm and its
+                   fight as one, in step
         then its steps, on the lines after it, a word a step: a note (c4,
         f#3, bb5; c4 is MIDI's 60), '-' the note before held on, '.' a
         rest; '|' is a bar line and counts for nothing. A line ending in
@@ -155,8 +158,13 @@ def read(path, rate):
                 if not pieces or not rest or rest[0] not in names:
                     die(f"{where}: channel INSTRUMENT, after a piece, of an instrument above")
                 w = words(rest[1:], where)
+                for k in w:
+                    if k not in ("gain", "pan", "layer"):
+                        die(f"{where}: no {k}")
+                if not 0 <= int(w.get("layer", 0)) <= 7:
+                    die(f"{where}: layer is 0 to 7")
                 chan = [names.index(rest[0]), max(-127, min(127, int(round(float(w.get("pan", 0)) * 127)))),
-                        q(float(w.get("gain", 1)), 12, 65535), []]
+                        q(float(w.get("gain", 1)), 12, 65535), int(w.get("layer", 0)), []]
                 pieces[-1][2].append(chan)
             else:
                 if chan is None:
@@ -165,7 +173,7 @@ def read(path, rate):
                 if re.fullmatch(r"x\d+", line[-1]):
                     times, line = int(line[-1][1:]), line[:-1]
                 steps = [0 if t == "-" else 1 if t == "." else note(t, where) for t in line if t != "|"]
-                chan[3] += steps * times
+                chan[4] += steps * times
     if len(insts) > INSTRUMENTS or len(pieces) > PIECES:
         die(f"{path}: at most {INSTRUMENTS} instruments and {PIECES} pieces")
     return insts, pieces
@@ -183,10 +191,10 @@ def pack(a):
         if not chans or len(chans) > CHANNELS:
             die(f"{a.tunes}: piece {name} has 1 to {CHANNELS} channels")
         out += name.encode() + b"\0" + head + struct.pack("<B", len(chans))
-        for inst, pan, gain, steps in chans:
+        for inst, pan, gain, layer, steps in chans:
             if not steps or len(steps) > 65535:
                 die(f"{a.tunes}: a channel of {name} has 1 to 65535 steps")
-            out += struct.pack("<BbHH", inst, pan, gain, len(steps)) + bytes(steps)
+            out += struct.pack("<BbHBBH", inst, pan, gain, layer, 0, len(steps)) + bytes(steps)
     return [("TUNE", out)]
 
 

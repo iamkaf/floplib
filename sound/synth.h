@@ -9,7 +9,10 @@
    low-pass that may open with the envelope, for a pluck. Each channel has
    two voices, so a note rings on as the next one begins, and the piece
    has an echo, a delay between the two sides that feeds back into itself
-   through a low-pass, for its room.
+   through a low-pass, for its room. A channel may be one of a piece's
+   layers (1 to 7; 0, the default, always plays): the game says which
+   layers are heard, and each eases in or out while every channel keeps
+   its place, so a mission's calm and its fight are one piece in step.
 
    The pieces and the instruments come from the data file's section that
    pack/tunes.py makes from a text the game writes (its docstring says
@@ -37,6 +40,9 @@ void sy_reset(void);                   /* silence: nothing playing, the echo emp
 void sy_play(int n, int ticks);
 int  sy_playing(void);                 /* the piece playing or about to, or -1 */
 void sy_level(int q12, int ticks);     /* the whole music's level, 4096 as the data has it, eased over ticks */
+/* The layers heard: bit n for layer n (layer 0 is always), each eased in
+   or out over ticks; a piece begins with the layers asked for at once. */
+void sy_layers(uint32_t mask, int ticks);
 /* FLOP_SAMPLES-sized or any n: n stereo frames added into lr (left, right, ...) */
 void sy_render(int32_t *lr, int n);
 uint32_t sy_hash(void);

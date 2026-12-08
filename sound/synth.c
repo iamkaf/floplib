@@ -29,6 +29,7 @@
                              low-pass in its loop
        u8  channels, each:
          u8 instrument, i8 pan (-127 left .. 127 right), u16 gain (Q12)
+         u8 layer (0 always heard, 1 .. 7 as sy_layers says), u8 0
          u16 steps, then a byte each: 0 the note before held on, 1 a
          rest (let go), else MIDI's note + 2 */
 
@@ -43,7 +44,7 @@ struct inst {
     uint16_t gain, lo, hi, vib;
     uint32_t attack, decay, sustain, release, ratio, index, detune, vrate;
 };
-struct chan { uint8_t inst; int8_t pan; uint16_t gain, steps; const uint8_t *step; };
+struct chan { uint8_t inst, layer; int8_t pan; uint16_t gain, steps; const uint8_t *step; };
 struct piece {
     const char *name;
     uint32_t step;
@@ -69,6 +70,9 @@ static struct {                        /* the state: hashed, and new with sy_res
     uint32_t at;                       /* samples into the step */
     int32_t fade, fade_by;             /* the piece's own level, Q24, and its fall a sample while another waits */
     int32_t level, aim, level_by;      /* the whole music's level, Q24, its aim and its step a sample */
+    int32_t lay[SY_CHANNELS];          /* each channel's layer's level, Q24 */
+    int32_t lay_by;                    /* their step a sample */
+    uint32_t mask;                     /* the layers heard */
     uint32_t seed;
     int32_t dl, dr;                    /* the echo's low-passes */
     uint16_t w;                        /* where the echo writes */
@@ -132,9 +136,10 @@ int sy_load(const uint8_t *p, uint32_t n)
         for (int c = 0; !bad && c < q->nchan; c++) {
             struct chan *h = q->chan + c;
             h->inst = (uint8_t)take(1), h->pan = (int8_t)take(1), h->gain = (uint16_t)take(2);
+            h->layer = (uint8_t)take(1), take(1);
             h->steps = (uint16_t)take(2);
             h->step = rp;
-            if (h->inst >= ninst || !h->steps || rend - rp < h->steps)
+            if (h->inst >= ninst || h->layer > 7 || !h->steps || rend - rp < h->steps)
                 bad = 1;
             else
                 rp += h->steps;
@@ -169,6 +174,13 @@ void sy_reset(void)
     s.now = s.next = s.room = -1;
     s.level = s.aim = 1 << 24;
     s.seed = 0x9e3779b9u;
+    s.mask = 1, s.lay_by = 1 << 24;
+}
+
+void sy_layers(uint32_t mask, int ticks)
+{
+    s.mask = mask | 1;
+    s.lay_by = ticks > 0 ? (1 << 24) / (ticks * FLOP_SAMPLES) + 1 : 1 << 24;
 }
 
 int sy_playing(void) { return s.next; }
@@ -221,6 +233,8 @@ static void start(int n)
         s.pos[c] = 0;
     }
     s.now = (int16_t)n, s.at = 0, s.fade = 1 << 24;
+    for (int c = 0; n >= 0 && c < piece[n].nchan; c++)
+        s.lay[c] = s.mask >> piece[n].chan[c].layer & 1 ? 1 << 24 : 0;
     if (n >= 0)
         s.room = (int16_t)n, steps(piece + n);
 }
@@ -312,9 +326,14 @@ void sy_render(int32_t *lr, int n)
             const struct chan *h = q->chan + c;
             const struct inst *t = inst + h->inst;
             int32_t o = 0;
+            int32_t want = s.mask >> h->layer & 1 ? 1 << 24 : 0;
             for (int k = 0; k < 2; k++)
                 o += sound(&s.v[c][k], t);
+            if (s.lay[c] != want)      /* its layer easing in or out */
+                s.lay[c] = s.lay[c] < want ? (s.lay[c] + s.lay_by > want ? want : s.lay[c] + s.lay_by)
+                                           : (s.lay[c] - s.lay_by < want ? want : s.lay[c] - s.lay_by);
             o = (int32_t)((i64)o * t->gain * h->gain >> 24);
+            o = (int32_t)((i64)o * s.lay[c] >> 24);
             l += o * (128 - h->pan) >> 8, r += o * (128 + h->pan) >> 8;
         }
         {                              /* the piece's fade and the music's level */
