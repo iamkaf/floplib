@@ -1,0 +1,116 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  # Run by hand to try the builds; only a tag publishes.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  # floplib's two tools, each one C program with no library beyond C's:
+  # glb, a .glb into a model, and flop-pack, the data file's packer.
+  build:
+    name: Build ${{ matrix.name }}
+    needs: test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-24.04, exe: "" }
+          - { name: linux-arm64, os: ubuntu-24.04-arm, exe: "" }
+          - { name: macos-universal, os: macos-latest, exe: "" }
+          - { name: windows-x86_64, os: windows-latest, exe: .exe }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - if: runner.os == 'Windows'
+        uses: ./.github/actions/msvc
+      # Static against musl, where static glibc pulls in its stdio, locale
+      # and iconv.
+      - name: Build
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -f /var/lib/man-db/auto-update
+          sudo apt-get install -y --no-install-recommends musl-tools ||
+            { sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools; }
+          musl-gcc -O2 -static -s pack/pack.c pack/heddle.c -o flop-pack
+          musl-gcc -O2 -static -s tools/glb/glb.c -lm -o glb
+      - name: Build
+        if: runner.os == 'macOS'
+        run: |
+          cc -O2 -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 pack/pack.c pack/heddle.c -o flop-pack
+          cc -O2 -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 tools/glb/glb.c -lm -o glb
+      # PowerShell, since Git Bash's own link.exe would shadow MSVC's. /MT
+      # links the C runtime in, so no Visual C++ redistributable is needed.
+      - name: Build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cl /nologo /O2 /MT pack\pack.c pack\heddle.c /Fe:flop-pack.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cl /nologo /O2 /MT tools\glb\glb.c /Fe:glb.exe
+          exit $LASTEXITCODE
+      # The example's data file, its one maker (look.c) compiled by the
+      # system's compiler as flop-pack runs it (cl on Windows, by the MSVC
+      # environment above), and a model.
+      - name: Smoke test
+        run: |
+          (cd example && ../flop-pack${{ matrix.exe }} --into ../smoke -v)
+          test -s smoke/EXAMPLE.DAT && test -s smoke/EXAMPLE.DAT.parts && test -s smoke/EXAMPLE.DAT.index
+          ./glb${{ matrix.exe }} tests/models/car.glb smoke/car.flm
+          test -s smoke/car.flm
+      - name: Package
+        run: |
+          dir="floplib-${GITHUB_REF_NAME}-${{ matrix.name }}"
+          mkdir "$dir"
+          cp flop-pack${{ matrix.exe }} glb${{ matrix.exe }} LICENSE README.md "$dir"/
+          if [ "${{ runner.os }}" = Windows ]; then 7z a -tzip "$dir.zip" "$dir"; else tar czf "$dir.tar.gz" "$dir"; fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            floplib-*.tar.gz
+            floplib-*.zip
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      # The change log is every commit since the previous tag.
+      - name: Write the change log
+        run: |
+          previous=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          {
+            echo "## Changes"
+            echo
+            git log --reverse --format='- %s (%h)' "${previous:+$previous..}$GITHUB_REF_NAME"
+            if [ -n "$previous" ]; then
+              echo
+              echo "**Full diff**: https://github.com/$GITHUB_REPOSITORY/compare/$previous...$GITHUB_REF_NAME"
+            fi
+          } > notes.md
+          cat notes.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist && sha256sum floplib-* > SHA256SUMS && cd ..
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md dist/*
