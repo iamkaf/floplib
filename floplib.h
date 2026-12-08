@@ -1,0 +1,321 @@
+/* floplib.h: the whole contract between a game's core and a shell.
+
+   One call to fl_tick gives one picture and one slice of sound. The core has
+   no clock, no threads, no allocation and no OS calls; the shell owns the
+   window, the pacing, the buffers, the sound device, the keyboard, the
+   mouse and the pads, and gives the core what the devices did, as they did
+   it: which keys are down, what was typed, the pointer, the wheel and each
+   pad. What a key or a button does is the core's.
+
+   The game's choices come from its manifest (manifest.h), which the shells
+   and the core include before this header: the picture's size, ticks a
+   second, the sound's rate and channels, and, optionally, the pointer's
+   size and a save slot's size. Each is a whole number:
+
+     GAME_W, GAME_H      the picture, in pixels
+     GAME_HZ             ticks a second
+     GAME_RATE           sample frames a second; GAME_RATE % GAME_HZ == 0
+     GAME_CHANNELS       1 mono, 2 stereo
+     GAME_POINTER_W, _H  the core's pointer, at most 32 each (16 by 16 if unset)
+     GAME_SLOT           bytes in each of the save's two slots (16384 if unset)
+
+   and, as strings, the names the shells use: GAME_NAME (the window's
+   title, the messages, the folder a save falls back to on Windows),
+   GAME_ID (the window's class, the folder under ~/.local/share), GAME_DATA
+   (the data file, beside the executables), GAME_SAVE (the save beside it:
+   GAME_DATA's name with .SAV), GAME_LINUX and GAME_WINDOWS (the
+   executables' names), GAME_ENV (the prefix of the variables a shell
+   reads: GAME_ENV "_READ_RATE").
+
+   The rules:
+   - Read the whole of the data file, from the directory the executable is
+     in, and pass it to fl_load once, before fl_init. The core keeps what it
+     needs, so the file's bytes may be freed afterwards. fl_load returns
+     non-zero if the data is missing or damaged; the core should then still
+     run and draw an unmistakable error picture, so a shell needs no
+     message of its own.
+   - Call fl_init once before the first tick. Calling it again resets the
+     core to exactly the state of a fresh start, so a harness can replay. It
+     keeps the loaded data.
+   - Call fl_tick FL_HZ times a second. Each call writes every one of the
+     FL_W * FL_H pixels and every one of the FL_SAMPLES * FL_CHANNELS
+     samples; the shell never needs to clear either buffer. Neither pointer
+     is ever NULL.
+   - pixels: 0x00RRGGBB, row 0 at the top, rows packed with no padding. The
+     shell scales the picture to its window, by whole numbers, centred.
+   - audio: signed 16-bit samples at FL_RATE, FL_CHANNELS of them a frame,
+     interleaved left then right. The shell queues them to its device.
+   - fl_tick returns non-zero when the core wants to quit. The shell also
+     quits when its window closes, saving as fl_save says.
+   - fl_hash hashes the game's state after the last tick, for a harness.
+   - Determinism: the same fl_init and the same sequence of inputs give the
+     same pixels, samples and hash from every compiler and system the game
+     is built for: gcc for Linux and clang for Windows. The core therefore
+     uses no floating point it has not proved bit-exact, reads no clock and
+     keeps no state outside what fl_init resets.
+   - The core defines memset, memcpy, memmove and memcmp itself
+     (base/rt.c), because compilers emit calls to them; every other symbol
+     it needs is inside the core. */
+
+#ifndef FLOPLIB_H
+#define FLOPLIB_H
+
+#include <stdint.h>            /* a freestanding header; the only include */
+
+#if !defined GAME_W || !defined GAME_H || !defined GAME_HZ || !defined GAME_RATE || !defined GAME_CHANNELS
+#error "include the game's manifest.h, which defines GAME_W, GAME_H, GAME_HZ, GAME_RATE and GAME_CHANNELS, before floplib.h"
+#endif
+
+#define FL_W        GAME_W
+#define FL_H        GAME_H
+#define FL_HZ       GAME_HZ
+#define FL_RATE     GAME_RATE
+#define FL_CHANNELS GAME_CHANNELS
+#define FL_SAMPLES  (FL_RATE / FL_HZ)  /* sample frames a tick */
+#ifdef GAME_POINTER_W
+#define FL_POINTER_W GAME_POINTER_W
+#define FL_POINTER_H GAME_POINTER_H
+#else
+#define FL_POINTER_W 16
+#define FL_POINTER_H 16
+#endif
+#ifdef GAME_SLOT
+#define FL_SLOT GAME_SLOT
+#else
+#define FL_SLOT 16384
+#endif
+
+_Static_assert(FL_RATE % FL_HZ == 0, "a tick must hold a whole number of sample frames");
+_Static_assert(FL_CHANNELS == 1 || FL_CHANNELS == 2, "the sound is mono or stereo");
+_Static_assert(FL_POINTER_W <= 32 && FL_POINTER_H <= 32, "the pointer is 32 by 32 at most");
+
+/* ---- input: the devices as they are ---- */
+
+/* The keyboard, by key, wherever the layout puts its letters: a key is its
+   place, numbered as USB HID's keyboard page numbers it (its usage, 4 for
+   the key where QWERTY has A). Bit k of fl_input.keys (keys[k / 8] >>
+   (k % 8) & 1, or fl_key) is set while key k is down during the tick, and
+   for one tick after a press too short to span one. Autorepeat sets
+   nothing more. The names below are the ones a game is likeliest to want;
+   every other usage under 256 works the same. */
+#define FL_KEY_A         4     /* FL_KEY_A + n: the nth letter, to Z at 29 */
+#define FL_KEY_LETTER(c) (FL_KEY_A + (c) - 'A')
+#define FL_KEY_1         30    /* 1 to 9 at 30 to 38, then 0 */
+#define FL_KEY_0         39
+#define FL_KEY_ENTER     40
+#define FL_KEY_ESCAPE    41
+#define FL_KEY_BACKSPACE 42
+#define FL_KEY_TAB       43
+#define FL_KEY_SPACE     44
+#define FL_KEY_MINUS     45
+#define FL_KEY_EQUAL     46
+#define FL_KEY_CAPS      57
+#define FL_KEY_F(n)      (57 + (n))  /* F1 to F12, 58 to 69 */
+#define FL_KEY_INSERT    73
+#define FL_KEY_HOME      74
+#define FL_KEY_PAGEUP    75
+#define FL_KEY_DELETE    76
+#define FL_KEY_END       77
+#define FL_KEY_PAGEDOWN  78
+#define FL_KEY_RIGHT     79
+#define FL_KEY_LEFT      80
+#define FL_KEY_DOWN      81
+#define FL_KEY_UP        82
+#define FL_KEY_KP_ENTER  88
+#define FL_KEY_KP(n)     ((n) ? 88 + (n) : 98)   /* the keypad's 0 to 9 */
+#define FL_KEY_LCTRL     224
+#define FL_KEY_LSHIFT    225
+#define FL_KEY_LALT      226
+#define FL_KEY_LSUPER    227
+#define FL_KEY_RCTRL     228
+#define FL_KEY_RSHIFT    229
+#define FL_KEY_RALT      230   /* AltGr, where the layout has one */
+#define FL_KEY_RSUPER    231
+
+/* What was typed since the last tick, by the keyboard's own layout, for
+   the few places a player writes words: printable characters of
+   Windows-1252, 8 for Backspace, 10 for Enter and 27 for Escape, in the
+   order typed, autorepeat included; more than FL_TYPED in one tick are
+   dropped. A key pressed with Alt (not AltGr) types nothing. A key that
+   types is also in keys as ever. */
+#define FL_TYPED 15
+
+/* The mouse: bits of fl_input.mouse. The buttons are held, or pressed
+   since the last tick, while the core has the mouse: captured
+   (FL_WANT_MOUSE), or with its pointer (FL_WANT_POINTER). A click in a
+   window that captures the mouse is the shell's, and is not sent. */
+#define FL_MOUSE_LEFT   1u
+#define FL_MOUSE_RIGHT  2u
+#define FL_MOUSE_MIDDLE 4u
+#define FL_MOUSE_AT     8u     /* x and y are where the system's pointer is, in the picture's pixels: given
+                                  while the core wants a pointer (FL_WANT_POINTER) and the mouse is not
+                                  captured; held to the picture on its border, -1 off the window */
+#define FL_MOUSE_SHOWN  16u    /* with FL_MOUSE_AT: the system's pointer is shown, in fl_pointer's shape,
+                                  so the core draws none */
+
+/* A gamepad, as XInput's XINPUT_GAMEPAD has it, byte for byte. The face
+   buttons by place, whatever is printed on them: A the lowest, B the
+   right, X the left, Y the top. Sticks -32768 to 32767, +x right and +y
+   UP; triggers 0 to 255; no dead zone applied. Each shell reads up to
+   FL_PADS, each in the slot it took when it came, and sends zeros in a
+   slot with none. */
+#define FL_PAD_UP    0x0001u   /* the d-pad */
+#define FL_PAD_DOWN  0x0002u
+#define FL_PAD_LEFT  0x0004u
+#define FL_PAD_RIGHT 0x0008u
+#define FL_PAD_START 0x0010u
+#define FL_PAD_BACK  0x0020u   /* Back, View, Select, Share: the one left of the middle */
+#define FL_PAD_LS    0x0040u   /* the left stick, pressed */
+#define FL_PAD_RS    0x0080u
+#define FL_PAD_LB    0x0100u
+#define FL_PAD_RB    0x0200u
+#define FL_PAD_A     0x1000u
+#define FL_PAD_B     0x2000u
+#define FL_PAD_X     0x4000u
+#define FL_PAD_Y     0x8000u
+#define FL_PADS      4
+
+struct fl_pad {
+    uint16_t buttons;          /* FL_PAD_* held, or pressed since the last tick */
+    uint8_t  lt, rt;           /* the triggers */
+    int16_t  lx, ly, rx, ry;   /* the sticks */
+};
+
+struct fl_input {
+    uint8_t  keys[32];         /* bit k: the key of HID usage k is down */
+    uint8_t  mouse;            /* FL_MOUSE_* */
+    int8_t   wheel;            /* notches turned since the last tick, + away from the player */
+    uint8_t  pads;             /* bit n: a pad is in slot n */
+    uint8_t  ntyped;           /* characters in typed */
+    char     typed[FL_TYPED];
+    uint8_t  spare;            /* 0 */
+    int32_t  x, y;             /* FL_MOUSE_AT's */
+    int32_t  dx, dy;           /* the mouse's motion since the last tick while it is captured: +x right, +y down */
+    struct fl_pad pad[FL_PADS];
+};
+
+_Static_assert(sizeof(struct fl_pad) == 12 && sizeof(struct fl_input) == 116,
+               "struct fl_input crosses from one compiler to the other, laid out alike");
+
+static inline int fl_key(const struct fl_input *in, unsigned k)
+{
+    return in->keys[k >> 3 & 31] >> (k & 7) & 1;
+}
+
+/* ---- what the core asks of its shell ---- */
+
+/* fl_want, read after any tick: bits, and the window's size, times FL_W by
+   FL_H, in bits 8 to 15 (1 at least). Where the core draws its own
+   pointer, the shell sends where the system's is (FL_MOUSE_AT), and shows
+   it in fl_pointer's shape over the picture; where the core turns a view
+   by the mouse, the shell captures it, while the game is in front and the
+   pointer over the picture (fullscreen at once; in a window after a click
+   in it, or when the core's pointer gives way to it with the pointer over
+   the window), hides it, and sends its motion. Neither, and the system's
+   pointer is left alone. The shell lets the mouse go whenever its window
+   is not in front, and while it is not, calls no fl_tick: the game waits,
+   silent, as it was. fl_screen tells the core the largest whole scale of a
+   window that fits the screen (1 to 8), once, before fl_init. fl_icon
+   gives the game's icon at a side it has (64 or 32), or 0: side by side
+   pixels, row by row, each 0xAARRGGBB as four bytes, little-endian, at any
+   alignment. */
+#define FL_WANT_WINDOW  1u     /* a window, not the whole screen */
+#define FL_WANT_POINTER 2u     /* the core draws its pointer */
+#define FL_WANT_MOUSE   4u     /* the core turns a view by the mouse */
+
+/* fl_rumble(n), read after any tick: pad n's motors, the heavy one (the
+   left, low and slow) in bits 0 to 7, the light one (the right, quick) in
+   8 to 15, each 0 to 255; both 0, and the motors stop. A shell sets a
+   pad's motors whenever they change, stops them before its window goes
+   from the front or the game ends, and does nothing for a slot with no
+   pad, or a pad with no motors. */
+
+/* fl_pointer writes FL_POINTER_W by FL_POINTER_H pixels of the core's
+   pointer, row by row, each 0xAARRGGBB with alpha 0 or 255, its point the
+   top left pixel, at the picture's scale; and returns a number that changes
+   whenever the picture does. */
+
+/* The save: one file, GAME_SAVE, kept beside the data file, of two slots of
+   FL_SLOT bytes, 2 * FL_SLOT in all. The shell only moves its bytes; what
+   they mean is the core's.
+   - fl_keep, after fl_load and before fl_init: the whole file, for each
+     copy the shell finds (beside the game, then the player's own folder);
+     the core keeps the newest save it can read and offers it, and fl_init
+     forgets any save made since, as it is a fresh start. A short file can
+     still hold a complete first slot. The shell may then free the bytes.
+     It returns 1 when this copy holds the save the core now takes, -1 when
+     it holds a whole save this build refuses (another version's), 0
+     otherwise: a shell that continues one copy beside a refused other
+     writes where the continued one came from first, and never over the
+     refused one unasked.
+   - fl_save, after every tick, and once more as the program ends, with
+     `quitting` set: 0, nothing to write; -1 on quit if the latest
+     checkpoint could not fit (report failure and poll once with quitting
+     clear to flush an earlier, complete checkpoint); or slot k (1 or 2).
+     On a positive result, the FL_SLOT bytes at p go at (k - 1) * FL_SLOT
+     in the file, which is made, two slots of them both, if it is not
+     there. Write that slot alone: the other holds the save before, whole,
+     should this write be cut short.
+   - fl_saved: how the write went: 0 beside the game; 1 in the player's own
+     folder, as the disk refused it (write-protected, full); -1 nowhere.
+     The core should say so, on the picture. */
+
+int         fl_load(const void *data, uint32_t size);   /* 0, or non-zero if the data is damaged */
+int         fl_keep(const void *file, uint32_t size);   /* 1 taken, -1 refused, 0 neither */
+int         fl_save(void *p, int quitting);
+void        fl_saved(int where);
+void        fl_init(void);
+int         fl_tick(const struct fl_input *in, uint32_t *pixels, int16_t *audio);
+uint32_t    fl_want(void);
+void        fl_screen(uint32_t most);
+const void *fl_icon(uint32_t side);
+uint32_t    fl_pointer(uint32_t *px);
+uint32_t    fl_hash(void);
+uint32_t    fl_rumble(uint32_t pad);
+
+/* ---- a core loaded from the data file (base/image.c) ---- */
+
+/* A shell built with FL_IMAGE holds no core: the data file holds it once
+   for both shells, in its section CORE, and base/image.c, linked in its
+   place, loads it on the first fl_load and calls each function above
+   through the table at the image's first byte, in the order declared
+   above, the System V convention on both systems (so Windows runs the
+   very instructions gcc made for Linux). A game may put more entries after
+   these twelve, for its own harnesses. The shell gives image.c memory and
+   the end: */
+void *fl_core_alloc(uint32_t size);              /* size bytes of zeros, read and write, page-aligned; 0 if none */
+int   fl_core_protect(void *p, uint32_t size);   /* read and execute only; 0 when done */
+__attribute__((noreturn)) void fl_nocore(void);  /* no core to run: say so, and end */
+/* For a harness: the image from a data file of its own, before fl_load:
+   its table, or 0; *n, its entries. */
+void *const *fl_core_image(const void *file, uint32_t size, uint32_t *n);
+#define FL_CORE_ENTRIES 12
+
+/* ---- the dev build (FL_DEV) ---- */
+
+/* A shell built with FL_DEV has the core linked in, never ships, and
+   reads and writes no save. It gives the game's dev tools what only a shell can, and calls them at the
+   start, before each tick and at the end:
+   - fl_dev_begin, once after fl_init; then, before the first picture,
+     fl_dev_before and fl_tick at once and unseen while fl_dev_ahead says
+     1 (a session being re-entered);
+   - fl_dev_before, before each tick and outside its timing: the input the
+     tick will get, the picture as the last tick left it, which the tools
+     may put back as the game alone drew it, how long the last fl_tick
+     took and how many pictures the last whole second showed;
+   - fl_dev_end, as the program ends.
+   The shell's, for the tools: */
+void        fl_dev_begin(void);
+int         fl_dev_ahead(void);
+void        fl_dev_before(const struct fl_input *in, uint32_t *pixels, uint32_t ns, uint32_t fps);
+void        fl_dev_end(void);
+const char *fl_dev_env(const char *name);        /* an environment variable, as UTF-8, or 0 */
+const char *fl_dev_exe(void);                    /* the executable's directory, '/' at its end, as UTF-8 */
+uint32_t    fl_dev_read(const char *path, void *p, uint32_t cap);                  /* a file's bytes, at most cap: how many */
+int         fl_dev_write(const char *path, const void *p, uint32_t n, int append);   /* making its directories: 0, or -1 */
+uint64_t    fl_dev_wall(void);                   /* seconds since 1970, UTC */
+uint32_t    fl_dev_pid(void);
+const void *fl_dev_data(uint32_t *size);         /* the data file as fl_load last had it */
+void        fl_dev_reload(void);                 /* read the data file again, and fl_load it */
+
+#endif

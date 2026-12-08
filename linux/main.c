@@ -1,0 +1,1476 @@
+/* main.c: the Linux shell. A static x86-64 executable with no C library:
+   raw system calls, the X11 protocol by hand for the window and the input,
+   and the PulseAudio native protocol by hand for the sound.
+
+   The window: the core's picture goes up as one PutImage into a pixmap of
+   its size; RENDER scales it to the window with a nearest-neighbour transform,
+   so a frame costs 900 KB on the socket whatever the window size. A request
+   that long needs BIG-REQUESTS.
+
+   The screen: the window opens on the monitor the pointer is on
+   (XINERAMA), fullscreen as the window manager does it (_NET_WM_STATE),
+   or as a window of the size the core asks for (floplib.h's fl_want),
+   centred; Alt+Enter and F11 switch. Around the picture is the window's
+   own black.
+
+   The mouse: where the core turns the view by it, the pointer is grabbed,
+   confined to the window, and hidden with XFixes; motion is read as the
+   change in pointer position, and the pointer is warped back to the
+   window's centre after it moves. Under Xwayland a hidden cursor plus a
+   confining grab makes the server lock the Wayland pointer and feed
+   relative motion. Fullscreen it is grabbed at once; in a window, after
+   a click in it, or when the core's pointer gives way to the view with
+   the pointer over the window. Where the core wants its own pointer, the
+   grab goes and the window's cursor is the core's arrow (fl_pointer), at
+   the picture's scale, as a RENDER cursor: the server and the compositor
+   move it with the mouse, as fast as the desktop's, and the core, told
+   (FL_MOUSE_SHOWN), draws none; where the pointer is still goes to the core.
+   Where the core turns the view, the cursor is a blank one. Losing focus, or being unmapped, ungrabs, and the
+   game waits: no tick and no sound until it is in front again.
+
+   The end: the window closed (WM_DELETE_WINDOW), the X server gone, or
+   the program asked to end (SIGTERM, SIGHUP, SIGINT: a logout, a
+   shutdown, Ctrl+C) quits as the game's menu does, saving if at rest.
+
+   The keyboard: each key by its place (X's keycode, which is evdev's
+   number and 8), as floplib.h's HID usage (../base/keys.h); what it types
+   by the layout's keysyms, as Windows-1252.
+
+   The sound: one playback stream, s16le at FL_RATE, FL_CHANNELS of them,
+   written once a tick. The tick clock is the system clock, nudged by how far the stream's
+   fill is from its target so that the sound card's clock cannot drift the
+   buffer into gaps or delay. With no sound server, the game runs silent.
+   Sound never waits: a server that has not answered within two seconds is
+   given up, a tick that does not fit the socket is dropped, and a backlog
+   after the output stalled is flushed. */
+
+/* The game's manifest.h comes first, by the build's -include: its names,
+   its data's and its save's, and its picture's and sound's sizes. */
+#include "../floplib.h"
+#include "../base/keys.h"
+
+typedef unsigned char u8;
+typedef unsigned short u16;
+typedef unsigned int u32;
+typedef unsigned long u64;
+typedef long i64;
+
+/* ---- system calls ---- */
+
+/* Up to three arguments, which is all but sendto and recvfrom need: in
+   clock_nanosleep with TIMER_ABSTIME the fourth is never read. */
+static i64 sc(i64 n, i64 a, i64 b, i64 c)
+{
+    __asm__ volatile("syscall" : "+a"(n) : "D"(a), "S"(b), "d"(c) : "rcx", "r11", "memory");
+    return n;
+}
+
+/* sendto and recvfrom: flags, and no address. */
+static i64 io(i64 n, i64 fd, const void *p, i64 len, i64 flags)
+{
+    register i64 r10 __asm__("r10") = flags, r8 __asm__("r8") = 0;
+    __asm__ volatile("syscall" : "+a"(n) : "D"(fd), "S"(p), "d"(len), "r"(r10), "r"(r8)
+                     : "rcx", "r11", "memory");
+    return n;
+}
+
+#define SYS_read 0
+#define SYS_open 2
+#define SYS_close 3
+#define SYS_lseek 8
+#define SYS_mmap 9
+#define SYS_poll 7
+#define SYS_readlink 89
+#define SYS_uname 63
+#define SYS_socket 41
+#define SYS_connect 42
+#define SYS_sendto 44
+#define SYS_recvfrom 45
+#define SYS_exit 231
+#define SYS_clock_gettime 228
+#define SYS_clock_nanosleep 230
+
+#define DONTWAIT 0x40
+#define NOSIGNAL 0x4000
+
+/* GCC's -Oz inlines the small helpers marked this into run(), which costs
+   bytes; measured. */
+#define NOINLINE __attribute__((noinline))
+
+#include "pad.c"                  /* the gamepads, by evdev */
+
+static int savefailed;
+static void warn_save(void);
+static void keep(int quitting);   /* the save, below */
+#ifdef FL_DEV
+static int started;               /* fl_dev_begin has been called */
+NOINLINE static void quit(int code)
+{
+    keep(1);
+    if (savefailed) warn_save(), code = 1;
+    if (started) started = 0, fl_dev_end();   /* what the tools keep, written out */
+    sc(SYS_exit, code, 0, 0);
+    for (;;) {}
+}
+#else
+NOINLINE static void quit(int code) { keep(1); if (savefailed) warn_save(), code = 1; sc(SYS_exit, code, 0, 0); for (;;) {} }
+#endif
+
+/* Asked to end from outside: SIGTERM, as a logout or a shutdown sends to
+   every program of the session before it kills what is left, SIGHUP, as
+   the terminal or the session goes, and SIGINT, Ctrl+C in a terminal. The
+   game quits at its next tick as from its menu, saving if at rest, where
+   before it died with nothing saved. */
+static volatile int asked;
+static void ask_end(int s) { (void)s; asked = 1; }
+void fl_restore(void);           /* the kernel returns from ask_end through it: rt_sigreturn */
+__asm__(".pushsection .text.fl_restore,\"ax\"\nfl_restore:\nmov $15, %eax\nsyscall\n.popsection");
+
+static void die(void)
+{
+    static const char m[] = GAME_ID ": no usable X server\n";
+    sc(1, 2, (i64)m, sizeof m - 1);
+    quit(1);
+}
+
+static char **env;
+
+static char *env_get(const char *k)
+{
+    for (char **e = env; *e; e++) {
+        char *v = *e;
+        const char *p = k;
+        while (*p && *p == *v) p++, v++;
+        if (!*p && *v == '=') return v + 1;
+    }
+    return 0;
+}
+
+static char *cat(char *d, const char *s)
+{
+    while ((*d = *s++)) d++;
+    return d;
+}
+
+/* Return the terminating nul, or null if the two parts do not fit. */
+static char *path_join(char *out, int cap, const char *a, const char *b)
+{
+    int n = 0;
+    while (*a && n < cap) out[n++] = *a++;
+    while (*b && n < cap) out[n++] = *b++;
+    if (n == cap) { *out = 0; return 0; }
+    out[n] = 0;
+    return out + n;
+}
+
+/* The one path buffer, inside the address that dial connects to. */
+static struct { u16 family; char path[108]; } sa;
+
+/* sa.path = a then b, or 0 when that does not fit. */
+static char *join(const char *a, const char *b)
+{
+    char *d = sa.path, *e = d + sizeof sa.path;
+    while (*a) {
+        *d++ = *a++;
+        if (d == e) return 0;
+    }
+    while ((*d = *b++))
+        if (++d == e) return 0;
+    return sa.path;
+}
+
+/* Connect a stream socket to sa.path, given join's result; -1 on failure.
+   A path that begins '@' is an abstract name: the '@' a zero, its length
+   without one at the end. flags may add NONBLOCK, under which a Unix
+   socket's connect fails at once rather than wait for room in the
+   server's queue. */
+#define NONBLOCK 0x800
+NOINLINE static int dial(const char *joined, int flags)
+{
+    int fd = sc(SYS_socket, 1, 1 | 0x80000 /* CLOEXEC */ | flags, 0), n = 1;
+    sa.family = 1;                /* AF_UNIX */
+    if (joined) {
+        while (joined[n]) n++;
+        if (*joined == '@') sa.path[0] = 0;
+        else n++;
+    }
+    if (!joined || sc(SYS_connect, fd, (i64)&sa, 2 + n) < 0) {
+        if (fd >= 0) sc(SYS_close, fd, 0, 0);
+        return -1;
+    }
+    return fd;
+}
+
+/* Read a whole small file into buf; returns the byte count, or <= 0. A null
+   path fails to open. */
+NOINLINE static int slurp(const char *path, void *buf, int cap)
+{
+    int fd = sc(SYS_open, (i64)path, 0, 0), n = 0, r;
+    if (fd < 0) return 0;
+    while (n < cap && (r = sc(SYS_read, fd, (i64)buf + n, cap - n)) > 0) n += r;
+    sc(SYS_close, fd, 0, 0);
+    return n;
+}
+
+/* n bytes of zeros, read and write, private, anonymous; 0 if none. */
+static i64 anon(i64 n)
+{
+    register i64 r10 __asm__("r10") = 0x22, r8 __asm__("r8") = -1, r9 __asm__("r9") = 0;
+    i64 p = SYS_mmap;
+    __asm__ volatile("syscall" : "+a"(p) : "D"(0), "S"(n), "d"(3), "r"(r10), "r"(r8), "r"(r9)
+                     : "rcx", "r11", "memory");
+    return (u64)p > (u64)-4096 ? 0 : p;
+}
+
+#ifdef FL_IMAGE
+/* The core's image (../base/image.c, in the core's place): its memory,
+   its code made read and execute only, and the end when the data file has
+   no core to give. */
+void *fl_core_alloc(u32 n) { return (void *)anon(n); }
+int fl_core_protect(void *p, u32 n) { return (int)sc(10 /* mprotect */, (i64)p, n, 5 /* read, execute */); }
+__attribute__((noreturn)) void fl_nocore(void)
+{
+    static const char m[] = GAME_ID ": " GAME_DATA ", beside " GAME_LINUX ", is missing or damaged,"
+                            " or the system will not run the game's code from it\n";
+    sc(1, 2, (i64)m, sizeof m - 1);
+    sc(SYS_exit, 1, 0, 0);
+    for (;;) {}
+}
+#endif
+
+NOINLINE static int put(int fd, const void *p, int n)
+{
+    while (n > 0) {
+        i64 r = io(SYS_sendto, fd, p, n, NOSIGNAL);
+        if (r <= 0) return -1;
+        p = (const u8 *)p + r;
+        n -= r;
+    }
+    return 0;
+}
+
+NOINLINE static u64 now(void)
+{
+    i64 t[2];
+    sc(SYS_clock_gettime, 1, (i64)t, 0);
+    return t[0] * 1000000000ul + t[1];
+}
+
+static u32 be(u32 x) { return __builtin_bswap32(x); }
+
+/* A big-endian word at any address: protocol bytes are not aligned. */
+static u32 ld(const u8 *p)
+{
+    u32 x;
+    __builtin_memcpy(&x, p, 4);
+    return be(x);
+}
+
+/* ---- X11 ---- */
+
+static int xfd;
+static u16 window_seq, frame_seq;
+static u16 seq;                   /* sequence number of the last request sent */
+static u8 rb[1 << 16];            /* replies during setup, events after */
+static u32 root, visual, wid, pix, gc, pic, wpic, render, xfixes, blank, state, full, closer;
+static u32 argb;                  /* RENDER's 32-bit format with alpha, for the arrow; 0 if none */
+
+/* ImageText8 uses the window GC to show the last failure even after a quit
+   request. If the display has already gone away, stderr still carries it. */
+static void warn_save(void)
+{
+    static const char msg[] = GAME_NAME " could not save your progress.";
+    struct { u32 op, window, context, xy; char text[sizeof msg - 1]; } q =
+        { 76 | (sizeof msg - 1) << 8 | (sizeof q / 4) << 16, wid, gc, 8 | 24 << 16, { 0 } };
+    __builtin_memcpy(q.text, msg, sizeof q.text);
+    sc(1, 2, (i64)msg, sizeof msg - 1);
+    u32 contrast[] = { 56 | 4 << 16, gc, 8 /* GCBackground */, 0xffffff };
+    if (gc && !put(xfd, contrast, sizeof contrast) && !put(xfd, &q, sizeof q)) {
+        i64 ts[2] = { 4, 0 };
+        sc(SYS_clock_nanosleep, 1, 0, (i64)ts);
+    }
+}
+
+/* Read n bytes from the X server into rb at p; a reply too long for rb is
+   refused. */
+static void get(u8 *p, u64 n)
+{
+    if (n > (u64)(rb + sizeof rb - p)) die();
+    while (n > 0) {
+        i64 r = sc(SYS_read, xfd, (i64)p, n);
+        if (r <= 0) die();
+        p += r;
+        n -= r;
+    }
+}
+
+static void xsend(const void *p, int n)
+{
+    seq++;
+    if (put(xfd, p, n)) quit(0);
+}
+
+/* Wait for the reply to the last request; events before it are dropped. */
+static u8 *xreply(void)
+{
+    do get(rb, 32); while (rb[0] > 1);
+    if (!rb[0]) die();
+    get(rb + 32, *(u32 *)(rb + 4) * 4ul);
+    return rb;
+}
+
+/* A request that names something, and its reply: QueryExtension (98) or
+   InternAtom (16). Names up to 27 bytes. */
+static u8 *named(int op, const char *name, int len)
+{
+    u32 q[9] = { op | (2 + (len + 3) / 4) << 16, len };
+    cat((char *)(q + 2), name);
+    xsend(q, 8 + (len + 3) / 4 * 4);
+    return xreply();
+}
+
+static u32 xext(const char *name, int len)
+{
+    if (!named(98, name, len)[8]) die();
+    return rb[9];
+}
+
+static u32 atom(const char *name, int len)
+{
+    return *(u32 *)(named(16, name, len) + 8);
+}
+
+/* The frame: PutImage header, in BIG-REQUESTS form, the pixels, then a
+   RENDER Composite. */
+static struct {
+    u32 put[7];
+    u32 px[FL_W * FL_H];
+    u32 comp[9];
+} fr;
+
+/* Picture state, set by the window size. */
+static u32 scale, cx, cy;
+static int ox, oy;                /* negative when the window is smaller */
+static int mx, my;                /* the monitor the window opened on */
+static int rpx, rpy;              /* the pointer on it at the start */
+static u32 mw, mh;
+static int redraw;                /* the window needs the picture again */
+
+static void resize(u32 w, u32 h)
+{
+    u32 s = w / FL_W < h / FL_H ? w / FL_W : h / FL_H;
+    if (s < 1) s = 1;
+    if (s > 8) s = 8;             /* the affine transform stays exact to 8x */
+    scale = s;
+    ox = ((int)w - FL_W * (int)s) / 2;
+    oy = ((int)h - FL_H * (int)s) / 2;
+    cx = w / 2;
+    cy = h / 2;
+    u32 k = (65536 + s / 2) / s;
+    u32 t[11] = { render | 28 << 8 | 11 << 16, pic, k, 0, 0, 0, k, 0, 0, 0, 65536 };
+    xsend(t, sizeof t);
+    fr.comp[0] = render | 8 << 8 | 9 << 16;
+    fr.comp[7] = (u16)ox | (u32)oy << 16;
+    fr.comp[8] = FL_W * s | FL_H * s << 16;
+    redraw = 1;
+}
+
+/* The core's arrow as the window's cursor (fl_pointer), at the picture's
+   scale: a pixmap of depth 32, its picture, a RENDER cursor made from it,
+   and the pixmap freed. Made again, under the other of its two ids, when
+   the arrow or the scale changes; 0 where RENDER has no format for it. */
+static u32 arrow, arrowkey;
+static struct {
+    u32 put[6];
+    u32 px[FL_POINTER_W * 8 * FL_POINTER_H * 8];
+} ar;
+
+static u32 pointer(void)
+{
+    static u32 shape[FL_POINTER_W * FL_POINTER_H];
+    u32 key = fl_pointer(shape) * 9 + scale, w = FL_POINTER_W * scale, h = FL_POINTER_H * scale;
+    if (!argb || key == arrowkey) return arrow;
+    u32 old = arrow, pm = blank + 5, g = blank + 6, p = blank + 7;
+    arrow = arrow == blank + 3 ? blank + 4 : blank + 3;
+    arrowkey = key;
+    for (u32 y = 0; y < h; y++)
+        for (u32 x = 0; x < w; x++) ar.px[y * w + x] = shape[y / scale * FL_POINTER_W + x / scale];
+    u32 cp[4] = { 53 | 32 << 8 | 4 << 16, pm, root, w | h << 16 };   /* CreatePixmap */
+    xsend(cp, sizeof cp);
+    u32 cg[4] = { 55 | 4 << 16, g, pm, 0 };                          /* CreateGC */
+    xsend(cg, sizeof cg);
+    ar.put[0] = 72 | 2 << 8 | (6 + w * h) << 16;                     /* PutImage, ZPixmap */
+    ar.put[1] = pm;
+    ar.put[2] = g;
+    ar.put[3] = w | h << 16;
+    ar.put[4] = 0;
+    ar.put[5] = 32 << 8;
+    xsend(&ar, (6 + w * h) * 4);
+    u32 c1[5] = { render | 4 << 8 | 5 << 16, p, pm, argb, 0 };      /* CreatePicture */
+    xsend(c1, sizeof c1);
+    u32 cc[4] = { render | 27 << 8 | 4 << 16, arrow, p, 0 };        /* CreateCursor, its point at 0, 0 */
+    xsend(cc, sizeof cc);
+    u32 f1[2] = { render | 7 << 8 | 2 << 16, p };                    /* FreePicture, FreeGC, FreePixmap */
+    xsend(f1, sizeof f1);
+    u32 f2[2] = { 60 | 2 << 16, g };
+    xsend(f2, sizeof f2);
+    u32 f3[2] = { 54 | 2 << 16, pm };
+    xsend(f3, sizeof f3);
+    if (old) {
+        u32 f4[2] = { 95 | 2 << 16, old };                           /* FreeCursor */
+        xsend(f4, sizeof f4);
+    }
+    return arrow;
+}
+
+/* Fullscreen, or a window of the size w asks for (fl_want), centred on
+   the monitor: the window manager's _NET_WM_STATE, by a client message. */
+static void screen(u32 w)
+{
+    u32 s = w >> 8 & 255, q[11] = { 25 | 11 << 16, root, 0x180000, 33 | 32 << 8, wid, state,
+                                    ~w & 1, full, 0, 1, 0 };
+    xsend(q, sizeof q);
+    if (w & 1) {
+        u32 c[7] = { 12 | 7 << 16, wid, 15, mx + ((int)mw - FL_W * (int)s) / 2,
+                     my + ((int)mh - FL_H * (int)s) / 2, FL_W * s, FL_H * s };
+        xsend(c, sizeof c);
+    }
+}
+
+/* A property of the window, in 32-bit units. */
+static void prop(u32 p, u32 type, u32 n, const void *d)
+{
+    u32 q[6] = { 18 | (6 + n) << 16, wid, p, type, 32, n };
+    xsend(q, sizeof q);
+    if (put(xfd, d, n * 4)) quit(0);
+}
+
+
+/* ---- input ---- */
+
+/* Each key by its place, as floplib.h's HID usage (../base/keys.h): X's
+   keycode is evdev's number and 8. */
+static u32 hid(int code) { return code >= 8 && code < 136 ? fl_hid[code - 8] : 0; }
+
+static u8 held[32];               /* bit k: the key of usage k is down */
+static u8 tapped[32];             /* the same bits, pressed since the last tick: a tap
+                                     inside one drain still reaches the core */
+static u32 buttons, btapped;      /* FL_MOUSE_LEFT, _RIGHT and _MIDDLE: down; pressed since the last tick */
+static int grabbed;
+static int front = 1, mapped = 1; /* focused, and not minimized: the game runs */
+static int inside, arm;           /* the pointer is over the window; a click asks for the grab */
+static int ax, ay, seen;          /* where the pointer is in the picture, ungrabbed, once seen */
+static int wheel;                 /* the wheel's notches not yet told, above 0 away from the player:
+                                     buttons 4 and 5 */
+static u32 want;                  /* fl_want after the last tick */
+static u16 warpseq;
+static int warping;
+static int lx, ly;                /* last pointer position seen */
+static struct fl_input in;
+static u16 keysym[256][2];        /* each keycode's, plain and with Shift: the layout's */
+
+#ifdef FL_DEV
+/* What the dev build's tools ask of a shell (floplib.h). */
+static void data(void);
+static const u8 *devdata;
+static int devndata;
+static char devpath[4096 + 256], exedir[4096 + 1];
+
+const char *fl_dev_env(const char *name) { return env_get(name); }
+uint32_t fl_dev_pid(void) { return (u32)sc(39 /* getpid */, 0, 0, 0); }
+const void *fl_dev_data(uint32_t *size) { *size = devndata; return devdata; }
+void fl_dev_reload(void) { data(); }
+
+uint64_t fl_dev_wall(void)
+{
+    i64 t[2];
+    sc(SYS_clock_gettime, 0, (i64)t, 0);
+    return t[0];
+}
+
+/* The directory, with its '/', that /proc/self/exe is in; "" with none. */
+const char *fl_dev_exe(void)
+{
+    i64 k = sc(SYS_readlink, (i64)"/proc/self/exe", (i64)exedir, 4096);
+    char *e = exedir + (k > 0 && k < 4096 ? k : 0);
+    while (e > exedir && e[-1] != '/') e--;
+    *e = 0;
+    return exedir;
+}
+
+uint32_t fl_dev_read(const char *path, void *p, uint32_t cap)
+{
+    return (u32)slurp(path, p, (int)(cap > 0x7fffffff ? 0x7fffffff : cap));
+}
+
+/* n bytes to path, making the directories on the way. */
+int fl_dev_write(const char *path, const void *p, uint32_t n, int append)
+{
+    i64 k;
+    if (!path_join(devpath, sizeof devpath, path, "")) return -1;
+    for (char *c = devpath + 1; *c; c++)
+        if (*c == '/') {
+            *c = 0;
+            sc(83, (i64)devpath, 0755, 0);  /* mkdir; it may be there already */
+            *c = '/';
+        }
+    int fd = sc(SYS_open, (i64)devpath, 1 | 0x40 | 0x80000 | (append ? 0x400 : 0x200), 0644);
+    if (fd < 0) return -1;
+    while (n > 0 && (k = sc(1, fd, (i64)p, n)) > 0) p = (const u8 *)p + k, n -= k;
+    sc(SYS_close, fd, 0, 0);
+    return n ? -1 : 0;
+}
+#endif
+
+static void ungrab(void)
+{
+    static const u32 q[] = { 27 | 2 << 16, 0 };
+    if (!grabbed) return;
+    xsend(q, 8);
+    u32 s[2] = { xfixes | 30 << 8 | 2 << 16, wid };
+    xsend(s, 8);
+    grabbed = 0;
+}
+
+static void warp(void)
+{
+    u32 q[6] = { 41 | 6 << 16, 0, wid, 0, 0, cx | cy << 16 };
+    xsend(q, sizeof q);
+    warpseq = seq;
+    warping = 1;
+}
+
+static void grab(void)
+{
+    u32 q[6] = { 26 | 6 << 16, wid, 0x4c | 1 << 16 | 1 << 24, wid, 0, 0 };
+    xsend(q, sizeof q);
+    u32 h[2] = { xfixes | 29 << 8 | 2 << 16, wid };
+    xsend(h, 8);
+    grabbed = 1;
+    arm = 0;
+    warp();
+}
+
+/* A key press as typed (floplib.h's typed): the state is the event's
+   modifiers, Shift 1, Lock 2 and Alt (Mod1) 8, with which nothing is
+   typed. Latin-1 keysyms are their own characters, which Windows-1252
+   shares. */
+static void type(int code, int state)
+{
+    u32 s = keysym[code & 255][state & 1];
+    if (state & 8) return;
+    if ((state & 2) && ((s >= 'a' && s <= 'z') || (s >= 0xe0 && s <= 0xfe && s != 0xf7))) s -= 32;
+    s = (s >= ' ' && s <= '~') || (s >= 0xa0 && s <= 0xff) ? s : s == 0xff08 ? 8
+        : s == 0xff0d || s == 0xff8d ? 10 : s == 0xff1b ? 27 : 0;
+    if (s && in.ntyped < sizeof in.typed) in.typed[in.ntyped++] = (char)s;
+}
+
+static int xhave;
+
+/* Where an event says the pointer is, in the picture's pixels, held to
+   it: kept as it was then, so that the window moving or changing size
+   under a still pointer is not taken for the mouse moving. */
+static void seen_xy(int x, int y)
+{
+    ax = (x - ox) / (int)scale, ay = (y - oy) / (int)scale;
+    ax = x < ox ? 0 : ax >= FL_W ? FL_W - 1 : ax;  /* on the border: its nearest pixel */
+    ay = y < oy ? 0 : ay >= FL_H ? FL_H - 1 : ay;
+    seen = 1;
+}
+
+static void seen_at(const u8 *e)
+{
+    seen_xy(*(short *)(e + 24), *(short *)(e + 26));
+}
+
+static void events(void)
+{
+    i64 r = io(SYS_recvfrom, xfd, rb + xhave, sizeof rb - xhave, DONTWAIT);
+    if (r == 0) quit(0);          /* the server closed us: the window is gone */
+    if (r > 0) xhave += r;
+    u8 *e = rb, *end = rb + (xhave & ~31);
+    for (; e < end; e += 32) {
+        int t = e[0] & 127;
+        if (window_seq && t != 11 && (short)(*(u16 *)(e + 2) - frame_seq) >= 4)
+            window_seq = 0;
+        u32 k = hid(e[1]), bit = 1u << (k & 7), m = e[1] == 1 ? FL_MOUSE_LEFT : e[1] == 3 ? FL_MOUSE_RIGHT
+                                                    : e[1] == 2 ? FL_MOUSE_MIDDLE : 0;
+        switch (t) {
+        case 0:
+            if (window_seq && (*(u16 *)(e + 2) == window_seq ||
+                (u16)(*(u16 *)(e + 2) - frame_seq) < 4)) die();
+            break;
+        case 1:                   /* the GrabPointer reply */
+            if (e[1]) grabbed = 1, ungrab();
+            break;
+        case 3:                   /* KeyRelease: never autorepeat's, with XKB's flag */
+            if (k) held[k >> 3] &= ~bit;
+            break;
+        case 2:                   /* KeyPress, autorepeat's too */
+            type(e[1], *(u16 *)(e + 28));
+            if (k) held[k >> 3] |= bit, tapped[k >> 3] |= bit;
+            break;
+        case 4:
+            seen_at(e);
+            wheel += (e[1] == 4) - (e[1] == 5);
+            if (grabbed || want & FL_WANT_POINTER)
+                buttons |= m, btapped |= m;
+            else if (e[1] == 1)
+                arm = 1;
+            break;
+        case 5:
+            buttons &= ~m;
+            break;
+        case 6:
+            if (grabbed) {
+                int x = *(short *)(e + 24), y = *(short *)(e + 26);
+                if (warping && (short)(*(u16 *)(e + 2) - warpseq) >= 0)
+                    lx = cx, ly = cy, warping = 0;
+                in.dx += x - lx;
+                in.dy += y - ly;
+                lx = x;
+                ly = y;
+                if (!warping && (x != (int)cx || y != (int)cy))
+                    warp();
+            } else
+                seen_at(e);
+            break;
+        case 7:                   /* EnterNotify and LeaveNotify, not a grab's */
+        case 8:
+            if (!e[30]) {
+                inside = t == 7;
+                seen_at(e);
+                if (!inside) ax = -1; /* off the window: the core draws no pointer */
+            }
+            break;
+        case 9:                   /* FocusIn and FocusOut, not the pointer's */
+        case 10:
+            if (e[1] > 4) break;
+            front = t == 9;
+            __builtin_memset(held, 0, sizeof held);
+            __builtin_memset(tapped, 0, sizeof tapped);
+            buttons = btapped = 0;
+            arm = wheel = 0;
+            pad_lost();
+            ungrab();
+            break;
+        case 12:                  /* Expose */
+            redraw = 1;
+            break;
+        case 33:                  /* ClientMessage: the window closed (WM_DELETE_WINDOW), so the game quits
+                                     as from its menu, saving; a window manager that cannot ask kills us */
+            if (*(u32 *)(e + 12) == closer) quit(0);
+            break;
+        case 18:                  /* UnmapNotify, MapNotify: minimized and back */
+        case 19:
+            mapped = t == 19;
+            break;
+        case 22:                  /* ConfigureNotify */
+            resize(*(u16 *)(e + 20), *(u16 *)(e + 22));
+            /* Fullscreen before the pointer has moved: where it was at
+               the start, on the monitor, so the game's is drawn there. */
+            if (!seen && *(u16 *)(e + 20) == mw && *(u16 *)(e + 22) == mh) seen_xy(rpx, rpy);
+            break;
+        }
+    }
+    xhave -= end - rb;
+    for (int i = 0; i < xhave; i++) rb[i] = end[i];
+}
+
+/* ---- sound ---- */
+
+#define TICK_BYTES (FL_SAMPLES * FL_CHANNELS * 2)
+#define TARGET (3 * TICK_BYTES)   /* the fill the clock steers towards: 50 ms */
+
+static int pfd = -1;
+static u32 chan = ~0u;
+static int fill;                  /* bytes in the server's buffer, last we heard */
+static u8 pb[4096];
+static u8 flush[44];              /* FLUSH_PLAYBACK_STREAM: the latency query, edited */
+static int phave;
+
+/* One write a tick: the samples, then a GET_PLAYBACK_LATENCY, whose reply
+   holds the stream's write and read indexes. */
+static struct {
+    u32 hdr[5];
+    int16_t s[FL_SAMPLES * FL_CHANNELS];
+    u8 q[44];
+} au;
+
+static const u8 pa_latency[44] = {
+    0, 0, 0, 24, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    'L', 0, 0, 0, 14,             /* GET_PLAYBACK_LATENCY */
+    'L', 0, 0, 0, 4,              /* tag 4 */
+    'L', 0, 0, 0, 0,              /* the channel, set once known */
+    'T', 0, 0, 0, 0, 0, 0, 0, 0,  /* a timeval the server only echoes */
+};
+
+static const u8 pa_auth[] = {
+    0, 0, 1, 20, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    'L', 0, 0, 0, 8,              /* AUTH */
+    'L', 0, 0, 0, 1,              /* tag 1 */
+    'L', 0, 0, 0, 8,              /* protocol version 8: the fewest fields */
+    'x', 0, 0, 1, 0,              /* the 256-byte cookie follows */
+};
+
+/* SET_CLIENT_NAME, which PipeWire needs before a stream, then the stream,
+   each named for the game: its name, a string, is 't' and its bytes to
+   their nul. */
+#define BE4(x) (u8)((x) >> 24), (u8)((x) >> 16 & 255), (u8)((x) >> 8 & 255), (u8)((x) & 255)
+#if FL_CHANNELS == 1
+#define PA_MAP 'm', 1, 0                              /* channel map: mono */
+#define PA_VOL 'v', 1, 0, 1, 0, 0                     /* full volume */
+#else
+#define PA_MAP 'm', 2, 1, 2                           /* channel map: left, right */
+#define PA_VOL 'v', 2, 0, 1, 0, 0, 0, 1, 0, 0         /* full volume, both */
+#endif
+#define PA_REST (43 + 5 * FL_CHANNELS)
+static const struct {
+    u8 h1[20], c1[11]; char n1[sizeof GAME_NAME];
+    u8 h2[20], c2[11]; char n2[sizeof GAME_NAME];
+    u8 rest[PA_REST];
+} pa_create = {
+    { BE4(11 + sizeof GAME_NAME), 255, 255, 255, 255 },
+    { 'L', 0, 0, 0, 9,            /* SET_CLIENT_NAME */
+      'L', 0, 0, 0, 3,            /* tag 3 */
+      't' }, GAME_NAME,
+    { BE4(11 + sizeof GAME_NAME + PA_REST), 255, 255, 255, 255 },
+    { 'L', 0, 0, 0, 3,            /* CREATE_PLAYBACK_STREAM */
+      'L', 0, 0, 0, 2,            /* tag 2 */
+      't' }, GAME_NAME,
+    { 'a', 3, FL_CHANNELS, BE4(FL_RATE),          /* s16le */
+      PA_MAP,
+      'L', 255, 255, 255, 255,    /* any sink */
+      'N',                        /* the default sink */
+      'L', 255, 255, 255, 255,    /* maxlength: the server's */
+      '0',                        /* not corked */
+      /* PipeWire's quantum is tlength - 2 * minreq: here one tick. */
+      'L', BE4(TARGET),           /* tlength */
+      'L', BE4(TARGET),           /* prebuf */
+      'L', BE4(TICK_BYTES),       /* minreq */
+      'L', 0, 0, 0, 0,            /* sync id */
+      PA_VOL },
+};
+
+_Static_assert(sizeof pa_create == 2 * (31 + sizeof GAME_NAME) + PA_REST, "the create packet's length");
+
+static void disconnect_sound(void)
+{
+    if (pfd >= 0) sc(SYS_close, pfd, 0, 0);
+    pfd = -1;
+    chan = ~0u;
+    phave = fill = 0;
+}
+
+/* Read what the sound server sent; parse whole packets. */
+static void pump(void)
+{
+    i64 r = io(SYS_recvfrom, pfd, pb + phave, sizeof pb - phave, DONTWAIT);
+    if (r == 0 || (r < 0 && r != -11)) {
+        disconnect_sound();
+        return;
+    }
+    if (r > 0) phave += r;
+    /* A packet: a 20-byte header whose first word is the length n, then n
+       bytes of tagged fields; the command at 1, the tag at 6. Nothing is
+       read before the bytes are known to be there. */
+    u8 *p = pb;
+    for (;;) {
+        if (p + 20 > pb + phave) break;
+        u32 n = ld(p);
+        if (n > sizeof pb - 20) { disconnect_sound(); return; }   /* never sent to us */
+        if (p + 20 + n > pb + phave) break;
+        u8 *m = p + 20;
+        if (n >= 10) {                         /* a command and a tag */
+            u32 cmd = ld(m + 1), tag = ld(m + 6);
+            if (cmd == 0) {                    /* ERROR */
+                disconnect_sound();
+                return;
+            } else if (cmd == 2 && n >= 65 && tag == 4)  /* the latency: write - read index */
+                fill = ld(m + 52) - ld(m + 61);
+            else if (cmd == 2 && n >= 15 && tag == 2)  /* the stream: its channel */
+                chan = ld(m + 11);
+        }
+        p += 20 + n;
+    }
+    phave -= p - pb;
+    for (int i = 0; i < phave; i++) pb[i] = p[i];
+}
+
+/* Send to the sound server without ever waiting: a packet that does not fit
+   is dropped whole, and any other failure closes the stream for a fresh start. */
+static void psend(const void *p, int n)
+{
+    i64 r = io(SYS_sendto, pfd, p, n, NOSIGNAL | DONTWAIT);
+    if (r != n && r != -11) disconnect_sound();
+}
+
+static void sound(void)
+{
+    char *x = env_get("XDG_RUNTIME_DIR"), *h = env_get("HOME");
+    static u8 cookie[256];
+    if (!x) return;
+    pfd = dial(join(x, "/pulse/native"), NONBLOCK);
+    if (pfd < 0) return;
+    if (h) slurp(join(h, "/.config/pulse/cookie"), cookie, sizeof cookie);
+    psend(pa_auth, sizeof pa_auth);
+    psend(cookie, sizeof cookie);
+    psend(&pa_create, sizeof pa_create);
+}
+static void stream_ready(void)
+{
+    __builtin_memset(au.s, 0, sizeof au.s);
+    au.hdr[0] = be(sizeof au.s);
+    au.hdr[1] = be(chan);
+    u32 c = be(chan);
+    for (int i = 0; i < 44; i++) au.q[i] = flush[i] = i - 31u < 4 ? ((u8 *)&c)[i - 31] : pa_latency[i];
+    flush[3] = 15;                /* the length: no timeval */
+    flush[24] = 42;               /* FLUSH_PLAYBACK_STREAM */
+    flush[29] = 5;                /* tag 5 */
+    /* PipeWire starts at once, whatever prebuf says: lead with two ticks of
+       silence, so the first quantum finds the target fill. */
+    psend(&au, 20 + sizeof au.s);
+    psend(&au, 20 + sizeof au.s);
+}
+
+/* ---- the data file ---- */
+
+int fl_card(const u8 *f, u32 n, u32 size, u32 *px);   /* ../base/card.c */
+
+static char savepath[2][4096 + 64];   /* the save beside the game, and in the player's own folder */
+_Static_assert(sizeof "/.local/share/" GAME_ID "/" GAME_SAVE <= 64 && 19 + sizeof GAME_SAVE <= 64,
+               "manifest.h's GAME_ID and GAME_SAVE must fit savepath");
+static u8 saveslot[FL_SLOT];
+static int savewhere, begun;      /* the first place tried; the game has begun */
+static i64 writer;                /* the process writing the save, or 0 */
+
+/* The data file, read in pieces, so the window can show the card
+   (fl_card, ../base/card.c) from the file's first section while the rest
+   comes off the disk: a full floppy takes about a minute. The size is
+   asked first, and the bytes then read in order (a floppy is read
+   straight through). GAME_ENV "_READ_RATE", bytes a second, reads no
+   faster than that, as a floppy would: for checks and clips, which have
+   none (a floppy drive reads about 25,600). */
+#define PIECE 4096
+static struct { i64 fd, n, size, p; u64 t0, rate; int open; } rd;
+static int loaded;                /* the first data file is read and given to the core */
+
+/* One piece more: 1, or 0 when the file is all read or will read no more. */
+static int more(void)
+{
+    i64 r = rd.p && rd.n < rd.size ? sc(SYS_read, rd.fd, rd.p + rd.n, rd.size - rd.n < PIECE ? rd.size - rd.n : PIECE) : 0;
+    if (r == -4) return 1;        /* EINTR: again */
+    if (r <= 0) return 0;
+    rd.n += r;
+    if (rd.rate) {
+        u64 due = rd.t0 + (u64)rd.n * 1000000000ul / rd.rate;
+        i64 ts[2] = { due / 1000000000, due % 1000000000 };
+        while (sc(SYS_clock_nanosleep, 1, 1, (i64)ts) == -4) {}
+    }
+    return 1;
+}
+
+/* The picture as it stands, now. */
+static void show(void)
+{
+    seq++;                        /* two requests in one write */
+    xsend(&fr, sizeof fr);
+    redraw = 0;
+}
+
+/* The data file, from the directory this executable is in: the kernel's own
+   absolute path for it, with symlinks resolved, so the path it was started
+   by does not matter, and nothing is parsed (spaces are ordinary bytes).
+   With no /proc, or a path too long for it, the path it was started by
+   instead, as the kernel passed it at start-up (AT_EXECFN): absolute, or
+   relative to the directory we started in, which nothing changes. That is
+   at most PATH_MAX less its nul, and the 19 bytes of "/dev/fd/N/" that
+   execveat can put in front. With neither, nothing is read. Opened, and
+   read until the card is (or until it is known there is none), before
+   the window: the window opens on the card. */
+static char datapath[4096 + 19 + 16];
+_Static_assert(sizeof GAME_DATA <= 16, "manifest.h's GAME_DATA must fit datapath");
+static i64 pathn;
+static void data_open(void)
+{
+    i64 n = sc(SYS_readlink, (i64)"/proc/self/exe", (i64)datapath, 4096);
+    if (n <= 0 || n >= 4096) {
+        i64 *a = (i64 *)env;
+        while (*a++) {}           /* past the environment to the aux vector */
+        while (*a && *a != 31) a += 2;        /* AT_EXECFN, or AT_NULL's 0 */
+        n = a[1] ? cat(datapath, (char *)a[1]) - datapath : 0;
+    }
+    char *e = datapath + n, *r = env_get(GAME_ENV "_READ_RATE");
+    while (e > datapath && e[-1] != '/') e--;
+    cat(e, GAME_DATA);
+    pathn = n;
+    rd.n = rd.size = rd.p = rd.rate = 0;
+    rd.fd = n ? sc(SYS_open, (i64)datapath, 0, 0) : -1;
+    if (rd.fd >= 0) {
+        i64 end = sc(SYS_lseek, rd.fd, 0, 2 /* SEEK_END */);
+        if (end > 0 && end < 0x80000000 && sc(SYS_lseek, rd.fd, 0, 0) == 0 && (rd.p = anon(end)))
+            rd.size = end;
+    }
+    while (r && *r >= '0' && *r <= '9') rd.rate = rd.rate * 10 + *r++ - '0';
+    rd.t0 = now();
+    rd.open = 1;
+    if (!loaded)
+        while (!fl_card((const u8 *)rd.p, rd.n, rd.size, fr.px) && more()) {}
+}
+
+/* The rest of the file (all of it, if data_open has not begun it), the
+   card drawn at most once a tick as it comes, and the window answering;
+   then given to the core. A file missing, unreadable or damaged leaves
+   the core's error picture. */
+static void data(void)
+{
+    int size;
+    const u8 *file;
+    u64 last = 0;
+    if (!rd.open) data_open();    /* F10's read again, with the window up */
+    while (more())
+        if (!loaded && now() - last >= 1000000000 / FL_HZ) {
+            last = now();
+            if (fl_card((const u8 *)rd.p, rd.n, rd.size, fr.px) > 0) events(), show();
+        }
+    if (rd.fd >= 0) sc(SYS_close, rd.fd, 0, 0);
+    rd.open = 0;
+    if (rd.n != rd.size && rd.p) {
+        sc(11 /* munmap */, rd.p, rd.size, 0);
+        rd.p = rd.n = 0;
+    }
+    file = (const u8 *)rd.p;
+    size = rd.n;
+#ifdef FL_DEV
+    if (devdata) sc(11 /* munmap */, (i64)devdata, devndata, 0);
+    devdata = file;
+    devndata = size;
+#endif
+    if (!loaded && fl_card(file, size, size, fr.px) > 0) show();   /* the card whole */
+    loaded = 1;
+    __builtin_memset(tapped, 0, sizeof tapped);   /* what was pressed while it read is not the game's */
+    btapped = 0;
+    in.ntyped = 0;
+    fl_load(file, size);
+    /* The save: beside the game, then in the player's own folder. The dev
+       build neither reads nor writes one: a session it keeps replays from
+       its input alone. */
+#ifndef FL_DEV
+    if (pathn) cat(cat(savepath[0], datapath) - (sizeof GAME_DATA - 1), GAME_SAVE);
+    char *x = env_get("XDG_DATA_HOME"), *h = env_get("HOME");
+    if (x && *x == '/') path_join(savepath[1], sizeof savepath[1], x, "/" GAME_ID "/" GAME_SAVE);
+    else if (h && *h == '/') path_join(savepath[1], sizeof savepath[1], h, "/.local/share/" GAME_ID "/" GAME_SAVE);
+    static u8 sf[2 * FL_SLOT + 1];
+    int kept[2] = { 0, 0 };       /* fl_keep's: 1 the copy continued, -1 one refused */
+    for (int k = 0; k < 2; k++)
+        if (*savepath[k]) {
+            int fd = sc(SYS_open, (i64)savepath[k], 0, 0);
+            if (fd < 0) continue;
+            int got = 0;
+            for (int at = 0; at <= FL_SLOT; at += FL_SLOT) {
+                int pos = at, end = at + FL_SLOT + (at != 0);
+                while (pos < end) {
+                    int r = io(17 /* pread64 */, fd, sf + pos, end - pos, pos);
+                    if (r == -4) continue;
+                    if (r <= 0) break;
+                    got = pos += r;
+                }
+                if (!at && pos < FL_SLOT) __builtin_memset(sf, 0, FL_SLOT);
+            }
+            sc(SYS_close, fd, 0, 0);
+            kept[k] = fl_keep(sf, got);
+        }
+    /* The folder's continued beside another version's save: written in the
+       folder, never over the other unasked (New game asks). */
+    if (kept[0] < 0 && kept[1] > 0) savewhere = 1;
+    /* SIG_IGN survives exec and makes Linux discard a child's exit status. */
+    static const i64 default_action[4];
+    io(13 /* rt_sigaction */, 17 /* SIGCHLD */, default_action, 0, 8);
+    begun = 1;
+#endif
+}
+
+/* ---- the save ---- */
+
+/* The save (floplib.h's fl_save): written by a child process, so that a
+   floppy's slow write and the vfat driver's pause on close (the "flush"
+   mount option udisks uses) never hold up a tick. The child writes the
+   one slot and ends, its status where the save went: 0 beside the game,
+   1 in the player's own folder (the disk refused it: write-protected,
+   full), 2 nowhere. While one writes, the game does not ask for the next
+   save, which the core keeps till it is asked: so two never write the
+   file at once, and nothing waits but quitting, which writes the last
+   itself. Once the disk has refused, the folder is tried first. */
+#include "save-status.h"
+
+static int dirty;                 /* bit w: a save went to place w this session */
+
+static void saved(int st)
+{
+    int w = save_result(st);
+    savefailed = w < 0;
+    fl_saved(w);
+    if (w == 1) savewhere = 1;
+    if (w >= 0) dirty |= 1 << w;
+}
+
+/* Slot k of the file at path, the whole file made first if it is not
+   there or not a save's size: 0, or -1. */
+static int put_slot(char *path, const u8 *p, int k)
+{
+    int fd = sc(SYS_open, (i64)path, 1 /* O_WRONLY */, 0), both = 0, ok;
+    i64 size;
+    if (fd == -2) {               /* ENOENT: made, with its directories */
+        for (char *c = path + 1; *c; c++)
+            if (*c == '/') *c = 0, sc(83, (i64)path, 0755, 0), *c = '/';   /* mkdir; it may be there */
+        fd = sc(SYS_open, (i64)path, 1 | 0x40 | 0x80, 0644);   /* O_CREAT | O_EXCL */
+        both = 1;
+    } else if (fd >= 0 && (size = sc(SYS_lseek, fd, 0, 2)) != 2 * FL_SLOT) {
+        /* Complete B before touching a recoverable A. */
+        if (size >= FL_SLOT && size < 2 * FL_SLOT) {
+            if (io(18, fd, p, FL_SLOT, FL_SLOT) != FL_SLOT) {
+                sc(SYS_close, fd, 0, 0);
+                return -1;
+            }
+            if (k == 2)
+                return sc(SYS_close, fd, 0, 0) < 0 ? -1 : 0;
+        } else
+            both = 1;
+    }
+    if (fd < 0) return -1;
+    ok = both ? io(18, fd, p, FL_SLOT, 0) == FL_SLOT && io(18, fd, p, FL_SLOT, FL_SLOT) == FL_SLOT
+              : io(18, fd, p, FL_SLOT, (i64)(k - 1) * FL_SLOT) == FL_SLOT;   /* pwrite64 */
+    if (both && sc(77, fd, 2 * FL_SLOT, 0) < 0) ok = 0;                       /* ftruncate: a save's size exactly */
+    return sc(SYS_close, fd, 0, 0) < 0 || !ok ? -1 : 0;
+}
+
+static int put_save(int k)
+{
+    for (int w = savewhere; w < 2; w++)
+        if (*savepath[w] && !put_slot(savepath[w], saveslot, k)) return w;
+    return 2;
+}
+
+static void write_save(int quitting)
+{
+    int k, st = 0;
+    if (!begun) return;
+    if (writer) {
+        i64 r;
+        do r = io(61 /* wait4 */, writer, &st, quitting ? 0 : 1, 0); while (r == -4);
+        if (r == writer || r == -10 /* ECHILD */)
+            writer = 0, saved(r < 0 ? -1 : st);
+    }
+    if (writer || !(k = fl_save(saveslot, quitting))) return;   /* still writing: the core keeps its save */
+    if (k < 0) {                      /* the final checkpoint did not fit */
+        if ((k = fl_save(saveslot, 0)) > 0)
+            saved(put_save(k) << 8);  /* finish an earlier checkpoint, if any */
+        savefailed = 1;
+        return;
+    }
+    if (!quitting && (writer = sc(57, 0, 0, 0)) == 0)   /* fork: the child writes, and ends */
+        sc(SYS_exit, put_save(k), 0, 0);
+    if (writer <= 0) writer = 0, saved(put_save(k) << 8);
+}
+
+/* fsync of the file or directory at path: 0, or why not. EINVAL is a file
+   system with nothing to force, which is no failure. */
+static i64 force(const char *path)
+{
+    i64 fd = sc(SYS_open, (i64)path, 0x80000 /* O_RDONLY | O_CLOEXEC */, 0), r = fd;
+    if (fd >= 0) r = sc(74 /* fsync */, fd, 0, 0), sc(SYS_close, fd, 0, 0);
+    return r == -22 ? 0 : r;
+}
+
+/* A checkpoint leaves its save in the system's write cache, so play never
+   waits for the drive. Quitting forces every place a save went this
+   session to storage: the file, its data and its size, then the directory
+   that holds its entry. A force that fails where the newest save is says
+   the save failed; the game quits either way. */
+static void keep(int quitting)
+{
+    write_save(quitting);
+    if (quitting)
+        for (int w = 0; w < 2; w++)
+            if (dirty >> w & 1) {
+                char *p = savepath[w], *s = p, c;
+                while (*s) s++;
+                while (s > p && s[-1] != '/') s--;
+                i64 r = force(p);
+                c = *s, *s = 0;
+                r |= force(*p ? p : ".");
+                *s = c;
+                if (r && dirty >> w == 1) savefailed = 1;   /* the newest save's place */
+            }
+}
+
+/* ---- the program ---- */
+
+/* Whether the n bytes at f spell the string s. */
+static int is(const u8 *f, int n, const char *s)
+{
+    int j = 0;
+    while (j < n && f[j] == (u8)s[j]) j++;
+    return j == n && !s[j];
+}
+
+static void run(void)
+{
+    char *d = env_get("DISPLAY"), *a = env_get("XAUTHORITY"), *h = env_get("HOME");
+    char num[8], *n = num;
+    static u8 xa[8192];
+    int i;
+
+    {   /* asked to end from outside (ask_end); SA_RESTORER | SA_RESTART: a slow call goes on after it */
+        static const i64 end[4] = { (i64)ask_end, 0x14000000, (i64)fl_restore, 0 };
+        for (i = 1; i <= 15; i += i == 2 ? 13 : 1)    /* SIGHUP, SIGINT, SIGTERM */
+            io(13 /* rt_sigaction */, i, end, 0, 8);
+    }
+
+    /* The display: ":N" or ":N.S"; the socket is the abstract name
+       /tmp/.X11-unix/XN, or failing that the file of that name, as libxcb
+       dials it: a server whose /tmp/.X11-unix it cannot write listens on
+       the name alone (Xvfb under WSL, where WSLg mounts it read-only). */
+    if (!d) die();
+    while (*d && *d != ':') d++;
+    if (*d) d++;
+    while (*d >= '0' && *d <= '9' && n < num + 7) *n++ = *d++;
+    *n = 0;
+    xfd = dial(join("@/tmp/.X11-unix/X", num), 0);
+    if (xfd < 0) xfd = dial(join("/tmp/.X11-unix/X", num), 0);
+    if (xfd < 0) die();
+
+    /* The cookie: the first MIT-MAGIC-COOKIE-1 for this display number that
+       is either for any host or local to this one, by its name. An entry is
+       a family, then four counted fields: address, number, name, data. */
+    static char uts[6 * 65];      /* uname: the host's name is the second */
+    sc(SYS_uname, (i64)uts, 0, 0);
+    u32 setup[3 + 5 + 4] = { 'l' | 11 << 16, 0, 0 };
+    if (!a && h) a = join(h, "/.Xauthority");
+    int len = a ? slurp(a, xa, sizeof xa) : 0;
+    for (int k = 0; k + 2 <= len;) {
+        int fam = xa[k] << 8 | xa[k + 1], o[4], l[4];
+        k += 2;
+        for (i = 0; i < 4 && k + 2 <= len; i++) {
+            l[i] = xa[k] << 8 | xa[k + 1];
+            o[i] = k + 2;
+            k += 2 + l[i];
+        }
+        if (i < 4 || k > len) break;
+        if ((fam == 65535 || (fam == 256 && is(xa + o[0], l[0], uts + 65)))
+            /* FamilyWild, or FamilyLocal for this host */
+            && is(xa + o[1], l[1], num) && is(xa + o[2], l[2], "MIT-MAGIC-COOKIE-1")
+            && l[3] == 16) {
+            setup[1] = 18 << 16;
+            setup[2] = 16;
+            u8 *s = (u8 *)(setup + 3);
+            for (i = 0; i < 18; i++) s[i] = xa[o[2] + i];
+            for (i = 0; i < 16; i++) s[20 + i] = xa[o[3] + i];
+            break;
+        }
+    }
+    put(xfd, setup, setup[2] ? sizeof setup : 12);
+    get(rb, 8);
+    if (rb[0] != 1) die();
+    get(rb + 8, *(u16 *)(rb + 6) * 4);
+    u32 base = *(u32 *)(rb + 12);
+    u8 *f = rb + 40 + (*(u16 *)(rb + 24) + 3) / 4 * 4, *s = f + rb[29] * 8;
+    root = *(u32 *)s;
+    u32 sw = *(u16 *)(s + 20), sh = *(u16 *)(s + 22);
+    visual = *(u32 *)(s + 32);
+    u32 depth = s[38], bpp = 0;
+    /* The pixels go up as 0x00RRGGBB in little-endian 32-bit words: refuse
+       a root of any other depth, size or byte order. */
+    for (; f < s; f += 8)
+        if (f[0] == depth) bpp = f[1];
+    if (rb[30] || bpp != 32 || (depth != 24 && depth != 32)) die();
+    wid = base + 1, pix = base + 2, gc = base + 3, pic = base + 4, wpic = base + 5;
+    blank = base + 6;             /* the blank cursor, and its pixmap and GC at +7 and +8; the
+                                     arrow's two cursors at +9 and +10, its pixmap, GC and picture
+                                     at +11 to +13 */
+    mw = sw, mh = sh;
+    /* The keyboard's layout, for what is typed: GetKeyboardMapping, from
+       the setup's lowest keycode to its highest. */
+    u32 lo = rb[34], hi = rb[35];
+
+    /* RENDER: the picture format of the root visual. */
+    render = xext("RENDER", 6);
+    u32 rq[3] = { render | 0 << 8 | 3 << 16, 0, 11 };
+    xsend(rq, 12);
+    xreply();
+    u32 pq = render | 1 << 8 | 1 << 16;
+    xsend(&pq, 4);
+    xreply();
+    /* and the one for the arrow: 32 bits, direct, alpha on top, then red */
+    for (u32 k = 0; k < *(u32 *)(rb + 8); k++) {
+        u8 *a = rb + 32 + k * 28;
+        if (a[4] == 1 && a[5] == 32 && *(u16 *)(a + 8) == 16 && *(u16 *)(a + 20) == 24 && *(u16 *)(a + 22) == 255)
+            argb = *(u32 *)a;
+    }
+    u8 *p = rb + 32 + *(u32 *)(rb + 8) * 28;
+    u32 fmt = 0, nd = *(u32 *)p;
+    p += 8;
+    while (nd--) {
+        u32 nv = *(u16 *)(p + 2);
+        p += 8;
+        while (nv--) {
+            if (*(u32 *)p == visual) fmt = *(u32 *)(p + 4);
+            p += 8;
+        }
+    }
+    if (!fmt) die();
+
+    /* BIG-REQUESTS: a frame is longer than a 16-bit request length. */
+    u32 big = xext("BIG-REQUESTS", 12) | 1 << 16;
+    xsend(&big, 4);
+    if (*(u32 *)(xreply() + 8) < sizeof fr.put / 4 + FL_W * FL_H) die();
+
+    xfixes = xext("XFIXES", 6);
+    u32 fq[3] = { xfixes | 0 << 8 | 3 << 16, 4, 0 };
+    xsend(fq, 12);
+    xreply();
+
+    /* XKB's detectable autorepeat: a held key sends presses, not the core
+       protocol's release-press pairs, which can straddle a tick. */
+    u32 xkb = xext("XKEYBOARD", 9);
+    u32 ku[2] = { xkb | 0 << 8 | 2 << 16, 1 };          /* UseExtension 1.0 */
+    xsend(ku, 8);
+    xreply();
+    u32 kf[7] = { xkb | 21 << 8 | 7 << 16, 0x100, 1, 1, 0, 0, 0 };   /* PerClientFlags */
+    xsend(kf, sizeof kf);
+    xreply();
+    /* The monitor the pointer is on, by XINERAMA, which Xwayland and
+       RandR answer; with none, the whole root. */
+    u32 qp[2] = { 38 | 2 << 16, root };              /* QueryPointer */
+    xsend(qp, 8);
+    int px = *(short *)(xreply() + 16), py = *(short *)(rb + 18);
+    if (named(98, "XINERAMA", 8)[8]) {
+        u32 qs = rb[9] | 5 << 8 | 1 << 16;          /* QueryScreens */
+        xsend(&qs, 4);
+        xreply();
+        for (u32 k = *(u32 *)(rb + 8), j = 0; j < k && j < 1000; j++) {
+            short *r = (short *)(rb + 32 + 8 * j);
+            if (!j || (px >= r[0] && py >= r[1] && px < r[0] + (u16)r[2] && py < r[1] + (u16)r[3]))
+                mx = r[0], my = r[1], mw = (u16)r[2], mh = (u16)r[3];
+        }
+    }
+    rpx = px - mx, rpy = py - my;
+    state = atom("_NET_WM_STATE", 13);
+    full = atom("_NET_WM_STATE_FULLSCREEN", 24);
+    u32 icon = atom("_NET_WM_ICON", 12), protocols = atom("WM_PROTOCOLS", 12);
+    closer = atom("WM_DELETE_WINDOW", 16);
+    if (lo >= 8 && hi >= lo) {
+        u32 km[2] = { 101 | 2 << 16, lo | (hi - lo + 1) << 8 };
+        xsend(km, 8);
+        xreply();
+        u32 per = rb[1], *ks = (u32 *)(rb + 32);
+        for (u32 c = lo; c <= hi && per; c++, ks += per)
+            keysym[c][0] = ks[0], keysym[c][1] = per > 1 && ks[1] ? ks[1] : ks[0];
+    }
+
+    /* The largest window that fits the monitor with room for a frame
+       and a panel. */
+    u32 most = mw / FL_W < (mh - 64) / FL_H ? mw / FL_W : (mh - 64) / FL_H;
+    /* The data file as far as its first section, the card, before the window,
+       which opens on it (../base/card.c): as the core's settings start,
+       fullscreen and as large as fits. The rest is read with the window
+       up, the card showing how far the read has gone; then the world is
+       built, about a quarter of a second, under the finished card. */
+    data_open();
+    want = (most ? most : 1) << 8;
+    u32 opened = want;
+    /* The window: the size the core asks for, centred on the monitor,
+       which the window manager is told is ours to place (WM_NORMAL_HINTS),
+       and fullscreen there from the start unless they ask for a window:
+       made the monitor's size, the window manager would take it for
+       maximized, and keep it so when it leaves fullscreen. Its name and
+       class; then mapped. Its icon is the data file's, once it is read. */
+    u32 s0 = want >> 8 & 255, ww = FL_W * s0, wh = FL_H * s0;
+    int wx = mx + ((int)mw - (int)ww) / 2, wy = my + ((int)mh - (int)wh) / 2;
+    u32 cw[10] = { 1 | 10 << 16, wid, root, (u16)wx | (u32)wy << 16, ww | wh << 16, 1 << 16, 0,
+                   0x802, 0, 0x22807f };
+    xsend(cw, sizeof cw);
+    window_seq = seq;
+    u32 nm[6 + (sizeof GAME_NAME + 2) / 4] = { 18 | (u32)(sizeof nm / 4) << 16, wid, 39, 31, 8, sizeof GAME_NAME - 1 };
+    __builtin_memcpy(nm + 6, GAME_NAME "\0\0", sizeof nm - 24);     /* WM_NAME, padded to its words */
+    xsend(nm, sizeof nm);
+#define CLASS GAME_ID "\0" GAME_NAME                                /* WM_CLASS: its instance, its class */
+    u32 cl[6 + (sizeof CLASS + 3) / 4] = { 18 | (u32)(sizeof cl / 4) << 16, wid, 67, 31, 8, sizeof CLASS };
+    __builtin_memcpy(cl + 6, CLASS, sizeof CLASS);
+    xsend(cl, sizeof cl);
+    u32 hints[18] = { 1 | 4 | 16, (u32)wx, (u32)wy, ww, wh, FL_W, FL_H };
+    prop(40, 41, 18, hints);                        /* WM_NORMAL_HINTS: US and P position, min size */
+    if (!(want & 1)) prop(state, 4, 1, &full);      /* _NET_WM_STATE: fullscreen, from the start */
+    prop(protocols, 4, 1, &closer);                 /* WM_PROTOCOLS: the window manager asks us to close */
+    /* The blank cursor: a 1 by 1 pixmap of depth 1, cleared by a GC's
+       default foreground, 0, as source and mask. */
+    u32 bp[4] = { 53 | 1 << 8 | 4 << 16, blank + 1, root, 1 | 1 << 16 };
+    xsend(bp, sizeof bp);
+    u32 bg[4] = { 55 | 4 << 16, blank + 2, blank + 1, 0 };
+    xsend(bg, sizeof bg);
+    u32 bf[5] = { 70 | 5 << 16, blank + 1, blank + 2, 0, 1 | 1 << 16 };
+    xsend(bf, sizeof bf);
+    u32 bc[8] = { 93 | 8 << 16, blank, blank + 1, blank + 1, 0, 0, 0, 0 };
+    xsend(bc, sizeof bc);
+    u32 map[2] = { 8 | 2 << 16, wid };
+    xsend(map, 8);
+    u32 cp[4] = { 53 | depth << 8 | 4 << 16, pix, root, FL_W | FL_H << 16 };
+    xsend(cp, sizeof cp);
+    frame_seq = seq;
+    u32 cg[4] = { 55 | 4 << 16, gc, pix, 0 };
+    xsend(cg, sizeof cg);
+    u32 c1[5] = { render | 4 << 8 | 5 << 16, pic, pix, fmt, 0 };
+    xsend(c1, sizeof c1);
+    c1[1] = wpic, c1[2] = wid;
+    xsend(c1, sizeof c1);
+    resize(ww, wh);
+
+    fr.put[0] = 72 | 2 << 8;      /* length 0: the real one follows */
+    fr.put[1] = sizeof fr.put / 4 + FL_W * FL_H;
+    fr.put[2] = pix;
+    fr.put[3] = gc;
+    fr.put[4] = FL_W | FL_H << 16;
+    fr.put[6] = depth << 8;
+    fr.comp[1] = 3;               /* PictOpSrc */
+    fr.comp[2] = pic;
+    fr.comp[4] = wpic;
+
+    show();
+    data();
+    fl_screen(most);
+    fl_init();
+    static u32 ic[2 + 64 * 64 + 2 + 32 * 32];
+    u32 *q = ic;
+    for (u32 side = 64; side >= 32; side /= 2) {
+        const void *src = fl_icon(side);
+        if (!src) continue;
+        *q++ = side, *q++ = side;
+        __builtin_memcpy(q, src, side * side * 4);
+        q += side * side;
+    }
+    if (q > ic) prop(icon, 6, q - ic, ic);          /* _NET_WM_ICON, CARDINAL */
+#ifdef FL_DEV
+    /* The tools begin; and whatever they re-enter is ticked through
+       unseen under the finished card. */
+    fl_dev_begin();
+    started = 1;
+    while (fl_dev_ahead()) {
+        fl_dev_before(&in, fr.px, 0, 0);
+        fl_tick(&in, fr.px, au.s);
+    }
+#endif
+    want = fl_want();
+
+    u64 retry_sound = 0;
+
+    u64 next = now();
+#ifdef FL_DEV
+    u64 second = next;
+    u32 frames = 0, ns = 0, fps = 0;
+#endif
+    u32 shown = opened & 0xff01, cursor = 0, waited = 0;   /* the settings', if not as it opened */
+    for (;;) {
+        if (asked) quit(0);       /* asked to end from outside: as from the menu, saving */
+        events();
+        if (pfd < 0 && now() >= retry_sound) {
+            sound();
+            retry_sound = now() + 2000000000ul;
+        }
+        if (pfd >= 0) {
+            int connecting = chan == ~0u;
+            pump();
+            if (connecting && chan != ~0u) stream_ready();
+            else if (connecting && now() >= retry_sound) disconnect_sound();
+        }
+        /* Not in front: no grab and no tick; silence a tick, which keeps
+           the stream going, and the last picture again where the window
+           needs it. */
+        if (!front || !mapped) {
+            ungrab();
+            if (redraw) {
+                redraw = 0;
+                xsend(fr.comp, sizeof fr.comp);
+            }
+            if (!waited) __builtin_memset(au.s, 0, sizeof au.s);
+            waited = 1;
+            if (chan != ~0u) psend(&au, 20 + sizeof au.s);
+            i64 ts[2] = { 0, 1000000000 / FL_HZ };
+            sc(SYS_clock_nanosleep, 1, 0, (i64)ts);
+            continue;
+        }
+        if (waited) waited = 0, next = now();
+        for (i = 0; i < 32; i++) in.keys[i] = held[i] | tapped[i], tapped[i] = 0;
+        in.mouse = (u8)(buttons | btapped);
+        btapped = 0;
+        in.x = in.y = 0;
+        if (!grabbed && want & FL_WANT_POINTER && seen) {   /* the system's pointer, in the picture */
+            in.mouse |= FL_MOUSE_AT | (cursor && cursor != blank ? FL_MOUSE_SHOWN : 0);
+            in.x = ax;
+            in.y = ay;
+        }
+        in.wheel = (int8_t)(wheel < -127 ? -127 : wheel > 127 ? 127 : wheel);
+        wheel -= in.wheel;
+        pad_poll(&in);
+#ifdef FL_DEV
+        fl_dev_before(&in, fr.px, ns, fps);   /* before the clock starts */
+        u64 t0 = now();
+#endif
+        int done = fl_tick(&in, fr.px, au.s);
+        keep(0);                  /* an arrival's save, written as the game goes on */
+        in.dx = in.dy = 0;
+        /* What the core asks for: the screen, the cursor, the grab. */
+        u32 was = want;
+        want = fl_want();
+        for (i = 0; i < FL_PADS; i++) pad_rumble(i, fl_rumble(i));   /* the pads' motors */
+        if ((want & 0xff01) != shown) screen(shown = want & 0xff01);
+        u32 cur = want & FL_WANT_MOUSE ? blank : want & FL_WANT_POINTER ? pointer() : 0;
+        cur = want & FL_WANT_POINTER && !cur ? blank : cur;   /* no arrow: the core draws its own */
+        if (cur != cursor) {
+            u32 ca[4] = { 2 | 4 << 16, wid, 0x4000, cursor = cur };   /* ChangeWindowAttributes: cursor */
+            xsend(ca, sizeof ca);
+        }
+        if (!(want & FL_WANT_MOUSE))
+            ungrab();
+        else if (!grabbed && (!(want & 1) || arm || (inside && was & FL_WANT_POINTER)))
+            grab();
+        in.ntyped = 0;
+#ifdef FL_DEV
+        u64 t1 = now();
+        ns = t1 - t0;
+        frames++;
+        if (t1 - second >= 1000000000) fps = frames, frames = 0, second = t1;
+#endif
+
+        redraw = 0;
+        seq++;                    /* two requests in one write */
+        xsend(&fr, sizeof fr);
+        if (chan != ~0u) psend(&au, 20 + sizeof au.s + sizeof au.q);
+        if (done) quit(0);
+
+        /* Steer the clock: a fuller buffer than the target slows the ticks. */
+        i64 e = pfd >= 0 ? fill - TARGET : 0;
+        if (e > 8192) {           /* a backlog, after the output stalled: drop it */
+            psend(flush, 35);
+            e = 0;
+        }
+        if (e < -8192) e = -8192;
+        next += 1000000000 / FL_HZ + e * 16;
+        u64 t = now();
+        if ((i64)(t - next) > 100000000) next = t;
+        i64 ts[2] = { next / 1000000000, next % 1000000000 };
+        while (sc(SYS_clock_nanosleep, 1, 1, (i64)ts) == -4) {}
+    }
+}
+
+void start(i64 *sp);
+void start(i64 *sp)
+{
+    env = (char **)(sp + sp[0] + 2);
+    run();
+    quit(0);
+}
+
+__asm__(".globl _start\n_start:\n"
+        "mov %rsp, %rdi\n"
+        "and $-16, %rsp\n"
+        "call start\n");

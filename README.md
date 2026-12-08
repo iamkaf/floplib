@@ -9,4 +9,48 @@ The SDK for making whole games that ship on one 1.44 MB floppy disk and run nati
 
 A game is a freestanding C core that never calls the OS: each tick it takes the player's input and gives back one picture and one slice of sound, the same every time for the same inputs. floplib gives it the thin shells that own the window, the sound and the pads on each system, and the tools that pack, check, replay and put the game on a disk.
 
-It is being drawn out of [Pinion](https://github.com/iamkaf/pinion), an open-world RPG on a floppy, for [Racing Stars](https://github.com/iamkaf/racing-stars), a 3D racing game. Nothing is here yet.
+It is being drawn out of [Pinion](https://github.com/iamkaf/pinion), an open-world RPG on a floppy, for [Racing Stars](https://github.com/iamkaf/racing-stars), a 3D racing game. So far it holds the contract and the shells.
+
+## What is here
+
+| | |
+|---|---|
+| `floplib.h` | the contract between a core and a shell, all of it: read it first |
+| `linux/` | the Linux shell: a static x86-64 program with no C library, X11 and PulseAudio spoken by hand, evdev pads; its build and packer |
+| `windows/` | the Windows shell: Win32, waveOut, XInput and a Sony pad through winmm, cross-built on Linux with clang and lld-link; its build and packer |
+| `base/` | `rt.c`, the four functions compilers call; `image.c`, a core loaded from the data file; `card.c`, the picture shown while the data file is read; `keys.h`, the shells' key tables |
+| `heddle/` | the code filter and LZMA decoder that pack the executables and the core ([iamkaf/heddle](https://github.com/iamkaf/heddle), pinned in `heddle/heddle.sha256`) |
+| `example/` | a whole game in one file: a square, a tone, the keys and the pads |
+
+## How a game uses floplib
+
+**1. A manifest.** The game's choices, one `#define` a line, in its `manifest.h`: the picture's size, ticks a second, the sound's rate and channels, and its names (`example/manifest.h` has all of them; `floplib.h` says what each does).
+
+```c
+#define GAME_NAME     "My Game"      /* the window's title */
+#define GAME_ID       "mygame"       /* the window's class, the save's folder */
+#define GAME_DATA     "MYGAME.DAT"   /* the data file, beside the executables */
+#define GAME_SAVE     "MYGAME.SAV"
+#define GAME_LINUX    "LINUX.COM"
+#define GAME_WINDOWS  "WINDOWS.EXE"
+#define GAME_ENV      "MYGAME"       /* MYGAME_READ_RATE, ... */
+#define GAME_W        640
+#define GAME_H        360
+#define GAME_HZ       60
+#define GAME_RATE     48000
+#define GAME_CHANNELS 2
+```
+
+**2. A core.** Freestanding C that includes the manifest and `floplib.h` and defines the twelve `fl_*` functions the header declares. `fl_tick` is the game: it takes the devices as they are (keys by place, typed text, the mouse, the wheel, up to four pads) and writes the whole picture and the tick's sound. It never calls the OS, allocates, reads a clock or uses floating point it has not proved bit-exact, so the same inputs give the same pictures, sound and `fl_hash` from gcc and clang. Link `base/rt.c` with it.
+
+**3. The executables.** Pin floplib by commit (a `floplib.sha256` naming the commit and each file's hash, say) and run its builds from the game's root:
+
+```sh
+floplib/linux/build   --core "core.o rt.o" manifest.h build   # build/LINUX.COM, gcc objects
+floplib/windows/build --core "core.o rt.o" manifest.h build   # build/WINDOWS.EXE, clang objects
+```
+
+Each executable packs itself and unpacks in memory when run. With `--core` the core is linked into each shell, compiled for each system. With `--image` instead, neither executable holds the core: the data file carries it once, in its section `CORE`, compiled by gcc, and both shells load it from there (`base/image.c` says the format), so Windows runs the very instructions Linux does and the core is on the disk once. A game's harness can link the core and call it directly, as a shell does; and with `-DFL_DEV` a shell gives a game's dev tools what only a shell can (the end of `floplib.h`).
+
+**The example.** `example/build` makes `build/example/EXAMPLE.COM` and `EXAMPLE.EXE` from this tree alone: arrows, WASD or a pad move the square, Space or a pad's A sounds a tone heard from where the square is (and rumbles that pad), Escape or Start quits. It needs gcc, clang, lld and llvm-objcopy, llvm-objdump and llvm-dlltool, and Python 3 to pack.
+

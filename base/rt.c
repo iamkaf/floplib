@@ -1,0 +1,53 @@
+/* rt.c: the four functions compilers call even in freestanding code.
+
+   GCC can turn the loops below back into calls to the very function they are
+   in; the attribute stops that whatever flags a shell builds with. Clang
+   never does it inside a function of the same name. */
+
+#include <stddef.h>
+
+#if defined(__GNUC__) && !defined(__clang__)
+#define RT __attribute__((optimize("no-tree-loop-distribute-patterns")))
+#else
+#define RT
+#endif
+
+RT void *memset(void *d, int c, size_t n)
+{
+    unsigned char *p = d;
+    while (n--)
+        *p++ = (unsigned char)c;
+    return d;
+}
+
+RT void *memcpy(void *restrict d, const void *restrict s, size_t n)
+{
+    unsigned char *p = d;
+    const unsigned char *q = s;
+    while (n--)
+        *p++ = *q++;
+    return d;
+}
+
+RT void *memmove(void *d, const void *s, size_t n)
+{
+    unsigned char *p = d;
+    const unsigned char *q = s;
+    if (p < q) {
+        while (n--)
+            *p++ = *q++;
+    } else {
+        while (n--)
+            p[n] = q[n];
+    }
+    return d;
+}
+
+RT int memcmp(const void *a, const void *b, size_t n)
+{
+    const unsigned char *p = a, *q = b;
+    for (; n; n--, p++, q++)
+        if (*p != *q)
+            return *p - *q;
+    return 0;
+}

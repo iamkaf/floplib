@@ -1,0 +1,105 @@
+#!/bin/sh
+# linux/build: a game's Linux executable, a static x86-64 program with no C
+# library. Run from the game's root.
+#
+#   floplib/linux/build [--image | --core "OBJECTS"] [MANIFEST [OUT]]
+#
+# MANIFEST is the game's manifest.h (./manifest.h), OUT the directory it
+# builds into (build):
+#
+#   OUT/GAME_LINUX          what ships: packed, unpacks itself (stub.c, pack)
+#   OUT/GAME_LINUX.parts    what it is made of, for a size report (pack)
+#   OUT/linux/GAME_LINUX    the same program unpacked, to compare
+#
+# With --image the core is not in it: the data file carries it once for
+# both shells, in its section CORE, and ../base/image.c, linked here in
+# its place, loads it on the first fl_load (floplib.h). Then what is here
+# is the shell (main.c), the loader, the C library's few functions the
+# compiler calls (../base/rt.c), and the stub with the decoders
+# (../heddle/unpack.c and unsplit.c), which the loader uses too. With
+# --core, the core's objects are linked in instead: they bring rt.c
+# themselves, compiled for this system (-ffreestanding -nostdlib, gcc).
+# Neither, and the core is the game's to link: the shell's objects are
+# left in OUT/linux.
+#
+# The shell's frame and file buffers are bss: no bytes in either file. In
+# the packed one, pack's first program header reserves it with the
+# program, and the kernel zero-fills it before the stub runs.
+#
+# Measured on 14 Nov 2026 (gcc 16.2.1, clang 22.1.8), the whole file, at
+# the same source:
+#   gcc -Oz -fno-jump-tables   5,576 bytes   <- this; 5,332 after the
+#                                            note flags below
+#   clang -Oz -fno-jump-tables 5,620
+#   gcc -Os, page-aligned data 8,704
+# The extra flags change no code: no .eh_frame, no x86 ISA note, and one
+# section per function so the linker drops what the shell never calls.
+# -N puts everything in one segment with no page padding, and
+# --strip-sections drops the section headers the kernel never reads.
+#
+# FLOPLIB_CC, if set, compiles: "$FLOPLIB_CC --into DIR COMPILER FLAGS -c
+# FILES" leaves each FILE's object in DIR, as a cache of compiled objects
+# would; else each is compiled here, one by one.
+set -eu
+fl=$(dirname "$0")/..
+image= core= linked=
+case ${1-} in
+--image) image=1; shift ;;
+--core) linked=1; core=$2; shift 2 ;;
+esac
+manifest=${1:-manifest.h}
+out=${2:-build}
+[ -f "$manifest" ] || { echo "linux/build: no manifest at $manifest" >&2; exit 2; }
+exe=$(sed -n 's/^#define[ \t]*GAME_LINUX[ \t]*"\([^"]*\)".*/\1/p' "$manifest")
+[ -n "$exe" ] || { echo "linux/build: $manifest has no GAME_LINUX" >&2; exit 2; }
+o=$out/linux
+mkdir -p "$o"
+
+cc_into() {                    # DIR COMPILER FLAGS... -c FILES...
+    if [ -n "${FLOPLIB_CC-}" ]; then
+        $FLOPLIB_CC --into "$@"
+        return
+    fi
+    d=$1; shift
+    flags=
+    while [ "$1" != -c ]; do flags="$flags $1"; shift; done
+    shift
+    for f in "$@"; do
+        b=${f##*/}
+        # shellcheck disable=SC2086
+        $flags -c "$f" -o "$d/${b%.c}.o"
+    done
+}
+
+FLAGS="-DHEDDLE_CHECKED -std=c11 -Oz -fno-jump-tables -ffreestanding -nostdlib -fno-stack-protector
+       -fno-pic -fno-asynchronous-unwind-tables -fno-ident -ffunction-sections
+       -fdata-sections -Wa,-mx86-used-note=no -Wall -Wextra -Werror -include $manifest
+       ${image:+-DFL_IMAGE}"
+rm -f "$o"/*.o
+SRC="$fl/linux/main.c $fl/linux/stub.c $fl/heddle/unpack.c $fl/heddle/unsplit.c $fl/base/card.c"
+[ -z "$image" ] || SRC="$SRC $fl/base/image.c $fl/base/rt.c"
+# shellcheck disable=SC2086
+cc_into "$o" gcc $FLAGS -c $SRC
+OBJS="$o/main.o $o/card.o"
+[ -z "$image" ] || OBJS="$OBJS $o/image.o $o/rt.o"
+[ -n "$image$linked" ] || exit 0
+OBJS="$OBJS $core"
+LINK="gcc -static -nostdlib -nostartfiles -Wl,--gc-sections -Wl,--build-id=none -Wl,-z,norelro"
+
+# Unpacked: one segment, entered at _start.
+# shellcheck disable=SC2086
+$LINK -Wl,-N -Wl,--no-warn-rwx-segments -s -o "$o/linux.elf" $OBJS "$o/unpack.o" "$o/unsplit.o"
+llvm-objcopy --strip-sections "$o/linux.elf" "$o/$exe"
+
+# Packed: laid out by packed.ld, entered at the stub, which pack keeps as is
+# and follows with the rest of the program compressed. What a failed step
+# left before is gone first, so nothing stale is packed or shipped.
+rm -f "$o/linked.elf" "$o/linked.map" "$out/$exe" "$out/$exe.parts"
+# shellcheck disable=SC2086
+$LINK -Wl,-T,"$fl/linux/packed.ld" -Wl,--orphan-handling=error \
+    -Wl,--no-warn-rwx-segments -Wl,-Map,"$o/linked.map" -o "$o/linked.elf" \
+    $OBJS "$o/stub.o" "$o/unpack.o" "$o/unsplit.o"
+"$fl/linux/pack" "$o/linked.elf" "$o/linked.map" "$out/$exe"
+
+echo "$o/$exe: $(wc -c < "$o/$exe") bytes unpacked"
+echo "$out/$exe: $(wc -c < "$out/$exe") bytes packed"

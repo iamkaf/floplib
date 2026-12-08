@@ -1,0 +1,15 @@
+/* manifest.h: the example game's choices, which floplib's shells and the
+   core include before floplib.h. */
+#define GAME_NAME     "floplib example"   /* the window's title */
+#define GAME_ID       "flexample"         /* the window's class; the save's folder under ~/.local/share */
+#define GAME_DATA     "EXAMPLE.DAT"       /* the data file, beside the executables: this game needs none */
+#define GAME_SAVE     "EXAMPLE.SAV"       /* GAME_DATA's name with .SAV */
+#define GAME_LINUX    "EXAMPLE.COM"       /* the executables */
+#define GAME_WINDOWS  "EXAMPLE.EXE"
+#define GAME_ENV      "EXAMPLE"           /* EXAMPLE_READ_RATE, and so on */
+
+#define GAME_W        320                 /* the picture */
+#define GAME_H        180
+#define GAME_HZ       60                  /* ticks a second */
+#define GAME_RATE     48000               /* sample frames a second */
+#define GAME_CHANNELS 2                   /* stereo */

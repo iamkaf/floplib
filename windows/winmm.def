@@ -1,0 +1,11 @@
+LIBRARY winmm.dll
+EXPORTS
+timeBeginPeriod
+waveOutOpen
+waveOutPrepareHeader
+waveOutWrite
+waveOutReset
+waveOutUnprepareHeader
+waveOutClose
+joyGetPosEx
+joyGetDevCapsA

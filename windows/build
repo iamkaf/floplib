@@ -1,0 +1,118 @@
+#!/bin/sh
+# windows/build: a game's Windows executable, cross-built on Linux with clang
+# and lld-link. Import libraries come from the .def files beside this script,
+# so no Windows SDK is needed. Run from the game's root.
+#
+#   floplib/windows/build [--image | --core "OBJECTS"] [MANIFEST [OUT]]
+#
+# MANIFEST is the game's manifest.h (./manifest.h), OUT the directory it
+# builds into (build):
+#
+#   OUT/GAME_WINDOWS          what ships: packed, unpacks itself (stub.c, pack)
+#   OUT/GAME_WINDOWS.parts    what it is made of, for a size report (pack)
+#   OUT/windows/GAME_WINDOWS  the same program unpacked, to compare
+#
+# With --image the core is not in it: the data file carries it once for
+# both shells, compiled by gcc, and ../base/image.c, linked here in its
+# place, loads it on the first fl_load and calls it in the System V
+# convention (floplib.h). Then what is here is the shell (main.c), the
+# loader, the C library's few functions the compiler calls (../base/rt.c),
+# and the stub with the decoders, which the loader uses too. With --core,
+# the core's objects, compiled by clang for this target, are linked in
+# instead and bring rt.c themselves. Neither, and the core is the game's to
+# link: the shell's objects are left in OUT/windows.
+#
+# FLOPLIB_CC, if set, compiles: "$FLOPLIB_CC --into DIR COMPILER FLAGS -c
+# FILES" leaves each FILE's object in DIR, as a cache of compiled objects
+# would; else each is compiled here, one by one.
+set -eu
+fl=$(dirname "$0")/..
+image= core= linked=
+case ${1-} in
+--image) image=1; shift ;;
+--core) linked=1; core=$2; shift 2 ;;
+esac
+manifest=${1:-manifest.h}
+out=${2:-build}
+[ -f "$manifest" ] || { echo "windows/build: no manifest at $manifest" >&2; exit 2; }
+exe=$(sed -n 's/^#define[ \t]*GAME_WINDOWS[ \t]*"\([^"]*\)".*/\1/p' "$manifest")
+[ -n "$exe" ] || { echo "windows/build: $manifest has no GAME_WINDOWS" >&2; exit 2; }
+o=$out/windows
+mkdir -p "$o"
+
+cc_into() {                    # DIR COMPILER FLAGS... -c FILES...
+    if [ -n "${FLOPLIB_CC-}" ]; then
+        $FLOPLIB_CC --into "$@"
+        return
+    fi
+    d=$1; shift
+    flags=
+    while [ "$1" != -c ]; do flags="$flags $1"; shift; done
+    shift
+    for f in "$@"; do
+        b=${f##*/}
+        # shellcheck disable=SC2086
+        $flags -c "$f" -o "$d/${b%.c}.o"
+    done
+}
+
+T="--target=x86_64-pc-windows-msvc"
+# -Oz for -Os (512 bytes smaller packed); no -fno-pic (meaningless for
+# COFF); no unwind tables, since nothing here unwinds.
+FLAGS="-DHEDDLE_CHECKED -std=c11 -Oz -ffreestanding -nostdlib -fno-stack-protector
+       -fno-asynchronous-unwind-tables -fno-unwind-tables
+       -ffunction-sections -fdata-sections
+       -Wall -Wextra -Werror -include $manifest ${image:+-DFL_IMAGE}"
+
+for d in kernel32 user32 gdi32 winmm; do
+    llvm-dlltool -m i386:x86-64 -d "$fl/windows/$d.def" -l "$o/$d.lib"
+done
+rm -f "$o"/*.o
+SRC="$fl/windows/main.c $fl/heddle/unpack.c $fl/heddle/unsplit.c $fl/base/card.c"
+[ -z "$image" ] || SRC="$SRC $fl/base/image.c $fl/base/rt.c"
+# shellcheck disable=SC2086
+cc_into "$o" clang $T $FLAGS -c $SRC
+OBJS="$o/main.o $o/card.o"
+[ -z "$image" ] || OBJS="$OBJS $o/image.o $o/rt.o"
+# The stub runs before the program is unpacked, so all it reads must be in
+# its own sections: no jump tables, which clang puts in .rdata, the
+# program's (on 22 Nov 2026 one sent the stub into the program's zeros, and
+# the program crashed before its window); and the build fails on any byte
+# of it outside .stub, .stubd, .stubr and .sbss.
+# shellcheck disable=SC2086
+cc_into "$o" clang $T $FLAGS -fno-jump-tables -c "$fl/windows/stub.c"
+stray=$(llvm-objdump -h "$o/stub.o" | awk '$2 ~ /^\./ && $2 !~ /^\.(stub|stubd|stubr|sbss|llvm_addrsig|drectve|debug\$S)$/ && $3 !~ /^0+$/ { print $2 }')
+if [ -n "$stray" ]; then
+    echo "windows/build: stub.c has bytes in $stray, which is the program's, still packed when the stub runs" >&2
+    exit 1
+fi
+[ -n "$image$linked" ] || exit 0
+OBJS="$OBJS $core"
+
+# -timestamp: a fixed time in the header, 2026-01-01, not the time of the
+# link: the same source links to the same bytes. (-Brepro would add a debug
+# directory, which pack refuses outside .stub.)
+LINK="lld-link -nologo -nodefaultlib -subsystem:windows -fixed -opt:ref -opt:icf -timestamp:1767225600
+      -merge:.rdata=.text $OBJS
+      $o/kernel32.lib $o/user32.lib $o/gdi32.lib $o/winmm.lib"
+
+# Unpacked: the decoders from ../heddle, entered at start().
+# shellcheck disable=SC2086
+$LINK -entry:start -merge:.pdata=.text -out:"$o/$exe" "$o/unpack.o" "$o/unsplit.o"
+
+# Packed: the decoder from stub.c, which puts it in .stub, entered at stub().
+# The imports join .stub too, overriding lld's own .idata=.rdata, which it
+# warns about; that one warning is expected and dropped. A failed link fails
+# the build, and what it left before is gone, so nothing stale is packed.
+rm -f "$o/linked.exe" "$o/linked.map" "$out/$exe" "$out/$exe.parts"
+# shellcheck disable=SC2086
+if ! $LINK -entry:stub -merge:.idata=.stub -merge:.stubd=.stub -merge:.stubr=.stub \
+    -lldmap:"$o/linked.map" -out:"$o/linked.exe" "$o/stub.o" > "$o/link.log" 2>&1; then
+    cat "$o/link.log" >&2
+    exit 1
+fi
+grep -v "^lld-link: warning: .idata=.rdata: already merged into .stub$" "$o/link.log" >&2 || true
+"$fl/windows/pack" "$o/linked.exe" "$o/linked.map" "$out/$exe"
+
+echo "$o/$exe: $(wc -c < "$o/$exe") bytes unpacked"
+echo "$out/$exe: $(wc -c < "$out/$exe") bytes packed"
