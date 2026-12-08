@@ -51,6 +51,8 @@ jobs:
         run: tests/model
       - name: The view that rolls
         run: tests/roll
+      - name: The feel of a blow
+        run: tests/jolt
       - name: The voice
         run: tests/voice
       - run: example/build

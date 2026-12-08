@@ -1,0 +1,22 @@
+#!/bin/sh
+# tests/jolt: the feel of a blow (base/jolt.h), by tests/jolt.c, built by
+# gcc and by clang, each run, their traces alike; and base/jolt.c built
+# freestanding for Linux and Windows, needing nothing but base/fix.c's.
+# Run from the repository's root; into build/jolt/.
+set -eu
+out=build/jolt
+mkdir -p "$out"
+for cc in gcc clang; do
+    $cc -O2 -Wall -Wextra -Werror -include example/manifest.h -I . -o "$out/jolt-$cc" tests/jolt.c base/jolt.c base/fix.c -lm
+    "$out/jolt-$cc" > "$out/trace-$cc"
+    tail -1 "$out/trace-$cc"
+done
+cmp -s "$out/trace-gcc" "$out/trace-clang" || { echo "FAIL tests/jolt: gcc's and clang's traces differ" >&2; exit 1; }
+flags="-ffreestanding -fno-builtin -nostdlib -O2 -Wall -Wextra -Werror -include example/manifest.h -c"
+gcc $flags base/jolt.c -o "$out/free-gcc.o"
+clang --target=x86_64-pc-windows-msvc $flags base/jolt.c -o "$out/free-win.o"
+for o in "$out/free-gcc.o" "$out/free-win.o"; do
+    und=$(llvm-nm -u "$o" | awk '{print $NF}' | grep -v '^fx_' || true)
+    [ -z "$und" ] || { echo "FAIL tests/jolt: base/jolt.c needs $und ($o)" >&2; exit 1; }
+done
+echo "ok: tests/jolt"
