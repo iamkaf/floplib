@@ -3,7 +3,9 @@
    is found by name and the body's sockets are where glTF puts them;
    drawn, the body covers pixels near the middle of the picture, in its
    materials' colours; mirrored, it covers the picture mirrored; a paint
-   moves only the paint's material; and it prints a hash of the pictures, which the same
+   moves only the paint's material; the place's light dims every colour
+   but those that give light, and white leaves the picture as it was;
+   what gives light, with its ramp set, is drawn at its full colour; and it prints a hash of the pictures, which the same
    test built by gcc and by clang must print alike.
 
      cc -O2 -I tests -I . -o model tests/model.c render/model.c render/draw.c render/frame.c \
@@ -181,6 +183,69 @@ int main(int argc, char **argv)
             fail("the paint did not move its material alone");
     }
     md_paint = 0, md_paint_name = 0;
+
+    /* the place's light: dimmed, no colour brighter and most darker; white, the picture as it was */
+    md_light(0x606060, -1);
+    draw(body, 0x8000, 0);
+    {
+        int darker = 0, brighter = 0, cov = 0;
+        for (k = 0; k < FR_W * FR_H; k++)
+            if (fr_z[k]) {
+                int j, d = 0, b = 0;
+                for (j = 0; j < 24; j += 8)
+                    d |= (px[k] >> j & 255) < (first[k] >> j & 255), b |= (px[k] >> j & 255) > (first[k] >> j & 255);
+                cov++, darker += d, brighter += b;
+            }
+        if (brighter || darker * 10 < cov * 9)
+            fail("the place's light did not dim every colour");
+    }
+    md_light(0xffffff, -1);
+    draw(body, 0x8000, 0);
+    if (memcmp(px, first, sizeof px))
+        fail("the place's light, white, changed the picture");
+
+    /* what gives light: every colour the body's images have (each texel
+       times each material's colour, and each colour alone) */
+    {
+        static uint32_t rgb[4096];
+        const struct flm *m = &md[body].m, *at = m->shared ? m->shared : m;
+        struct flm_texture tx;
+        int i, x, y, nr = 0, ramp = 3;
+        flm_texture(at, 0, &tx);
+        for (i = 0; i < m->materials; i++) {
+            struct flm_material ma;
+            flm_material(m, i, &ma);
+            rgb[nr++] = (uint32_t)ma.base[0] << 16 | (uint32_t)ma.base[1] << 8 | ma.base[2];
+            for (y = 0; y < tx.h && at->textures; y += 1)
+                for (x = 0; x < tx.w && nr < 4096; x++) {
+                    uint32_t c = flm_texel(at, 0, x, y);
+                    rgb[nr++] = ((c >> 16 & 255) * ma.base[0] / 255) << 16 | ((c >> 8 & 255) * ma.base[1] / 255) << 8
+                              | (c & 255) * ma.base[2] / 255;
+                }
+        }
+        md_glow_rgb = rgb, md_glow_n = nr;
+        if (md_load(blob, n))
+            fail("the blob did not load with colours that give light");
+        md_light(0x404040, -1);        /* every colour gives light: none dimmed, none drawn so */
+        draw(body, 0x8000, 0);
+        if (memcmp(px, first, sizeof px))
+            fail("a colour that gives light was dimmed, or drawn so with no ramp");
+        pl.glow = 1 << ramp;
+        md_light(0x404040, ramp);      /* drawn so: none darker, some brighter (unshaded) */
+        draw(body, 0x8000, 0);
+        {
+            int brighter = 0, darker = 0;
+            for (k = 0; k < FR_W * FR_H; k++)
+                if (fr_z[k])
+                    for (i = 0; i < 24; i += 8)
+                        darker += (px[k] >> i & 255) < (first[k] >> i & 255), brighter += (px[k] >> i & 255) > (first[k] >> i & 255);
+            if (darker || !brighter)
+                fail("what gives light was not drawn at its full colour");
+        }
+        pl.glow = 0, md_glow_rgb = 0, md_glow_n = 0;
+        if (md_load(blob, n))
+            fail("the blob did not load again");
+    }
 
     /* the wheel alone */
     if (draw(wheel, 0x4000, 0) <= 0 || covered() < 50)

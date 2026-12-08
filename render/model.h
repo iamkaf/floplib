@@ -27,6 +27,19 @@
    material in md_paint_name before md_load, and sets md_paint before each
    draw: that material's u is moved by md_paint eighths of the atlas.
 
+   Light: what gives it, and the place's. A game names the colours that
+   give light (lamps, lit windows, neon) in md_glow_rgb before md_load: a
+   triangle whose texel at its middle is one of them gives light, as does
+   one whose material is unlit (FORMAT.md's FLM_UNLIT). md_light then says
+   how the place lights its models: every image's colours times the
+   place's light (a dusk's warmth, a night's blue), but for the colours
+   that give light; and while its ramp is set, the triangles that give
+   light are drawn on that ramp at its full level, which the game's place
+   names as giving light (place.h's glow): unshaded, fogged half, casting
+   no light's share, so that they read at night. md_load starts each
+   model in its own colours, nothing drawn so. A game that sets none of
+   this draws as before.
+
    The limits are a game's to raise, by defining them before this header
    is first included (its render-game.h): MD_MODELS, MD_VERTS, MD_TRIS,
    MD_IMAGES, MD_TEX, MD_TEXELS, MD_PIXELS and MD_PIECES. */
@@ -55,6 +68,11 @@ extern struct md_model md[MD_MODELS];
 extern int md_n;
 extern const char *md_paint_name;      /* the material a paint moves, or 0: read at md_load */
 extern int md_paint;                   /* eighths of the atlas that material's u moves by, at md_draw */
+extern const uint32_t *md_glow_rgb;    /* the colours that give light, 0x00RRGGBB as the images have them: read at md_load */
+extern int md_glow_n;                  /* how many */
+/* The place's light, 0x00RRGGBB (0xffffff: the colours as they are), and
+   the ramp what gives light is drawn on, or -1 to draw it as the rest. */
+void md_light(uint32_t rgb, int ramp);
 
 int md_load(const uint8_t *p, uint32_t n);   /* the blob's bytes, kept by the caller; 0, or non-zero if damaged */
 int md_find(const char *name);               /* a model by name, or -1 */

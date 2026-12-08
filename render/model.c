@@ -30,6 +30,9 @@ struct md_model md[MD_MODELS];
 int md_n;
 const char *md_paint_name;
 int md_paint;
+const uint32_t *md_glow_rgb;
+int md_glow_n;
+static int glow_ramp = -1;             /* md_light's */
 
 static int32_t mv[MD_VERTS][3];        /* Q12 m, the renderer's frame */
 static int8_t mn[MD_VERTS][3];         /* its normal, Q7; 0s if none */
@@ -40,12 +43,15 @@ static struct tri {
     int16_t n[3];                      /* its outward normal, Q14 */
     uint16_t img;                      /* its material's image */
     uint8_t two;                       /* drawn from both sides */
+    uint8_t glow;                      /* it gives light (md_glow_rgb, FLM_UNLIT) */
 } mt[MD_TRIS];
 static int nt;
 
 /* the images: each material's palette over its texture's texels */
 static struct dr_img img[MD_IMAGES];
 static uint32_t img_pal[MD_IMAGES][256];
+static uint32_t img_own[MD_IMAGES][256];   /* the colours as loaded, before md_light's */
+static uint16_t img_n[MD_IMAGES];      /* how many */
 static uint8_t img_paint[MD_IMAGES];   /* the paint's material: its u moves by md_paint */
 static int nimg;
 /* the textures, each once, as palette indices, and their colours */
@@ -175,6 +181,9 @@ static int image(const struct flm *m, int i)
         uint32_t b = (p & 255) * ma.base[2] / 255, a = (p >> 24) * ma.base[3] / 255;
         pal[c] = a << 24 | r << 16 | g << 8 | b;
     }
+    for (c = 0; c < n; c++)
+        img_own[nimg][c] = pal[c];
+    img_n[nimg] = (uint16_t)n;
     o->px = t < 0 ? &one : txs[t].px;
     o->pal = pal;
     o->wlog = (uint8_t)(t < 0 ? 0 : lg2(txs[t].w));
@@ -236,6 +245,42 @@ static int pieces(struct md_model *o)
             }
         }
     return 0;
+}
+
+static int glow_colour(uint32_t c)
+{
+    int k;
+
+    for (k = 0; k < md_glow_n; k++)
+        if ((md_glow_rgb[k] & 0xffffff) == (c & 0xffffff))
+            return 1;
+    return 0;
+}
+
+/* 1 if image i's texel at the middle of vertices a, b, c is a colour that gives light. */
+static int glows(int i, int a, int b, int c)
+{
+    const struct dr_img *o = img + i;
+    uint32_t u = (uint32_t)((muv[a][0] + muv[b][0] + muv[c][0]) / 3), v = (uint32_t)((muv[a][1] + muv[b][1] + muv[c][1]) / 3);
+    uint32_t w = 1u << o->wlog, h = 1u << o->hlog;
+
+    if (!md_glow_n)
+        return 0;
+    return glow_colour(o->pal[o->px[((v * h) >> 16 & (h - 1)) * w + ((u * w) >> 16 & (w - 1))]]);
+}
+
+void md_light(uint32_t rgb, int ramp)
+{
+    uint32_t r = rgb >> 16 & 255, g = rgb >> 8 & 255, b = rgb & 255;
+    int i, c;
+
+    glow_ramp = ramp;
+    for (i = 0; i < nimg; i++)
+        for (c = 0; c < img_n[i]; c++) {
+            uint32_t p = img_own[i][c];
+            img_pal[i][c] = glow_colour(p) ? p
+                : (p & 0xff000000u) | ((p >> 16 & 255) * r / 255) << 16 | ((p >> 8 & 255) * g / 255) << 8 | (p & 255) * b / 255;
+        }
 }
 
 /* Model k's meshes, where their nodes stand at rest, into the pool. */
@@ -330,6 +375,7 @@ static int bake(struct md_model *o)
                     q->n[j] = (int16_t)(n[j] * 16384 / len);
                 q->img = (uint16_t)mat_img[part.material];
                 q->two = (mat.flags & FLM_DOUBLE_SIDED) && mat.alpha != FLM_OPAQUE;
+                q->glow = (mat.flags & FLM_UNLIT) || glows(q->img, base + (int)t[0], base + (int)t[1], base + (int)t[2]);
                 nt++;
             }
         }
@@ -345,7 +391,7 @@ int md_load(const uint8_t *p, uint32_t size)
     uint32_t n, k, sizes[MD_MODELS + 1];
 
 #define U32(at) ((uint32_t)(at)[0] | (uint32_t)(at)[1] << 8 | (uint32_t)(at)[2] << 16 | (uint32_t)(at)[3] << 24)
-    md_n = 0, nv = 0, nt = 0, nimg = 0, ntex = 0, npx = 0, npiece = 0;
+    md_n = 0, nv = 0, nt = 0, nimg = 0, ntex = 0, npx = 0, npiece = 0, glow_ramp = -1;
     if (size < 4 || (n = U32(q)) > MD_MODELS + 1 || n < 1)
         return 1;
     q += 4;
@@ -435,7 +481,9 @@ int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const 
             int vi = q->v[j];
             d[j].c = cam[vi];
             d[j].f = fog[vi];
-            if (s <= 0 || light[vi] < 0) {   /* seen from behind, or no normals: the face's, from the side seen */
+            if (q->glow && glow_ramp >= 0)
+                d[j].l = 255;          /* it gives light: its full colour (md_light) */
+            else if (s <= 0 || light[vi] < 0) {   /* seen from behind, or no normals: the face's, from the side seen */
                 if (flat < 0)
                     flat = s <= 0 ? dr_light(-n[0], -n[1], -n[2]) : dr_light(n[0], n[1], n[2]);
                 d[j].l = flat;
@@ -444,7 +492,7 @@ int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const 
             d[j].u = muv[o->v0 + vi][0] + (img_paint[q->img] ? md_paint * 8192 : 0), d[j].v = muv[o->v0 + vi][1];
         }
         dr_img = &img[q->img];
-        dr_poly(d, 3, 0, 0);
+        dr_poly(d, 3, q->glow && glow_ramp >= 0 ? glow_ramp : 0, 0);
         drawn++;
     }
     dr_img = 0;
