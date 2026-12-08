@@ -6,7 +6,7 @@ processors the check may keep busy, and what a step used. This one shares
 nothing: every step runs at once, where it was asked from, and the check
 keeps every processor busy. A game that runs many checks on one machine
 beside its person's own programs gives a share of its own, with these
-names, from its check module (check/README.md): Pinion's holds every
+names, from its check module (check/README.md): one game's holds every
 step below its person's programs, in turns, and main's check ahead of
 the lanes'.
 

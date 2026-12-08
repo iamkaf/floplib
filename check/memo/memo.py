@@ -135,7 +135,7 @@ def git_dir():
 # machine's own hooks (a core.hooksPath, a shell and a git at every
 # commit, ref moved and checkout: 150 ms a commit, 45 a ref, 12 and 5
 # without): a step that makes a repository of its own and commits in it
-# tests the game's tools, never the machine's hooks. One of Pinion's paid
+# tests the game's tools, never the machine's hooks. One such step paid
 # it in half its processor.
 GIVEN = dict(NO_BUS, FLOP_GIT=git_dir(),
              GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.hooksPath", GIT_CONFIG_VALUE_0=os.devnull)

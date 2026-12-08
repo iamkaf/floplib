@@ -563,7 +563,7 @@ def command(argv):
     this interpreter (-X utf8), sh, bash and the like by Git Bash's; a bare
     python3 or python is this interpreter (scoop's python3 is a 32-bit shim,
     which the store's tracer cannot enter); a bare name that only a script on
-    PATH has (a game's own bin, as Pinion's prlimit), that script."""
+    PATH has (a game's own bin of commands: a prlimit, say), that script."""
     if not WINDOWS or not argv:
         return argv
     argv = list(argv)

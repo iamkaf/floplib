@@ -1,56 +1,33 @@
 # The store: a step runs again only when what it read has changed
 
-`tools/pinion build` and `tools/pinion check` keep what each step did, in one
-store for the machine, shared by every worktree: `~/.cache/floplib`, or
-`$FLOP_STORE`. A step that read nothing that has changed since it passed,
-here or in any other worktree, is not run: its outputs are put back and what
-it said is said again. That is the whole of the instant loop.
+A game's build and check keep what each step did, in one store for the
+machine, shared by every worktree of every game: `~/.cache/floplib/store`,
+or `$FLOP_STORE`. A step that read nothing that has changed since it
+passed, here or in any other worktree, is not run: its outputs are put back
+and what it said is said again. That is the whole of the instant loop.
 
 | You want | Run |
 |---|---|
-| to know what would run, and why, before running anything | `tools/pinion fresh` (`--full`) |
-| the quick check, running only what a change reaches | `tools/pinion check` |
-| every subject run, kept or not | `tools/pinion check --again` (`build --again` too) |
-| the store's size, or to clear what nothing needs | `tools/pinion store` (`--prune`) |
+| a command run as a step: kept, or run and kept | `check/memo/memo.py [--again] COMMAND ...` |
+| a compile whose objects are kept | `check/memo/cc [--into DIR] COMPILER ARGS ...` |
+| the runner's subjects, each a step | `check/runner.py` (`--why` says what would run, and why) |
+| the store's own test, in a throwaway repository | `check/memo/rehearsal` |
 
-The full check (`tools/pinion check --full`) keeps each subject by what it
-read too, in this store, from a clean copy: after a change only the subjects
-it reaches run, on kaffe and on Glass (Kaf, 19 Nov: "I'd rather just not
-check things we haven't changed"), and its verdict says which ran. A commit
-that changes nothing a build step or a subject reads (only `tasks/`, `lab/`,
-`content/drafts/` or a `.md`, and none of it read by a step main's checks
-keep) runs nothing after it lands: `tools/land/land.py`'s `reached`.
-`check --full --again` runs every subject from an empty store of its own,
-trusting nothing kept: the check of the store, with `tools/check/gates/memo`.
-After a full check that ran a subject it times the loop a lane lives in: no
-change, one core file, one content file (`tools/show/numbers/`).
+A check from an empty store (`$FLOP_STORE` naming a new directory, every
+subject `--again`) trusts nothing kept: it is the check of the store.
 
-The quick check's own build (`tools/check/test/build`) is not a step: it runs
-every time, untraced, half a second when nothing changed, since `cc` keeps
-every object and does not even preprocess a file none of whose files
-changed (its direct mode, below). The subjects are kept by what they read
-of what it made, and each starts as soon as the stages of the build it
-needs are done (`tools/check/test/check`'s NEEDS). The check takes no turns
-for them: it is seconds of work, and the machine is shared between the
-projects by their slices' weights (`the game's share (check/share.py)`). The quick
-check starts them the longest first, and no more at a time than keep its
-processors busy, each counted as the processors its runs kept busy
-(`check`'s POOL): all at once, the longest ran at a third of a processor
-until the crowd thinned, and the check was as long as that made it. While
-main's quick check runs, the lanes' work slice is held to two processors
-and a full check to one (`ceiling.first`), so the ceiling's processors are
-the check's.
+The runner's build is not a step: it runs every time, untraced, half a
+second when nothing changed, since `cc` keeps every object and does not
+even preprocess a file none of whose files changed (its direct mode,
+below). The subjects are kept by what they read of what it made, and each
+starts as soon as the stages of the build it needs are done.
 
-A kept verdict waits for nobody: `check`, `fresh` and `build` look up what
-is kept where they are asked from, at the caller's priority, and only a
-step that must run joins the project's slice (`ceiling.adopt()`). A step
-of `tools/pinion build` that runs takes its turn first
-(`the game's share (check/share.py)`): the processors it kept busy last time, under the
-project's ceiling, shortest first, and says who is ahead while it waits; one
-that last used under five processor seconds takes no turn, and one under a
-second stays where it was asked from, niced. A step inside a step is in its
-turn already. Each entry keeps what its run cost: its wall seconds and its
-processor seconds.
+A step runs in the game's share of the machine (`check/share.py`, or the
+game's own: its check module's `share()`): a step that must run takes its
+turn there first, and joins the share's ground for work (`share.adopt()`);
+a kept verdict waits for nobody, looked up where it is asked from, at the
+caller's priority. Each entry keeps what its run cost: its wall seconds and
+its processor seconds.
 
 ## How it knows
 
@@ -78,14 +55,14 @@ processor seconds.
   by side, and its object kept by the compiler, the flags but -D, -U and -I
   (whose effect is in the text) and the file preprocessed (every header,
   from where). A header that changes recompiles exactly the files that
-  include it, and builds that differ only in a define (LINUX.COM's core,
-  the dev build's, the harnesses') share every object it leaves alone. Its
+  include it, and builds that differ only in a define (a shipped core,
+  a dev build's, the harnesses') share every object it leaves alone. Its
   direct mode remembers what each of a file's last sixteen preprocessings,
   in any worktree, read, by sha256, and preprocesses a file again only when
   none of them still holds. Harnesses built side by side that need one
   object wait for the first to compile it. `cc` itself is a C client
-  (`client.c`) of a server of `cc.py` kept warm for the worktree in
-  `pinion.slice`: a compile starts no interpreter, each worker is forked
+  (`client.c`) of a server of `cc.py` kept warm for the worktree, in
+  the game's slice where it names one (`FLOP_SLICE`): a compile starts no interpreter, each worker is forked
   warm into the caller's own cgroup (its weight), and the server keeps each
   file's hash by its stat. A traced step's `cc` runs `cc.py` in the step,
   where the tracer sees what it reads (hashed then by one `sha256sum`
@@ -114,10 +91,10 @@ processor seconds.
   traps are taken by a vectored exception handler, put back in a forked
   child, and `main` counts as entered (Cygwin runs the constructors from
   inside it); `ran.py` reads the COFF objects, and lld's map or binutils'.
-- **What that assumes,** which the full check from nothing (`check --full --again`) is the
+- **What that assumes,** which the full check from nothing (a check from an empty store) is the
   check of: a run depends on what its code and data are, never on where in
   memory they lie. A program that saves its own memory and takes it up
-  again (`pinion-turn -F`) passes on what made the state (`flop_cover_save`,
+  again passes on what made the state (`flop_cover_save`,
   `flop_cover_load`); one that never said what made it counts every function.
 
 ## The rules it keeps
@@ -131,21 +108,28 @@ processor seconds.
   writes again is no input, and a listing of a `build/` directory leaves out
   the names the step writes there. A step that let an old output decide what
   it does would break this, and the full check from nothing
-  (`check --full --again`) would say so.
+  (a check from an empty store) would say so.
 - A step inside a traced step (`FLOP_TRACED`) is looked up too, and on a hit
   shows its inputs to the tracer outside, so the outer step records them.
 - Some paths a step reads are no inputs: a `__pycache__`, git's objects
-  (named by what they hold; the refs that lead to them are inputs), Kaf's
-  reference pictures (git-ignored), and `check/memo/memo.py` and `the game's share (check/share.py)`,
-  which decide whether and when a step runs, never what it does; the full
-  check from nothing (`check --full --again`) is their check. Changing anything else here
+  (named by what they hold; the refs that lead to them are inputs), what
+  the game says no step can depend on (its check module's `IGNORE_UNDER`
+  and `IGNORE_FILES`: pictures git ignores, say), and `memo.py`, the
+  share's code and `check/flopgame.py`, which decide whether and when a
+  step runs, never what it does; a check from an empty store is their
+  check. Changing anything else here
   (`cc`, which compiles) changes every key that read it.
 - A step is told where the repository's git directory is (`FLOP_GIT`, no
   part of its key: `memo.py`'s `git_dir`), for what it keeps there by its
-  own hash of what made it (the pack's portraits and fits). It never asks
+  own hash of what made it (a packer's drawings, say). It never asks
   git: `git rev-parse` reads the worktree's `HEAD`, which every commit
   rewrites, and a step that read it is kept by no commit but its own.
-- Twenty lanes share the store: a step keeps its 64 newest entries, an entry
-  unused for three days goes, and a lookup tries first the entry that last
-  held in its own worktree. What a lookup found at each path is shared by
-  every step the process looks up.
+- Many worktrees share the store: a step keeps its 160 newest entries
+  (`KEEP`), an entry unused for three days goes, the store holds 10 GB
+  (`$FLOP_STORE_GB`), least recently used out first, and a lookup tries
+  first the entry that last held in its own worktree. What a lookup found
+  at each path is shared by every step the process looks up.
+- A harness that says what of the data file it read (linked with the
+  game's `DATA_WRAPS` wrapped, `cc.py`) is kept by the parts it read, by
+  the index floplib's packer writes beside the file (`FILE.index`), not by
+  every byte of it.
