@@ -1,0 +1,53 @@
+# Contributing
+
+Bug reports, fixes and measurements are welcome. Open an [issue](https://github.com/iamkaf/floplib/issues) for a bug or an idea, and a pull request for a change. Report a suspected vulnerability privately, as the [security policy](SECURITY.md) describes, not in a public issue.
+
+## What fits
+
+floplib holds what any floppy game would want: the contract between a core and a shell (`floplib.h`), the shells, the renderer, the data file's packer, the model reader and the check. A fix, a port of a shell, a smaller or faster piece, or a piece that a second game needs too all fit. What belongs to one game does not: nothing here names a game, a world or a story, and a game's names come from its own manifest. [AGENTS.md](AGENTS.md) has the rules the code keeps.
+
+`heddle/` and `ds5/` are pinned copies of [Heddle](https://github.com/iamkaf/heddle) and [ds5-native](https://github.com/iamkaf/ds5-native): send changes to them there. `tools/glb/stb_image.h` and `heddle/lzma/` are third-party code, kept unchanged.
+
+## Set up
+
+You need, on Linux:
+
+- gcc, which builds the Linux shell and a core for Linux;
+- clang, lld and LLVM's binary tools (`llvm-objcopy`, `llvm-objdump`, `llvm-dlltool`), which cross-build the Windows shell (CI uses LLVM 22; 18 is too old);
+- liblzma's headers, for the data file's packer;
+- Python 3 with Pillow, for the tests and to pack the executables;
+- Rust (cargo) and a checkout of [ds5-native](https://github.com/iamkaf/ds5-native), for the DualSense check only.
+
+The tests build what they need into `build/`, which git ignores.
+
+## Run the checks
+
+CI runs these on Ubuntu 26.04 (GCC 15, LLVM 22), from the repository root:
+
+```sh
+python3 tests/test.py
+python3 tests/pack.py
+mkdir -p build
+cc -O2 -I tests -I . -o build/image tests/image.c render/draw.c render/frame.c render/view.c render/tex.c base/fix.c -lm
+build/image
+example/build
+example/check/check
+DS5_NATIVE=../ds5-native example/feel/check
+```
+
+`tests/test.py` imports every test model with `tools/glb`, reads it back with `model/flm.c` built by gcc and by clang, and holds both to a Python reader of the `.glb`. `tests/pack.py` holds the data file's packer in C to the Python one, byte for byte. `build/image` checks the renderer's image on a face against sums done in the test. `example/build` makes the example game for Linux and Windows, and `example/check/check` runs its check: the core plays a script alike from gcc and clang, the keys do what they should, and a kept session plays again as it was played. `example/feel/check` holds the reports the shells send a DualSense to ds5-native's Rust crate, at the commit `ds5/ds5.sha256` pins; with ds5-native checked out beside floplib, `DS5_NATIVE` is not needed. All of it takes about half a minute. A pull request needs CI to pass.
+
+Two things CI does not run:
+
+- `FLOPLIB_WINE=1 python3 tests/test.py` also runs the model reader's Windows build under Wine. Setting up a Wine prefix can take minutes; `FLOPLIB_WINEPREFIX` names one already set up.
+- `tests/models/make.py` makes the test models again, in headless Blender. The models are committed, so only a change to the models needs it.
+
+A shell that changes should also be run by hand, on Linux and on Windows, from a floppy if you have one: the example's keys and pads are listed in the README.
+
+## Write the change
+
+Keep what a game ships freestanding and small. If a change affects the size of the shells, the renderer or a core, say what it costs on the disk in the pull request; the example's build prints its sizes.
+
+If you add a check to a reader or a packer, add a test that fails without it. A change to the data file's format goes into the C packer and the Python reference together, and `tests/pack.py` must still pass.
+
+Make each commit one change. Write its subject as a short plain sentence, and use its body to say why the change is needed and anything a reader of the diff can't see.

@@ -1,6 +1,8 @@
 # floplib
 
 <p>
+  <a href="https://github.com/iamkaf/floplib/actions/workflows/ci.yml"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/github/ci/iamkaf/floplib.svg?workflow=ci.yml&amp;branch=main&amp;variant=outline&amp;size=sm&amp;font=geist&amp;mode=dark"><img alt="CI status" src="https://shieldcn.dev/github/ci/iamkaf/floplib.svg?workflow=ci.yml&amp;branch=main&amp;variant=outline&amp;size=sm&amp;font=geist&amp;mode=light"></picture></a>
+  <a href="LICENSE"><picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/license-MIT.svg?variant=outline&amp;size=sm&amp;font=geist&amp;mode=dark"><img alt="MIT license" src="https://shieldcn.dev/badge/license-MIT.svg?variant=outline&amp;size=sm&amp;font=geist&amp;mode=light"></picture></a>
   <picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/Disk-1.44_MB_floppy-f59e0b.svg?logo=lu:Save&amp;variant=secondary&amp;mode=dark" /><img alt="Games on one 1.44 MB floppy" src="https://shieldcn.dev/badge/Disk-1.44_MB_floppy-f59e0b.svg?logo=lu:Save&amp;variant=secondary&amp;mode=light" /></picture>
   <picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/Written_in-freestanding_C-a78bfa.svg?logo=lu:Code&amp;variant=secondary&amp;mode=dark" /><img alt="Written in freestanding C" src="https://shieldcn.dev/badge/Written_in-freestanding_C-a78bfa.svg?logo=lu:Code&amp;variant=secondary&amp;mode=light" /></picture>
 </p>
@@ -9,7 +11,13 @@ The SDK for making whole games that ship on one 1.44 MB floppy disk and run nati
 
 A game is a freestanding C core that never calls the OS: each tick it takes the player's input and gives back one picture and one slice of sound, the same every time for the same inputs. floplib gives it the thin shells that own the window, the sound and the pads on each system, and the tools that pack, check, replay and put the game on a disk.
 
-It is being drawn out of [Pinion](https://github.com/iamkaf/pinion), an open-world RPG on a floppy, for [Racing Stars](https://github.com/iamkaf/racing-stars), a 3D racing game. So far it holds the contract, the shells, the data file's packer, the renderer and the check.
+It is being drawn out of Pinion, an open-world RPG on a floppy, for Racing Stars, a 3D racing game; both are private for now. So far it holds the contract, the shells, the data file's packer, the renderer and the check.
+
+```sh
+git clone https://github.com/iamkaf/floplib.git
+cd floplib
+example/build      # build/example/EXAMPLE.COM, EXAMPLE.EXE and EXAMPLE.DAT
+```
 
 ## What is here
 
@@ -73,3 +81,14 @@ Each executable packs itself and unpacks in memory when run. With `--core` the c
 
 **The example.** `example/build` makes `build/example/EXAMPLE.COM`, `EXAMPLE.EXE` and `EXAMPLE.DAT` from this tree alone: arrows, WASD or a pad move the square, Space or a pad's A sounds a tone heard from where the square is (and rumbles that pad, whose lightbar shows the square's colour), Escape or Start quits; its colours are its data file's one section, `LOOK`, and without the file the sky is red. A DualSense, by USB or Bluetooth, shows the rest of `flop_feel`: its player lights, the left trigger resisting and the right one a gun's (X makes both buzz, Y sets the right one's raw bytes), B a pulse heard in its haptics from where the square is and a knock when the square meets a side (on USB, as rumble), L1 with the gyro to steer, the touchpad to place the square, and its battery as bars under its dot; `example/feel/check` holds the shells' reports for all of it to [ds5-native](https://github.com/iamkaf/ds5-native)'s, byte for byte, with no controller. Its check, `example/check/check`, runs three subjects by floplib's runner and store: the core plays a script alike from gcc and clang, the keys do what this paragraph says, and a session kept as it was played plays again so. It needs gcc, clang, lld and llvm-objcopy, llvm-objdump and llvm-dlltool, liblzma for the data file's packer, and Python 3 to pack the executables (`linux/pack`, `windows/pack`); the data file needs no Python.
 
+## Contributing and security
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request: it has the checks CI runs and what they need. Report a suspected vulnerability privately, as [SECURITY.md](SECURITY.md) describes, not in a public issue.
+
+## License
+
+floplib is under the MIT license, in [LICENSE](LICENSE).
+
+- `heddle/` is [Heddle](https://github.com/iamkaf/heddle), under the MIT license ([heddle/LICENSE](heddle/LICENSE)). Its `lzma/` is from the LZMA SDK 9.20 by Igor Pavlov, in the public domain ([heddle/lzma/LICENSE](heddle/lzma/LICENSE)).
+- `ds5/` is from [ds5-native](https://github.com/iamkaf/ds5-native), under the MIT license ([ds5/LICENSE](ds5/LICENSE)).
+- `tools/glb/stb_image.h` is [stb_image](https://github.com/nothings/stb) v2.34 by Sean Barrett, in the public domain or under the MIT license, as its own text says.

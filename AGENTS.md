@@ -1,13 +1,34 @@
-# How we work
+# Working on floplib
 
-floplib is the SDK every one of Kaf's floppy games is built on (Kaf, 7 Dec: every game goes on a floppy). A session starts with no memory: read this file and `README.md`.
+floplib is an SDK for whole games that ship on one 1.44 MB floppy disk and run natively from it. Read this file and [`README.md`](README.md) first: the README's table says what each directory holds, and [`floplib.h`](floplib.h) is the contract between a game's core and a shell.
 
-- **What belongs here:** only what any game would want. Nothing in floplib names a game, a world or a story; a game's names come from its own manifest.
-- **Who uses it:** the games in `README.md`'s history line, checked out beside this repo, each pinning one commit of floplib by hash: a file naming the commit and each file's sha256, as `heddle/heddle.sha256` pins Heddle here.
-- **Its own name only:** nothing here names a game but that history line (`grep -ri` for each game's name finds only it).
-- **How it grows:** a piece moves here when a game needs something another game has. The game it came from moves onto the copy here in the same piece of work, and both still build.
-- **Rules it keeps:** freestanding C, no C library; native executables only; Linux cannot be dropped, Windows wanted; a core never calls the OS and is deterministic.
-- **Kaf** uses they/them. Answer first, keep it short.
-- **Git:** commit as `Kaf <53307144+iamkaf@users.noreply.github.com>`. Pushing, and making the GitHub repo, need Kaf's word.
-- **No Wine on kaffe** (it builds a prefix in Kaf's home, and spins). A Windows build runs on Glass, and only when a task says so.
-- **Several lanes share this checkout.** Commit your own files by named path as you go. Never `stash`, `reset`, `checkout`, `clean` or `add -A` here: uncommitted files that aren't yours are another lane's work. To pin floplib into a game while the tree is dirty, pin from a clean worktree of a commit: `git -C ~/code/floplib worktree add --detach "$TMP/floplib-pin" <commit>`, then the game's pin script with that path, then `git worktree remove` it.
+## What belongs here
+
+- **Only what any game would want.** Nothing in floplib names a game, a world or a story; a game's names come from its own manifest (`example/manifest.h` has every one). The README's history line is the one place a game is named.
+- **How it grows:** a piece moves here when a second game needs something the first one has. The game it came from moves onto the copy here in the same change, and both still build.
+- **How games use it:** each game pins one commit of floplib by hash, in a file naming the commit and each file's sha256, as `heddle/heddle.sha256` pins Heddle here.
+- **Pinned copies are changed upstream.** `heddle/` is [Heddle](https://github.com/iamkaf/heddle) and `ds5/` is [ds5-native](https://github.com/iamkaf/ds5-native)'s freestanding layer: change them in their own repositories and copy them again (`ds5/pin` for ds5-native), never here. `tools/glb/stb_image.h` and `heddle/lzma/` are third-party code, unchanged.
+
+## Rules of the code
+
+- **Freestanding C, no C library,** for everything a game ships: the shells, the renderer, the core's helpers. Assembly only for small pieces. The tools and tests run on the machine that builds a game, and may use its C library.
+- **A core never calls the OS and is deterministic:** the same inputs give the same pictures, sound and `flop_hash` from gcc and clang. It never allocates, reads a clock or uses floating point it has not proved bit-exact.
+- **Native executables only.** Linux cannot be dropped; Windows is wanted. Windows executables are cross-built on Linux with clang and lld-link.
+- **The C is held to the Python.** Where a tool exists in both (the data file's packer, the model reader's reference), the Python is the reference and the C makes the same bytes; a change goes into both.
+- **Bytes are measured.** A change to anything a game ships says what it costs on the disk.
+- **Comments say what the code does and why,** for a reader who has only this repository.
+
+## How to check
+
+From the repository's root, the commands CI runs ([`CONTRIBUTING.md`](CONTRIBUTING.md) has them all, and what they need):
+
+```sh
+python3 tests/test.py
+python3 tests/pack.py
+example/build
+example/check/check
+```
+
+## Git
+
+Make each commit one change, its subject a short plain sentence and its body why the change is needed.
