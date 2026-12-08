@@ -22,6 +22,9 @@ It is being drawn out of [Pinion](https://github.com/iamkaf/pinion), an open-wor
 | `pack/` | the data file's packer (`pack`, `datafile.py`, which says the format), the core's image packed into its section (`image`, `image.ld`, `core.py`) and the card's section (`card.py`) |
 | `heddle/` | the code filter and LZMA codec that pack the executables and the core, Python and C ([iamkaf/heddle](https://github.com/iamkaf/heddle), pinned in `heddle/heddle.sha256`) |
 | `example/` | a whole game in one file: a square, a tone, the keys and the pads, and a data file of one section, its colours |
+| `model/` | `flm.c`, the reader of a model: the node tree with its names, the triangles, materials, textures, animations and skins, freestanding, for a core |
+| `tools/glb/` | `glb.c`, a glTF 2.0 binary (`.glb`) into a model (`FORMAT.md`), built with one `cc` line; it names what it drops |
+| `tests/` | the models' tests: `python3 tests/test.py`, and the test models, made by headless Blender (`tests/models/make.py`) |
 
 ## How a game uses floplib
 

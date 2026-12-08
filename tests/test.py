@@ -1,0 +1,191 @@
+"""test.py: floplib's model tests. Run from the repository's root:
+
+  python3 tests/test.py
+
+For each model in tests/models/: tools/glb imports it; the bytes are the
+same on a second run and from gcc, clang and Windows' clang (the last
+built always, and run under Wine with FLOPLIB_WINE=1: Wine's first
+setting up of a prefix can take minutes, or spin, so it is asked for;
+FLOPLIB_WINEPREFIX names a prefix already set up); the reader, built by gcc and by clang,
+walks it to the same lines, and to tests/reference.py's reading of the
+.glb: the same nodes, triangles, materials, textures (a JPEG's pixels
+near, not the same), keys and skins, and poses within a hair of the
+reference's floats. model/flm.c builds freestanding for Linux and
+Windows with nothing undefined. Last, what each model costs: its .glb,
+the model, and the model after LZMA as Heddle packs a game's data.
+
+Python here is only the test and its reference: the tool and the reader
+are C, and need none.
+"""
+import lzma
+import os
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import reference  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, "build", "tests")
+MODELS = sorted(f[:-4] for f in os.listdir(os.path.join(ROOT, "tests", "models")) if f.endswith(".glb"))
+LZMA = [dict(id=lzma.FILTER_LZMA1, preset=9 | lzma.PRESET_EXTREME, lc=3, lp=0, pb=2)]   # Heddle's data profile
+fails = []
+
+
+def run(*cmd, **kw):
+    return subprocess.run(cmd, check=True, capture_output=True, **kw)
+
+
+def fail(msg):
+    fails.append(msg)
+    print("FAIL", msg)
+
+
+def build():
+    os.makedirs(OUT, exist_ok=True)
+    glb, walk = "tools/glb/glb.c", "tests/walk.c"
+    for cc in ("gcc", "clang"):
+        run(cc, "-O2", "-o", f"{OUT}/glb-{cc}", glb, "-lm", cwd=ROOT)
+        run(cc, "-O2", "-Wall", "-Wextra", "-Werror", "-o", f"{OUT}/walk-{cc}", walk, cwd=ROOT)
+        # the reader alone, freestanding, for both systems: nothing it needs from outside
+        for target in ("x86_64-linux-gnu", "x86_64-pc-windows-msvc"):
+            if cc == "gcc" and "windows" in target:
+                continue
+            obj = f"{OUT}/flm-{cc}-{target}.o"
+            flags = ["-ffreestanding", "-fno-builtin", "-nostdlib", "-O2", "-Wall", "-Wextra", "-Werror", "-c"]
+            run(*([cc] + (["--target=" + target] if cc == "clang" else []) + flags + ["model/flm.c", "-o", obj]), cwd=ROOT)
+            und = run("llvm-nm", "-u", obj).stdout.decode().split()
+            if und:
+                fail(f"model/flm.c built by {cc} for {target} needs {und}")
+    return windows()
+
+
+def windows():
+    """the tool built by clang for Windows, on no C library (tests/win/), to run under Wine if asked"""
+    if not shutil.which("lld-link") or not shutil.which("llvm-dlltool"):
+        print("skip: Windows' clang build (no lld-link or llvm-dlltool here)")
+        return None
+    w = f"{OUT}/win"
+    os.makedirs(w, exist_ok=True)
+    run("llvm-dlltool", "-m", "i386:x86-64", "-d", "tests/win/kernel32.def", "-l", f"{w}/kernel32.lib", cwd=ROOT)
+    run("clang", "--target=x86_64-pc-windows-msvc", "-ffreestanding", "-fno-math-errno", "-mno-stack-arg-probe", "-O2",
+        "-Itests/win/include",
+        "-c", "tests/win/glb-win.c", "-o", f"{w}/glb.o", cwd=ROOT)
+    run("lld-link", "/nologo", "/entry:start", "/subsystem:console", "/nodefaultlib", f"{w}/glb.o", f"{w}/kernel32.lib",
+        "/stack:16777216", f"/out:{w}/glb.exe", cwd=ROOT)
+    if not os.environ.get("FLOPLIB_WINE") or not shutil.which("wine"):
+        print("Windows' clang build made, not run (FLOPLIB_WINE=1 runs it under Wine)")
+        return None
+    try:
+        if wine(f"{w}/glb.exe").returncode != 2:
+            raise OSError
+    except (OSError, subprocess.TimeoutExpired):
+        fail("Windows' clang build does not run under Wine here")
+        return None
+    return f"{w}/glb.exe"
+
+
+def wine(exe, *args):
+    env = dict(os.environ, WINEDEBUG="-all", WINEDLLOVERRIDES="mscoree,mshtml=",
+               WINEPREFIX=os.environ.get("FLOPLIB_WINEPREFIX", os.path.join(OUT, "wineprefix")))
+    env.pop("DISPLAY", None)
+    env.pop("WAYLAND_DISPLAY", None)
+    return subprocess.run(["wine", exe] + list(args), env=env, capture_output=True, timeout=600)
+
+
+def walk_lines(text):
+    exact, rest, pose = [], [], []
+    for line in text.splitlines():
+        (rest if line.startswith("rest ") else pose if line.startswith("pose ") else exact).append(line)
+    return exact, rest, pose
+
+
+def check_model(name, winexe):
+    glb = f"tests/models/{name}.glb"
+    flm = f"{OUT}/{name}.flm"
+    run(f"{OUT}/glb-gcc", "-q", glb, flm, cwd=ROOT)
+    first = open(os.path.join(ROOT, flm), "rb").read()
+    run(f"{OUT}/glb-gcc", "-q", glb, flm + ".2", cwd=ROOT)
+    run(f"{OUT}/glb-clang", "-q", glb, flm + ".clang", cwd=ROOT)
+    for other, who in ((flm + ".2", "a second run"), (flm + ".clang", "clang")):
+        if open(os.path.join(ROOT, other), "rb").read() != first:
+            fail(f"{name}: the bytes from {who} differ from gcc's")
+    if winexe:
+        r = wine(winexe, "-q", glb, flm + ".win")
+        if r.returncode or not os.path.exists(os.path.join(ROOT, flm + ".win")):
+            fail(f"{name}: Windows' build failed under Wine: {r.stderr.decode()[-300:]}")
+        elif open(os.path.join(ROOT, flm + ".win"), "rb").read() != first:
+            fail(f"{name}: the bytes from Windows' clang differ from gcc's")
+
+    texdir = f"{OUT}/{name}.tex"
+    os.makedirs(os.path.join(ROOT, texdir), exist_ok=True)
+    walks = {cc: run(f"{OUT}/walk-{cc}", flm, texdir, cwd=ROOT).stdout.decode() for cc in ("gcc", "clang")}
+    if walks["gcc"] != walks["clang"]:
+        fail(f"{name}: the reader walks differently built by clang")
+    exact, rest, pose = walk_lines(walks["gcc"])
+    ref, near = reference.lines(os.path.join(ROOT, glb))
+
+    # every line the same, a JPEG texture's but its pixels
+    if len(exact) != len(ref):
+        fail(f"{name}: {len(exact)} lines walked, {len(ref)} in the reference")
+    for k, (a, b) in enumerate(zip(exact, ref)):
+        if b is None:
+            tex = int(a.split()[1])
+            head, px = near["jpeg"][tex]
+            if a.rsplit(" palette", 1)[0] != head:
+                fail(f"{name}: {a!r} is not {head!r}")
+            got = open(os.path.join(ROOT, texdir, f"{tex}.rgba"), "rb").read()
+            diff = [abs(got[4 * i + c] - px[i][c]) for i in range(len(px)) for c in range(4)]
+            mean, worst = sum(diff) / len(diff), max(diff)
+            print(f"  {name}: JPEG texture {tex} against Pillow's decoding: mean {mean:.2f}, worst {worst} of 255")
+            if mean > 1.5 or worst > 24:
+                fail(f"{name}: JPEG texture {tex} is too far from Pillow's decoding")
+        elif a != b:
+            fail(f"{name}: line {k}: walked {a!r}, the reference {b!r}")
+            break
+
+    # the poses: at rest, then each animation at nine times, near the reference's floats
+    trs = [near["trs"][k] for k in range(len(near["trs"]))]
+    W = reference.world(trs, near["parent"])
+    worst_m = 0
+    for line in rest:
+        f = line.split()
+        k, got = int(f[1]), [int(v) for v in f[2:]]
+        want = [W[k][i][c] for i in range(3) for c in range(4)]
+        worst_m = max(worst_m, max(abs(a - b) for a, b in zip(got, want)))
+    if worst_m > 8:
+        fail(f"{name}: a node's matrix at rest is {worst_m} / 65536 from the reference's")
+    worst_t = worst_r = 0
+    for line in pose:
+        f = line.split()
+        ai, t, node = int(f[1]), int(f[2]), int(f[3])
+        got_t, got_r, got_s = [int(v) for v in f[5:8]], [int(v) for v in f[9:13]], [int(v) for v in f[14:17]]
+        want = [list(map(float, x)) for x in near["trs"][node]]
+        for cn, pk, ip, keys in near["anims"][ai][1]:
+            if cn == node:
+                want[pk] = reference.sample(keys, pk, ip, t)
+        worst_t = max([worst_t] + [abs(a - b) for a, b in zip(got_t + got_s, want[0] + want[2])])
+        worst_r = max([worst_r] + [abs(a - b) for a, b in zip(got_r, want[1])])
+    if worst_t > 4 or worst_r > 3:
+        fail(f"{name}: a pose is {worst_t:.1f} / 65536 or {worst_r:.1f} / 16384 from the reference's")
+
+    packed = len(lzma.compress(first, format=lzma.FORMAT_RAW, filters=LZMA))
+    print(f"  {name}: {len(exact) + len(rest) + len(pose)} lines as the reference's; "
+          f"{os.path.getsize(os.path.join(ROOT, glb))} bytes of .glb, {len(first)} of model, {packed} after LZMA")
+    return len(first), packed
+
+
+def main():
+    winexe = build()
+    print(f"models: {', '.join(MODELS)}" + ("" if winexe else " (no Windows' clang run)"))
+    for name in MODELS:
+        check_model(name, winexe)
+    if fails:
+        print(f"{len(fails)} failed")
+        sys.exit(1)
+    print("all held" + (", Windows' clang included" if winexe else ""))
+
+
+if __name__ == "__main__":
+    main()
