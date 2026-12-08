@@ -1,12 +1,12 @@
 /* keys.h: a key's place as both shells know it, to its USB HID usage
-   (floplib.h's FL_KEY_*). Included by each shell.
+   (floplib.h's FLOP_KEY_*). Included by each shell.
 
-   fl_hid[c] is the usage of the key Linux's evdev numbers c (X11's keycode
+   flop_hid[c] is the usage of the key Linux's evdev numbers c (X11's keycode
    less 8), 0 for one floplib does not name. The PC's scancodes, which
    Windows gives, are evdev's numbers below 0x59; a scancode with the
-   extended bit is fl_ext's evdev number first. */
+   extended bit is flop_ext's evdev number first. */
 
-static const uint8_t fl_hid[128] = {
+static const uint8_t flop_hid[128] = {
     0, 41, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 45, 46, 42, 43,             /* Esc, 1 to 0, - =, Backspace, Tab */
     20, 26, 8, 21, 23, 28, 24, 12, 18, 19, 47, 48, 40, 224, 4, 22,             /* Q to P, [ ], Enter, LCtrl, A, S */
     7, 9, 10, 11, 13, 14, 15, 51, 52, 53, 225, 49, 29, 27, 6, 25,              /* D to L, ; ' `, LShift, \, Z to V */
@@ -18,7 +18,7 @@ static const uint8_t fl_hid[128] = {
 };
 
 /* An extended scancode (0xE0 before it) to its evdev number, or 0. */
-static inline uint8_t fl_ext(uint32_t sc)
+static inline uint8_t flop_ext(uint32_t sc)
 {
     static const uint8_t from[] = { 0x1C, 0x1D, 0x35, 0x37, 0x38, 0x45, 0x47, 0x48, 0x49, 0x4B, 0x4D,
                                     0x4F, 0x50, 0x51, 0x52, 0x53, 0x5B, 0x5C, 0x5D };

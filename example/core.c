@@ -17,31 +17,31 @@ static struct {
     uint32_t ticks;
     uint8_t  tone, pads, held; /* sounding; pads present; pads holding A */
 } s;
-static uint32_t most = 1;      /* fl_screen's */
+static uint32_t most = 1;      /* flop_screen's */
 
-int  fl_load(const void *data, uint32_t size) { (void)data; (void)size; return 0; }
-int  fl_keep(const void *file, uint32_t size) { (void)file; (void)size; return 0; }
-int  fl_save(void *p, int quitting) { (void)p; (void)quitting; return 0; }   /* nothing to save */
-void fl_saved(int where) { (void)where; }
-void fl_screen(uint32_t m) { most = m; }
-const void *fl_icon(uint32_t side) { (void)side; return 0; }
-uint32_t fl_pointer(uint32_t *px)
+int  flop_load(const void *data, uint32_t size) { (void)data; (void)size; return 0; }
+int  flop_keep(const void *file, uint32_t size) { (void)file; (void)size; return 0; }
+int  flop_save(void *p, int quitting) { (void)p; (void)quitting; return 0; }   /* nothing to save */
+void flop_saved(int where) { (void)where; }
+void flop_screen(uint32_t m) { most = m; }
+const void *flop_icon(uint32_t side) { (void)side; return 0; }
+uint32_t flop_pointer(uint32_t *px)
 {
-    for (int i = 0; i < FL_POINTER_W * FL_POINTER_H; i++) px[i] = 0;
+    for (int i = 0; i < FLOP_POINTER_W * FLOP_POINTER_H; i++) px[i] = 0;
     return 0;
 }
-uint32_t fl_want(void) { return (most < 3 ? most : 3) << 8 | FL_WANT_WINDOW; }
-uint32_t fl_rumble(uint32_t pad) { return s.held >> pad & 1 ? 0x80c0 : 0; }
+uint32_t flop_want(void) { return (most < 3 ? most : 3) << 8 | FLOP_WANT_WINDOW; }
+uint32_t flop_rumble(uint32_t pad) { return s.held >> pad & 1 ? 0x80c0 : 0; }
 
-void fl_init(void)
+void flop_init(void)
 {
-    s.x = (FL_W - SIDE) / 2;
-    s.y = (FL_H - SIDE) / 2;
+    s.x = (FLOP_W - SIDE) / 2;
+    s.y = (FLOP_H - SIDE) / 2;
     s.phase = s.ticks = 0;
     s.tone = s.pads = s.held = 0;
 }
 
-uint32_t fl_hash(void)
+uint32_t flop_hash(void)
 {
     const uint8_t *p = (const uint8_t *)&s;
     uint32_t h = 0x811c9dc5u;
@@ -49,55 +49,55 @@ uint32_t fl_hash(void)
     return h;
 }
 
-int fl_tick(const struct fl_input *in, uint32_t *px, int16_t *audio)
+int flop_tick(const struct flop_input *in, uint32_t *px, int16_t *audio)
 {
-    int dx = 0, dy = 0, quit = fl_key(in, FL_KEY_ESCAPE);
-    dx += fl_key(in, FL_KEY_RIGHT) || fl_key(in, FL_KEY_LETTER('D'));
-    dx -= fl_key(in, FL_KEY_LEFT) || fl_key(in, FL_KEY_LETTER('A'));
-    dy += fl_key(in, FL_KEY_DOWN) || fl_key(in, FL_KEY_LETTER('S'));
-    dy -= fl_key(in, FL_KEY_UP) || fl_key(in, FL_KEY_LETTER('W'));
-    s.tone = (uint8_t)fl_key(in, FL_KEY_SPACE);
+    int dx = 0, dy = 0, quit = flop_key(in, FLOP_KEY_ESCAPE);
+    dx += flop_key(in, FLOP_KEY_RIGHT) || flop_key(in, FLOP_KEY_LETTER('D'));
+    dx -= flop_key(in, FLOP_KEY_LEFT) || flop_key(in, FLOP_KEY_LETTER('A'));
+    dy += flop_key(in, FLOP_KEY_DOWN) || flop_key(in, FLOP_KEY_LETTER('S'));
+    dy -= flop_key(in, FLOP_KEY_UP) || flop_key(in, FLOP_KEY_LETTER('W'));
+    s.tone = (uint8_t)flop_key(in, FLOP_KEY_SPACE);
     s.pads = in->pads;
     s.held = 0;
-    for (int n = 0; n < FL_PADS; n++) {
-        const struct fl_pad *p = &in->pad[n];
+    for (int n = 0; n < FLOP_PADS; n++) {
+        const struct flop_pad *p = &in->pad[n];
         if (!(in->pads >> n & 1)) continue;
-        dx += (p->buttons & FL_PAD_RIGHT || p->lx > 12000) - (p->buttons & FL_PAD_LEFT || p->lx < -12000);
-        dy += (p->buttons & FL_PAD_DOWN || p->ly < -12000) - (p->buttons & FL_PAD_UP || p->ly > 12000);
-        if (p->buttons & FL_PAD_A) s.held |= (uint8_t)(1 << n), s.tone = 1;
-        quit |= !!(p->buttons & FL_PAD_START);
+        dx += (p->buttons & FLOP_PAD_RIGHT || p->lx > 12000) - (p->buttons & FLOP_PAD_LEFT || p->lx < -12000);
+        dy += (p->buttons & FLOP_PAD_DOWN || p->ly < -12000) - (p->buttons & FLOP_PAD_UP || p->ly > 12000);
+        if (p->buttons & FLOP_PAD_A) s.held |= (uint8_t)(1 << n), s.tone = 1;
+        quit |= !!(p->buttons & FLOP_PAD_START);
     }
     s.x += 2 * (dx > 0) - 2 * (dx < 0);
     s.y += 2 * (dy > 0) - 2 * (dy < 0);
-    s.x = s.x < 0 ? 0 : s.x > FL_W - SIDE ? FL_W - SIDE : s.x;
-    s.y = s.y < 0 ? 0 : s.y > FL_H - SIDE ? FL_H - SIDE : s.y;
+    s.x = s.x < 0 ? 0 : s.x > FLOP_W - SIDE ? FLOP_W - SIDE : s.x;
+    s.y = s.y < 0 ? 0 : s.y > FLOP_H - SIDE ? FLOP_H - SIDE : s.y;
     s.ticks++;
 
     /* The picture: a sky darkening downward, the square, the pads' dots. */
-    for (int y = 0; y < FL_H; y++)
-        for (int x = 0; x < FL_W; x++) {
+    for (int y = 0; y < FLOP_H; y++)
+        for (int x = 0; x < FLOP_W; x++) {
             uint32_t c = (uint32_t)(40 + y / 3) << 16 | (uint32_t)(60 + y / 2) << 8 | (uint32_t)(150 - y / 2);
             if (x >= s.x && x < s.x + SIDE && y >= s.y && y < s.y + SIDE)
                 c = s.tone ? 0xffe070u : 0xf0f0f0u;
-            for (int n = 0; n < FL_PADS; n++)
+            for (int n = 0; n < FLOP_PADS; n++)
                 if (s.pads >> n & 1 && y >= 4 && y < 8 && x >= 4 + 8 * n && x < 8 + 8 * n)
                     c = s.held >> n & 1 ? 0xffe070u : 0x60ff90u;
-            px[y * FL_W + x] = c;
+            px[y * FLOP_W + x] = c;
         }
 
     /* The sound: a 440 Hz triangle while the tone sounds, each channel as
        loud as the square is near its side. */
-    for (int i = 0; i < FL_SAMPLES; i++) {
+    for (int i = 0; i < FLOP_SAMPLES; i++) {
         int32_t v = 0;
         if (s.tone) {
             uint32_t t = s.phase >> 16;                       /* 0 to 65535, a turn */
             v = (int32_t)(t < 32768 ? t : 65535 - t) - 16384; /* -16384 to 16383 */
             v /= 4;
-            s.phase += (uint32_t)(440ull * 4294967296ull / FL_RATE);
+            s.phase += (uint32_t)(440ull * 4294967296ull / FLOP_RATE);
         }
-        int32_t r = s.x + SIDE / 2;                           /* 0 to FL_W */
-        int16_t left = (int16_t)(v * (FL_W - r) / FL_W), right = (int16_t)(v * r / FL_W);
-        if (FL_CHANNELS == 2) audio[2 * i] = left, audio[2 * i + 1] = right;
+        int32_t r = s.x + SIDE / 2;                           /* 0 to FLOP_W */
+        int16_t left = (int16_t)(v * (FLOP_W - r) / FLOP_W), right = (int16_t)(v * r / FLOP_W);
+        if (FLOP_CHANNELS == 2) audio[2 * i] = left, audio[2 * i + 1] = right;
         else audio[i] = (int16_t)v;
     }
     return quit;

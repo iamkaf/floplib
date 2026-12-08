@@ -14,7 +14,7 @@
 #
 # With --image the core is not in it: the data file carries it once for
 # both shells, compiled by gcc, and ../base/image.c, linked here in its
-# place, loads it on the first fl_load and calls it in the System V
+# place, loads it on the first flop_load and calls it in the System V
 # convention (floplib.h). Then what is here is the shell (main.c), the
 # loader, the C library's few functions the compiler calls (../base/rt.c),
 # and the stub with the decoders, which the loader uses too. With --core,
@@ -62,7 +62,7 @@ T="--target=x86_64-pc-windows-msvc"
 FLAGS="-DHEDDLE_CHECKED -std=c11 -Oz -ffreestanding -nostdlib -fno-stack-protector
        -fno-asynchronous-unwind-tables -fno-unwind-tables
        -ffunction-sections -fdata-sections
-       -Wall -Wextra -Werror -include $manifest ${image:+-DFL_IMAGE}"
+       -Wall -Wextra -Werror -include $manifest ${image:+-DFLOP_IMAGE}"
 
 for d in kernel32 user32 gdi32 winmm; do
     llvm-dlltool -m i386:x86-64 -d "$fl/windows/$d.def" -l "$o/$d.lib"

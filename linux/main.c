@@ -9,7 +9,7 @@
 
    The screen: the window opens on the monitor the pointer is on
    (XINERAMA), fullscreen as the window manager does it (_NET_WM_STATE),
-   or as a window of the size the core asks for (floplib.h's fl_want),
+   or as a window of the size the core asks for (floplib.h's flop_want),
    centred; Alt+Enter and F11 switch. Around the picture is the window's
    own black.
 
@@ -21,10 +21,10 @@
    relative motion. Fullscreen it is grabbed at once; in a window, after
    a click in it, or when the core's pointer gives way to the view with
    the pointer over the window. Where the core wants its own pointer, the
-   grab goes and the window's cursor is the core's arrow (fl_pointer), at
+   grab goes and the window's cursor is the core's arrow (flop_pointer), at
    the picture's scale, as a RENDER cursor: the server and the compositor
    move it with the mouse, as fast as the desktop's, and the core, told
-   (FL_MOUSE_SHOWN), draws none; where the pointer is still goes to the core.
+   (FLOP_MOUSE_SHOWN), draws none; where the pointer is still goes to the core.
    Where the core turns the view, the cursor is a blank one. Losing focus, or being unmapped, ungrabs, and the
    game waits: no tick and no sound until it is in front again.
 
@@ -36,7 +36,7 @@
    number and 8), as floplib.h's HID usage (../base/keys.h); what it types
    by the layout's keysyms, as Windows-1252.
 
-   The sound: one playback stream, s16le at FL_RATE, FL_CHANNELS of them,
+   The sound: one playback stream, s16le at FLOP_RATE, FLOP_CHANNELS of them,
    written once a tick. The tick clock is the system clock, nudged by how far the stream's
    fill is from its target so that the sound card's clock cannot drift the
    buffer into gaps or delay. With no sound server, the game runs silent.
@@ -102,13 +102,13 @@ static i64 io(i64 n, i64 fd, const void *p, i64 len, i64 flags)
 static int savefailed;
 static void warn_save(void);
 static void keep(int quitting);   /* the save, below */
-#ifdef FL_DEV
-static int started;               /* fl_dev_begin has been called */
+#ifdef FLOP_DEV
+static int started;               /* flop_dev_begin has been called */
 NOINLINE static void quit(int code)
 {
     keep(1);
     if (savefailed) warn_save(), code = 1;
-    if (started) started = 0, fl_dev_end();   /* what the tools keep, written out */
+    if (started) started = 0, flop_dev_end();   /* what the tools keep, written out */
     sc(SYS_exit, code, 0, 0);
     for (;;) {}
 }
@@ -123,8 +123,8 @@ NOINLINE static void quit(int code) { keep(1); if (savefailed) warn_save(), code
    before it died with nothing saved. */
 static volatile int asked;
 static void ask_end(int s) { (void)s; asked = 1; }
-void fl_restore(void);           /* the kernel returns from ask_end through it: rt_sigreturn */
-__asm__(".pushsection .text.fl_restore,\"ax\"\nfl_restore:\nmov $15, %eax\nsyscall\n.popsection");
+void flop_restore(void);           /* the kernel returns from ask_end through it: rt_sigreturn */
+__asm__(".pushsection .text.flop_restore,\"ax\"\nflop_restore:\nmov $15, %eax\nsyscall\n.popsection");
 
 static void die(void)
 {
@@ -222,13 +222,13 @@ static i64 anon(i64 n)
     return (u64)p > (u64)-4096 ? 0 : p;
 }
 
-#ifdef FL_IMAGE
+#ifdef FLOP_IMAGE
 /* The core's image (../base/image.c, in the core's place): its memory,
    its code made read and execute only, and the end when the data file has
    no core to give. */
-void *fl_core_alloc(u32 n) { return (void *)anon(n); }
-int fl_core_protect(void *p, u32 n) { return (int)sc(10 /* mprotect */, (i64)p, n, 5 /* read, execute */); }
-__attribute__((noreturn)) void fl_nocore(void)
+void *flop_core_alloc(u32 n) { return (void *)anon(n); }
+int flop_core_protect(void *p, u32 n) { return (int)sc(10 /* mprotect */, (i64)p, n, 5 /* read, execute */); }
+__attribute__((noreturn)) void flop_nocore(void)
 {
     static const char m[] = GAME_ID ": " GAME_DATA ", beside " GAME_LINUX ", is missing or damaged,"
                             " or the system will not run the game's code from it\n";
@@ -344,7 +344,7 @@ static u32 atom(const char *name, int len)
    RENDER Composite. */
 static struct {
     u32 put[7];
-    u32 px[FL_W * FL_H];
+    u32 px[FLOP_W * FLOP_H];
     u32 comp[9];
 } fr;
 
@@ -358,12 +358,12 @@ static int redraw;                /* the window needs the picture again */
 
 static void resize(u32 w, u32 h)
 {
-    u32 s = w / FL_W < h / FL_H ? w / FL_W : h / FL_H;
+    u32 s = w / FLOP_W < h / FLOP_H ? w / FLOP_W : h / FLOP_H;
     if (s < 1) s = 1;
     if (s > 8) s = 8;             /* the affine transform stays exact to 8x */
     scale = s;
-    ox = ((int)w - FL_W * (int)s) / 2;
-    oy = ((int)h - FL_H * (int)s) / 2;
+    ox = ((int)w - FLOP_W * (int)s) / 2;
+    oy = ((int)h - FLOP_H * (int)s) / 2;
     cx = w / 2;
     cy = h / 2;
     u32 k = (65536 + s / 2) / s;
@@ -371,30 +371,30 @@ static void resize(u32 w, u32 h)
     xsend(t, sizeof t);
     fr.comp[0] = render | 8 << 8 | 9 << 16;
     fr.comp[7] = (u16)ox | (u32)oy << 16;
-    fr.comp[8] = FL_W * s | FL_H * s << 16;
+    fr.comp[8] = FLOP_W * s | FLOP_H * s << 16;
     redraw = 1;
 }
 
-/* The core's arrow as the window's cursor (fl_pointer), at the picture's
+/* The core's arrow as the window's cursor (flop_pointer), at the picture's
    scale: a pixmap of depth 32, its picture, a RENDER cursor made from it,
    and the pixmap freed. Made again, under the other of its two ids, when
    the arrow or the scale changes; 0 where RENDER has no format for it. */
 static u32 arrow, arrowkey;
 static struct {
     u32 put[6];
-    u32 px[FL_POINTER_W * 8 * FL_POINTER_H * 8];
+    u32 px[FLOP_POINTER_W * 8 * FLOP_POINTER_H * 8];
 } ar;
 
 static u32 pointer(void)
 {
-    static u32 shape[FL_POINTER_W * FL_POINTER_H];
-    u32 key = fl_pointer(shape) * 9 + scale, w = FL_POINTER_W * scale, h = FL_POINTER_H * scale;
+    static u32 shape[FLOP_POINTER_W * FLOP_POINTER_H];
+    u32 key = flop_pointer(shape) * 9 + scale, w = FLOP_POINTER_W * scale, h = FLOP_POINTER_H * scale;
     if (!argb || key == arrowkey) return arrow;
     u32 old = arrow, pm = blank + 5, g = blank + 6, p = blank + 7;
     arrow = arrow == blank + 3 ? blank + 4 : blank + 3;
     arrowkey = key;
     for (u32 y = 0; y < h; y++)
-        for (u32 x = 0; x < w; x++) ar.px[y * w + x] = shape[y / scale * FL_POINTER_W + x / scale];
+        for (u32 x = 0; x < w; x++) ar.px[y * w + x] = shape[y / scale * FLOP_POINTER_W + x / scale];
     u32 cp[4] = { 53 | 32 << 8 | 4 << 16, pm, root, w | h << 16 };   /* CreatePixmap */
     xsend(cp, sizeof cp);
     u32 cg[4] = { 55 | 4 << 16, g, pm, 0 };                          /* CreateGC */
@@ -423,7 +423,7 @@ static u32 pointer(void)
     return arrow;
 }
 
-/* Fullscreen, or a window of the size w asks for (fl_want), centred on
+/* Fullscreen, or a window of the size w asks for (flop_want), centred on
    the monitor: the window manager's _NET_WM_STATE, by a client message. */
 static void screen(u32 w)
 {
@@ -431,8 +431,8 @@ static void screen(u32 w)
                                     ~w & 1, full, 0, 1, 0 };
     xsend(q, sizeof q);
     if (w & 1) {
-        u32 c[7] = { 12 | 7 << 16, wid, 15, mx + ((int)mw - FL_W * (int)s) / 2,
-                     my + ((int)mh - FL_H * (int)s) / 2, FL_W * s, FL_H * s };
+        u32 c[7] = { 12 | 7 << 16, wid, 15, mx + ((int)mw - FLOP_W * (int)s) / 2,
+                     my + ((int)mh - FLOP_H * (int)s) / 2, FLOP_W * s, FLOP_H * s };
         xsend(c, sizeof c);
     }
 }
@@ -450,38 +450,38 @@ static void prop(u32 p, u32 type, u32 n, const void *d)
 
 /* Each key by its place, as floplib.h's HID usage (../base/keys.h): X's
    keycode is evdev's number and 8. */
-static u32 hid(int code) { return code >= 8 && code < 136 ? fl_hid[code - 8] : 0; }
+static u32 hid(int code) { return code >= 8 && code < 136 ? flop_hid[code - 8] : 0; }
 
 static u8 held[32];               /* bit k: the key of usage k is down */
 static u8 tapped[32];             /* the same bits, pressed since the last tick: a tap
                                      inside one drain still reaches the core */
-static u32 buttons, btapped;      /* FL_MOUSE_LEFT, _RIGHT and _MIDDLE: down; pressed since the last tick */
+static u32 buttons, btapped;      /* FLOP_MOUSE_LEFT, _RIGHT and _MIDDLE: down; pressed since the last tick */
 static int grabbed;
 static int front = 1, mapped = 1; /* focused, and not minimized: the game runs */
 static int inside, arm;           /* the pointer is over the window; a click asks for the grab */
 static int ax, ay, seen;          /* where the pointer is in the picture, ungrabbed, once seen */
 static int wheel;                 /* the wheel's notches not yet told, above 0 away from the player:
                                      buttons 4 and 5 */
-static u32 want;                  /* fl_want after the last tick */
+static u32 want;                  /* flop_want after the last tick */
 static u16 warpseq;
 static int warping;
 static int lx, ly;                /* last pointer position seen */
-static struct fl_input in;
+static struct flop_input in;
 static u16 keysym[256][2];        /* each keycode's, plain and with Shift: the layout's */
 
-#ifdef FL_DEV
+#ifdef FLOP_DEV
 /* What the dev build's tools ask of a shell (floplib.h). */
 static void data(void);
 static const u8 *devdata;
 static int devndata;
 static char devpath[4096 + 256], exedir[4096 + 1];
 
-const char *fl_dev_env(const char *name) { return env_get(name); }
-uint32_t fl_dev_pid(void) { return (u32)sc(39 /* getpid */, 0, 0, 0); }
-const void *fl_dev_data(uint32_t *size) { *size = devndata; return devdata; }
-void fl_dev_reload(void) { data(); }
+const char *flop_dev_env(const char *name) { return env_get(name); }
+uint32_t flop_dev_pid(void) { return (u32)sc(39 /* getpid */, 0, 0, 0); }
+const void *flop_dev_data(uint32_t *size) { *size = devndata; return devdata; }
+void flop_dev_reload(void) { data(); }
 
-uint64_t fl_dev_wall(void)
+uint64_t flop_dev_wall(void)
 {
     i64 t[2];
     sc(SYS_clock_gettime, 0, (i64)t, 0);
@@ -489,7 +489,7 @@ uint64_t fl_dev_wall(void)
 }
 
 /* The directory, with its '/', that /proc/self/exe is in; "" with none. */
-const char *fl_dev_exe(void)
+const char *flop_dev_exe(void)
 {
     i64 k = sc(SYS_readlink, (i64)"/proc/self/exe", (i64)exedir, 4096);
     char *e = exedir + (k > 0 && k < 4096 ? k : 0);
@@ -498,13 +498,13 @@ const char *fl_dev_exe(void)
     return exedir;
 }
 
-uint32_t fl_dev_read(const char *path, void *p, uint32_t cap)
+uint32_t flop_dev_read(const char *path, void *p, uint32_t cap)
 {
     return (u32)slurp(path, p, (int)(cap > 0x7fffffff ? 0x7fffffff : cap));
 }
 
 /* n bytes to path, making the directories on the way. */
-int fl_dev_write(const char *path, const void *p, uint32_t n, int append)
+int flop_dev_write(const char *path, const void *p, uint32_t n, int append)
 {
     i64 k;
     if (!path_join(devpath, sizeof devpath, path, "")) return -1;
@@ -573,8 +573,8 @@ static int xhave;
 static void seen_xy(int x, int y)
 {
     ax = (x - ox) / (int)scale, ay = (y - oy) / (int)scale;
-    ax = x < ox ? 0 : ax >= FL_W ? FL_W - 1 : ax;  /* on the border: its nearest pixel */
-    ay = y < oy ? 0 : ay >= FL_H ? FL_H - 1 : ay;
+    ax = x < ox ? 0 : ax >= FLOP_W ? FLOP_W - 1 : ax;  /* on the border: its nearest pixel */
+    ay = y < oy ? 0 : ay >= FLOP_H ? FLOP_H - 1 : ay;
     seen = 1;
 }
 
@@ -593,8 +593,8 @@ static void events(void)
         int t = e[0] & 127;
         if (window_seq && t != 11 && (short)(*(u16 *)(e + 2) - frame_seq) >= 4)
             window_seq = 0;
-        u32 k = hid(e[1]), bit = 1u << (k & 7), m = e[1] == 1 ? FL_MOUSE_LEFT : e[1] == 3 ? FL_MOUSE_RIGHT
-                                                    : e[1] == 2 ? FL_MOUSE_MIDDLE : 0;
+        u32 k = hid(e[1]), bit = 1u << (k & 7), m = e[1] == 1 ? FLOP_MOUSE_LEFT : e[1] == 3 ? FLOP_MOUSE_RIGHT
+                                                    : e[1] == 2 ? FLOP_MOUSE_MIDDLE : 0;
         switch (t) {
         case 0:
             if (window_seq && (*(u16 *)(e + 2) == window_seq ||
@@ -613,7 +613,7 @@ static void events(void)
         case 4:
             seen_at(e);
             wheel += (e[1] == 4) - (e[1] == 5);
-            if (grabbed || want & FL_WANT_POINTER)
+            if (grabbed || want & FLOP_WANT_POINTER)
                 buttons |= m, btapped |= m;
             else if (e[1] == 1)
                 arm = 1;
@@ -679,7 +679,7 @@ static void events(void)
 
 /* ---- sound ---- */
 
-#define TICK_BYTES (FL_SAMPLES * FL_CHANNELS * 2)
+#define TICK_BYTES (FLOP_SAMPLES * FLOP_CHANNELS * 2)
 #define TARGET (3 * TICK_BYTES)   /* the fill the clock steers towards: 50 ms */
 
 static int pfd = -1;
@@ -693,7 +693,7 @@ static int phave;
    holds the stream's write and read indexes. */
 static struct {
     u32 hdr[5];
-    int16_t s[FL_SAMPLES * FL_CHANNELS];
+    int16_t s[FLOP_SAMPLES * FLOP_CHANNELS];
     u8 q[44];
 } au;
 
@@ -717,14 +717,14 @@ static const u8 pa_auth[] = {
    each named for the game: its name, a string, is 't' and its bytes to
    their nul. */
 #define BE4(x) (u8)((x) >> 24), (u8)((x) >> 16 & 255), (u8)((x) >> 8 & 255), (u8)((x) & 255)
-#if FL_CHANNELS == 1
+#if FLOP_CHANNELS == 1
 #define PA_MAP 'm', 1, 0                              /* channel map: mono */
 #define PA_VOL 'v', 1, 0, 1, 0, 0                     /* full volume */
 #else
 #define PA_MAP 'm', 2, 1, 2                           /* channel map: left, right */
 #define PA_VOL 'v', 2, 0, 1, 0, 0, 0, 1, 0, 0         /* full volume, both */
 #endif
-#define PA_REST (43 + 5 * FL_CHANNELS)
+#define PA_REST (43 + 5 * FLOP_CHANNELS)
 static const struct {
     u8 h1[20], c1[11]; char n1[sizeof GAME_NAME];
     u8 h2[20], c2[11]; char n2[sizeof GAME_NAME];
@@ -738,7 +738,7 @@ static const struct {
     { 'L', 0, 0, 0, 3,            /* CREATE_PLAYBACK_STREAM */
       'L', 0, 0, 0, 2,            /* tag 2 */
       't' }, GAME_NAME,
-    { 'a', 3, FL_CHANNELS, BE4(FL_RATE),          /* s16le */
+    { 'a', 3, FLOP_CHANNELS, BE4(FLOP_RATE),          /* s16le */
       PA_MAP,
       'L', 255, 255, 255, 255,    /* any sink */
       'N',                        /* the default sink */
@@ -835,17 +835,17 @@ static void stream_ready(void)
 
 /* ---- the data file ---- */
 
-int fl_card(const u8 *f, u32 n, u32 size, u32 *px);   /* ../base/card.c */
+int flop_card(const u8 *f, u32 n, u32 size, u32 *px);   /* ../base/card.c */
 
 static char savepath[2][4096 + 64];   /* the save beside the game, and in the player's own folder */
 _Static_assert(sizeof "/.local/share/" GAME_ID "/" GAME_SAVE <= 64 && 19 + sizeof GAME_SAVE <= 64,
                "manifest.h's GAME_ID and GAME_SAVE must fit savepath");
-static u8 saveslot[FL_SLOT];
+static u8 saveslot[FLOP_SLOT];
 static int savewhere, begun;      /* the first place tried; the game has begun */
 static i64 writer;                /* the process writing the save, or 0 */
 
 /* The data file, read in pieces, so the window can show the card
-   (fl_card, ../base/card.c) from the file's first section while the rest
+   (flop_card, ../base/card.c) from the file's first section while the rest
    comes off the disk: a full floppy takes about a minute. The size is
    asked first, and the bytes then read in order (a floppy is read
    straight through). GAME_ENV "_READ_RATE", bytes a second, reads no
@@ -915,7 +915,7 @@ static void data_open(void)
     rd.t0 = now();
     rd.open = 1;
     if (!loaded)
-        while (!fl_card((const u8 *)rd.p, rd.n, rd.size, fr.px) && more()) {}
+        while (!flop_card((const u8 *)rd.p, rd.n, rd.size, fr.px) && more()) {}
 }
 
 /* The rest of the file (all of it, if data_open has not begun it), the
@@ -929,9 +929,9 @@ static void data(void)
     u64 last = 0;
     if (!rd.open) data_open();    /* F10's read again, with the window up */
     while (more())
-        if (!loaded && now() - last >= 1000000000 / FL_HZ) {
+        if (!loaded && now() - last >= 1000000000 / FLOP_HZ) {
             last = now();
-            if (fl_card((const u8 *)rd.p, rd.n, rd.size, fr.px) > 0) events(), show();
+            if (flop_card((const u8 *)rd.p, rd.n, rd.size, fr.px) > 0) events(), show();
         }
     if (rd.fd >= 0) sc(SYS_close, rd.fd, 0, 0);
     rd.open = 0;
@@ -941,44 +941,44 @@ static void data(void)
     }
     file = (const u8 *)rd.p;
     size = rd.n;
-#ifdef FL_DEV
+#ifdef FLOP_DEV
     if (devdata) sc(11 /* munmap */, (i64)devdata, devndata, 0);
     devdata = file;
     devndata = size;
 #endif
-    if (!loaded && fl_card(file, size, size, fr.px) > 0) show();   /* the card whole */
+    if (!loaded && flop_card(file, size, size, fr.px) > 0) show();   /* the card whole */
     loaded = 1;
     __builtin_memset(tapped, 0, sizeof tapped);   /* what was pressed while it read is not the game's */
     btapped = 0;
     in.ntyped = 0;
-    fl_load(file, size);
+    flop_load(file, size);
     /* The save: beside the game, then in the player's own folder. The dev
        build neither reads nor writes one: a session it keeps replays from
        its input alone. */
-#ifndef FL_DEV
+#ifndef FLOP_DEV
     if (pathn) cat(cat(savepath[0], datapath) - (sizeof GAME_DATA - 1), GAME_SAVE);
     char *x = env_get("XDG_DATA_HOME"), *h = env_get("HOME");
     if (x && *x == '/') path_join(savepath[1], sizeof savepath[1], x, "/" GAME_ID "/" GAME_SAVE);
     else if (h && *h == '/') path_join(savepath[1], sizeof savepath[1], h, "/.local/share/" GAME_ID "/" GAME_SAVE);
-    static u8 sf[2 * FL_SLOT + 1];
-    int kept[2] = { 0, 0 };       /* fl_keep's: 1 the copy continued, -1 one refused */
+    static u8 sf[2 * FLOP_SLOT + 1];
+    int kept[2] = { 0, 0 };       /* flop_keep's: 1 the copy continued, -1 one refused */
     for (int k = 0; k < 2; k++)
         if (*savepath[k]) {
             int fd = sc(SYS_open, (i64)savepath[k], 0, 0);
             if (fd < 0) continue;
             int got = 0;
-            for (int at = 0; at <= FL_SLOT; at += FL_SLOT) {
-                int pos = at, end = at + FL_SLOT + (at != 0);
+            for (int at = 0; at <= FLOP_SLOT; at += FLOP_SLOT) {
+                int pos = at, end = at + FLOP_SLOT + (at != 0);
                 while (pos < end) {
                     int r = io(17 /* pread64 */, fd, sf + pos, end - pos, pos);
                     if (r == -4) continue;
                     if (r <= 0) break;
                     got = pos += r;
                 }
-                if (!at && pos < FL_SLOT) __builtin_memset(sf, 0, FL_SLOT);
+                if (!at && pos < FLOP_SLOT) __builtin_memset(sf, 0, FLOP_SLOT);
             }
             sc(SYS_close, fd, 0, 0);
-            kept[k] = fl_keep(sf, got);
+            kept[k] = flop_keep(sf, got);
         }
     /* The folder's continued beside another version's save: written in the
        folder, never over the other unasked (New game asks). */
@@ -992,7 +992,7 @@ static void data(void)
 
 /* ---- the save ---- */
 
-/* The save (floplib.h's fl_save): written by a child process, so that a
+/* The save (floplib.h's flop_save): written by a child process, so that a
    floppy's slow write and the vfat driver's pause on close (the "flush"
    mount option udisks uses) never hold up a tick. The child writes the
    one slot and ends, its status where the save went: 0 beside the game,
@@ -1009,7 +1009,7 @@ static void saved(int st)
 {
     int w = save_result(st);
     savefailed = w < 0;
-    fl_saved(w);
+    flop_saved(w);
     if (w == 1) savewhere = 1;
     if (w >= 0) dirty |= 1 << w;
 }
@@ -1025,10 +1025,10 @@ static int put_slot(char *path, const u8 *p, int k)
             if (*c == '/') *c = 0, sc(83, (i64)path, 0755, 0), *c = '/';   /* mkdir; it may be there */
         fd = sc(SYS_open, (i64)path, 1 | 0x40 | 0x80, 0644);   /* O_CREAT | O_EXCL */
         both = 1;
-    } else if (fd >= 0 && (size = sc(SYS_lseek, fd, 0, 2)) != 2 * FL_SLOT) {
+    } else if (fd >= 0 && (size = sc(SYS_lseek, fd, 0, 2)) != 2 * FLOP_SLOT) {
         /* Complete B before touching a recoverable A. */
-        if (size >= FL_SLOT && size < 2 * FL_SLOT) {
-            if (io(18, fd, p, FL_SLOT, FL_SLOT) != FL_SLOT) {
+        if (size >= FLOP_SLOT && size < 2 * FLOP_SLOT) {
+            if (io(18, fd, p, FLOP_SLOT, FLOP_SLOT) != FLOP_SLOT) {
                 sc(SYS_close, fd, 0, 0);
                 return -1;
             }
@@ -1038,9 +1038,9 @@ static int put_slot(char *path, const u8 *p, int k)
             both = 1;
     }
     if (fd < 0) return -1;
-    ok = both ? io(18, fd, p, FL_SLOT, 0) == FL_SLOT && io(18, fd, p, FL_SLOT, FL_SLOT) == FL_SLOT
-              : io(18, fd, p, FL_SLOT, (i64)(k - 1) * FL_SLOT) == FL_SLOT;   /* pwrite64 */
-    if (both && sc(77, fd, 2 * FL_SLOT, 0) < 0) ok = 0;                       /* ftruncate: a save's size exactly */
+    ok = both ? io(18, fd, p, FLOP_SLOT, 0) == FLOP_SLOT && io(18, fd, p, FLOP_SLOT, FLOP_SLOT) == FLOP_SLOT
+              : io(18, fd, p, FLOP_SLOT, (i64)(k - 1) * FLOP_SLOT) == FLOP_SLOT;   /* pwrite64 */
+    if (both && sc(77, fd, 2 * FLOP_SLOT, 0) < 0) ok = 0;                       /* ftruncate: a save's size exactly */
     return sc(SYS_close, fd, 0, 0) < 0 || !ok ? -1 : 0;
 }
 
@@ -1061,9 +1061,9 @@ static void write_save(int quitting)
         if (r == writer || r == -10 /* ECHILD */)
             writer = 0, saved(r < 0 ? -1 : st);
     }
-    if (writer || !(k = fl_save(saveslot, quitting))) return;   /* still writing: the core keeps its save */
+    if (writer || !(k = flop_save(saveslot, quitting))) return;   /* still writing: the core keeps its save */
     if (k < 0) {                      /* the final checkpoint did not fit */
-        if ((k = fl_save(saveslot, 0)) > 0)
+        if ((k = flop_save(saveslot, 0)) > 0)
             saved(put_save(k) << 8);  /* finish an earlier checkpoint, if any */
         savefailed = 1;
         return;
@@ -1122,7 +1122,7 @@ static void run(void)
     int i;
 
     {   /* asked to end from outside (ask_end); SA_RESTORER | SA_RESTART: a slow call goes on after it */
-        static const i64 end[4] = { (i64)ask_end, 0x14000000, (i64)fl_restore, 0 };
+        static const i64 end[4] = { (i64)ask_end, 0x14000000, (i64)flop_restore, 0 };
         for (i = 1; i <= 15; i += i == 2 ? 13 : 1)    /* SIGHUP, SIGINT, SIGTERM */
             io(13 /* rt_sigaction */, i, end, 0, 8);
     }
@@ -1223,7 +1223,7 @@ static void run(void)
     /* BIG-REQUESTS: a frame is longer than a 16-bit request length. */
     u32 big = xext("BIG-REQUESTS", 12) | 1 << 16;
     xsend(&big, 4);
-    if (*(u32 *)(xreply() + 8) < sizeof fr.put / 4 + FL_W * FL_H) die();
+    if (*(u32 *)(xreply() + 8) < sizeof fr.put / 4 + FLOP_W * FLOP_H) die();
 
     xfixes = xext("XFIXES", 6);
     u32 fq[3] = { xfixes | 0 << 8 | 3 << 16, 4, 0 };
@@ -1270,7 +1270,7 @@ static void run(void)
 
     /* The largest window that fits the monitor with room for a frame
        and a panel. */
-    u32 most = mw / FL_W < (mh - 64) / FL_H ? mw / FL_W : (mh - 64) / FL_H;
+    u32 most = mw / FLOP_W < (mh - 64) / FLOP_H ? mw / FLOP_W : (mh - 64) / FLOP_H;
     /* The data file as far as its first section, the card, before the window,
        which opens on it (../base/card.c): as the core's settings start,
        fullscreen and as large as fits. The rest is read with the window
@@ -1285,7 +1285,7 @@ static void run(void)
        made the monitor's size, the window manager would take it for
        maximized, and keep it so when it leaves fullscreen. Its name and
        class; then mapped. Its icon is the data file's, once it is read. */
-    u32 s0 = want >> 8 & 255, ww = FL_W * s0, wh = FL_H * s0;
+    u32 s0 = want >> 8 & 255, ww = FLOP_W * s0, wh = FLOP_H * s0;
     int wx = mx + ((int)mw - (int)ww) / 2, wy = my + ((int)mh - (int)wh) / 2;
     u32 cw[10] = { 1 | 10 << 16, wid, root, (u16)wx | (u32)wy << 16, ww | wh << 16, 1 << 16, 0,
                    0x802, 0, 0x22807f };
@@ -1298,7 +1298,7 @@ static void run(void)
     u32 cl[6 + (sizeof CLASS + 3) / 4] = { 18 | (u32)(sizeof cl / 4) << 16, wid, 67, 31, 8, sizeof CLASS };
     __builtin_memcpy(cl + 6, CLASS, sizeof CLASS);
     xsend(cl, sizeof cl);
-    u32 hints[18] = { 1 | 4 | 16, (u32)wx, (u32)wy, ww, wh, FL_W, FL_H };
+    u32 hints[18] = { 1 | 4 | 16, (u32)wx, (u32)wy, ww, wh, FLOP_W, FLOP_H };
     prop(40, 41, 18, hints);                        /* WM_NORMAL_HINTS: US and P position, min size */
     if (!(want & 1)) prop(state, 4, 1, &full);      /* _NET_WM_STATE: fullscreen, from the start */
     prop(protocols, 4, 1, &closer);                 /* WM_PROTOCOLS: the window manager asks us to close */
@@ -1314,7 +1314,7 @@ static void run(void)
     xsend(bc, sizeof bc);
     u32 map[2] = { 8 | 2 << 16, wid };
     xsend(map, 8);
-    u32 cp[4] = { 53 | depth << 8 | 4 << 16, pix, root, FL_W | FL_H << 16 };
+    u32 cp[4] = { 53 | depth << 8 | 4 << 16, pix, root, FLOP_W | FLOP_H << 16 };
     xsend(cp, sizeof cp);
     frame_seq = seq;
     u32 cg[4] = { 55 | 4 << 16, gc, pix, 0 };
@@ -1326,10 +1326,10 @@ static void run(void)
     resize(ww, wh);
 
     fr.put[0] = 72 | 2 << 8;      /* length 0: the real one follows */
-    fr.put[1] = sizeof fr.put / 4 + FL_W * FL_H;
+    fr.put[1] = sizeof fr.put / 4 + FLOP_W * FLOP_H;
     fr.put[2] = pix;
     fr.put[3] = gc;
-    fr.put[4] = FL_W | FL_H << 16;
+    fr.put[4] = FLOP_W | FLOP_H << 16;
     fr.put[6] = depth << 8;
     fr.comp[1] = 3;               /* PictOpSrc */
     fr.comp[2] = pic;
@@ -1337,34 +1337,34 @@ static void run(void)
 
     show();
     data();
-    fl_screen(most);
-    fl_init();
+    flop_screen(most);
+    flop_init();
     static u32 ic[2 + 64 * 64 + 2 + 32 * 32];
     u32 *q = ic;
     for (u32 side = 64; side >= 32; side /= 2) {
-        const void *src = fl_icon(side);
+        const void *src = flop_icon(side);
         if (!src) continue;
         *q++ = side, *q++ = side;
         __builtin_memcpy(q, src, side * side * 4);
         q += side * side;
     }
     if (q > ic) prop(icon, 6, q - ic, ic);          /* _NET_WM_ICON, CARDINAL */
-#ifdef FL_DEV
+#ifdef FLOP_DEV
     /* The tools begin; and whatever they re-enter is ticked through
        unseen under the finished card. */
-    fl_dev_begin();
+    flop_dev_begin();
     started = 1;
-    while (fl_dev_ahead()) {
-        fl_dev_before(&in, fr.px, 0, 0);
-        fl_tick(&in, fr.px, au.s);
+    while (flop_dev_ahead()) {
+        flop_dev_before(&in, fr.px, 0, 0);
+        flop_tick(&in, fr.px, au.s);
     }
 #endif
-    want = fl_want();
+    want = flop_want();
 
     u64 retry_sound = 0;
 
     u64 next = now();
-#ifdef FL_DEV
+#ifdef FLOP_DEV
     u64 second = next;
     u32 frames = 0, ns = 0, fps = 0;
 #endif
@@ -1394,7 +1394,7 @@ static void run(void)
             if (!waited) __builtin_memset(au.s, 0, sizeof au.s);
             waited = 1;
             if (chan != ~0u) psend(&au, 20 + sizeof au.s);
-            i64 ts[2] = { 0, 1000000000 / FL_HZ };
+            i64 ts[2] = { 0, 1000000000 / FLOP_HZ };
             sc(SYS_clock_nanosleep, 1, 0, (i64)ts);
             continue;
         }
@@ -1403,38 +1403,38 @@ static void run(void)
         in.mouse = (u8)(buttons | btapped);
         btapped = 0;
         in.x = in.y = 0;
-        if (!grabbed && want & FL_WANT_POINTER && seen) {   /* the system's pointer, in the picture */
-            in.mouse |= FL_MOUSE_AT | (cursor && cursor != blank ? FL_MOUSE_SHOWN : 0);
+        if (!grabbed && want & FLOP_WANT_POINTER && seen) {   /* the system's pointer, in the picture */
+            in.mouse |= FLOP_MOUSE_AT | (cursor && cursor != blank ? FLOP_MOUSE_SHOWN : 0);
             in.x = ax;
             in.y = ay;
         }
         in.wheel = (int8_t)(wheel < -127 ? -127 : wheel > 127 ? 127 : wheel);
         wheel -= in.wheel;
         pad_poll(&in);
-#ifdef FL_DEV
-        fl_dev_before(&in, fr.px, ns, fps);   /* before the clock starts */
+#ifdef FLOP_DEV
+        flop_dev_before(&in, fr.px, ns, fps);   /* before the clock starts */
         u64 t0 = now();
 #endif
-        int done = fl_tick(&in, fr.px, au.s);
+        int done = flop_tick(&in, fr.px, au.s);
         keep(0);                  /* an arrival's save, written as the game goes on */
         in.dx = in.dy = 0;
         /* What the core asks for: the screen, the cursor, the grab. */
         u32 was = want;
-        want = fl_want();
-        for (i = 0; i < FL_PADS; i++) pad_rumble(i, fl_rumble(i));   /* the pads' motors */
+        want = flop_want();
+        for (i = 0; i < FLOP_PADS; i++) pad_rumble(i, flop_rumble(i));   /* the pads' motors */
         if ((want & 0xff01) != shown) screen(shown = want & 0xff01);
-        u32 cur = want & FL_WANT_MOUSE ? blank : want & FL_WANT_POINTER ? pointer() : 0;
-        cur = want & FL_WANT_POINTER && !cur ? blank : cur;   /* no arrow: the core draws its own */
+        u32 cur = want & FLOP_WANT_MOUSE ? blank : want & FLOP_WANT_POINTER ? pointer() : 0;
+        cur = want & FLOP_WANT_POINTER && !cur ? blank : cur;   /* no arrow: the core draws its own */
         if (cur != cursor) {
             u32 ca[4] = { 2 | 4 << 16, wid, 0x4000, cursor = cur };   /* ChangeWindowAttributes: cursor */
             xsend(ca, sizeof ca);
         }
-        if (!(want & FL_WANT_MOUSE))
+        if (!(want & FLOP_WANT_MOUSE))
             ungrab();
-        else if (!grabbed && (!(want & 1) || arm || (inside && was & FL_WANT_POINTER)))
+        else if (!grabbed && (!(want & 1) || arm || (inside && was & FLOP_WANT_POINTER)))
             grab();
         in.ntyped = 0;
-#ifdef FL_DEV
+#ifdef FLOP_DEV
         u64 t1 = now();
         ns = t1 - t0;
         frames++;
@@ -1454,7 +1454,7 @@ static void run(void)
             e = 0;
         }
         if (e < -8192) e = -8192;
-        next += 1000000000 / FL_HZ + e * 16;
+        next += 1000000000 / FLOP_HZ + e * 16;
         u64 t = now();
         if ((i64)(t - next) > 100000000) next = t;
         i64 ts[2] = { next / 1000000000, next % 1000000000 };

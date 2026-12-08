@@ -13,7 +13,7 @@
 #
 # With --image the core is not in it: the data file carries it once for
 # both shells, in its section CORE, and ../base/image.c, linked here in
-# its place, loads it on the first fl_load (floplib.h). Then what is here
+# its place, loads it on the first flop_load (floplib.h). Then what is here
 # is the shell (main.c), the loader, the C library's few functions the
 # compiler calls (../base/rt.c), and the stub with the decoders
 # (../heddle/unpack.c and unsplit.c), which the loader uses too. With
@@ -74,7 +74,7 @@ cc_into() {                    # DIR COMPILER FLAGS... -c FILES...
 FLAGS="-DHEDDLE_CHECKED -std=c11 -Oz -fno-jump-tables -ffreestanding -nostdlib -fno-stack-protector
        -fno-pic -fno-asynchronous-unwind-tables -fno-ident -ffunction-sections
        -fdata-sections -Wa,-mx86-used-note=no -Wall -Wextra -Werror -include $manifest
-       ${image:+-DFL_IMAGE}"
+       ${image:+-DFLOP_IMAGE}"
 rm -f "$o"/*.o
 SRC="$fl/linux/main.c $fl/linux/stub.c $fl/heddle/unpack.c $fl/heddle/unsplit.c $fl/base/card.c"
 [ -z "$image" ] || SRC="$SRC $fl/base/image.c $fl/base/rt.c"

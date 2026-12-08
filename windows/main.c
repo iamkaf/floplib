@@ -5,7 +5,7 @@
 
    The screen: the window opens on the monitor the pointer is on, as a
    borderless window over all of it, or framed at the size the settings ask
-   for (floplib.h's fl_want), centred on its work area; Alt+Enter and F11
+   for (floplib.h's flop_want), centred on its work area; Alt+Enter and F11
    switch. The picture is centred at the largest whole scale the window
    holds, on the class's black.
 
@@ -14,8 +14,8 @@
    once; in a window after a click in it, or when the core's pointer gives
    way to the view with the pointer over the window. Where the core wants
    its own pointer, the clip goes, the system's over the window takes the
-   core's arrow (fl_pointer) at the picture's scale, so that it moves as
-   fast as the desktop's and the core, told (FL_MOUSE_SHOWN), draws none;
+   core's arrow (flop_pointer) at the picture's scale, so that it moves as
+   fast as the desktop's and the core, told (FLOP_MOUSE_SHOWN), draws none;
    and where it is goes to the core. Not active, or minimized: the clip
    goes and the game waits, no tick and no sound, until it is back.
 
@@ -131,15 +131,15 @@ extern char __ImageBase;       /* the HINSTANCE, from the linker */
 #define NBUF   4               /* sound buffers of one tick each */
 #define INQUEUE 0x10u          /* WHDR_INQUEUE */
 
-static uint32_t pixels[FL_W * FL_H];
-#define TICK   (FL_SAMPLES * FL_CHANNELS)   /* samples a tick */
+static uint32_t pixels[FLOP_W * FLOP_H];
+#define TICK   (FLOP_SAMPLES * FLOP_CHANNELS)   /* samples a tick */
 static int16_t  sound[(NBUF + 1) * TICK];   /* buffers; the last is for dropped ticks */
 static WAVEHDR  hdr[NBUF];
-static struct fl_input in;
+static struct flop_input in;
 static uint8_t  keys[32];      /* bit k: the key of usage k is down */
 static uint8_t  tapped[32];    /* the same, pressed since the last tick: a tap
                                   inside one drain still reaches the core */
-static uint32_t button, btapped; /* FL_MOUSE_LEFT, _RIGHT and _MIDDLE: down; pressed since the last tick */
+static uint32_t button, btapped; /* FLOP_MOUSE_LEFT, _RIGHT and _MIDDLE: down; pressed since the last tick */
 static int      captured;
 static HANDLE   win, dc;      /* the window and its device context */
 static int      scale = 1;     /* window pixels per picture pixel */
@@ -147,7 +147,7 @@ static int      ox, oy;        /* where the picture starts in the window */
 static int      front = 1, mini; /* active, and minimized: the game runs while front and not mini */
 static int      arm;           /* a click in the window asks for the mouse */
 static int      wheel;         /* the wheel turned and not yet told, in 120ths of a notch, above 0 away */
-static uint32_t want;          /* fl_want after the last tick */
+static uint32_t want;          /* flop_want after the last tick */
 static MONITORINFO mon = { sizeof mon, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, 0 };
 static HANDLE   device;        /* the sound device, once opensound has it ready */
 static uint16_t path[32768];   /* the longest path Windows has */
@@ -163,7 +163,7 @@ static uint32_t envw(const char *name, uint16_t *out, uint32_t cap)
     return n < cap ? n : 0;
 }
 
-#ifndef FL_IMAGE
+#ifndef FLOP_IMAGE
 /* The core linked in, compiled by clang for Windows: clang's probe of a
    frame over a page, which no C library gives here, and what its floating
    point asks the C library for. */
@@ -174,14 +174,14 @@ __asm__(".text\n.globl __chkstk\n__chkstk:\n"
 int _fltused;
 #endif
 
-#ifdef FL_DEV
+#ifdef FLOP_DEV
 /* The dev build: the core and the game's dev tools linked in, and what the
    tools ask of a shell (floplib.h). It never ships. */
 API uint32_t GetCurrentProcessId(void);
 API void     GetSystemTimeAsFileTime(uint64_t *);
 API int      VirtualFree(void *, uintptr_t, uint32_t);
 
-static int started;            /* fl_dev_begin has been called */
+static int started;            /* flop_dev_begin has been called */
 /* GAME_ENV "_UNSEEN" set: a run nobody sits at, on a desktop of its own,
    on a machine a person is using: no sound device, no gamepad, and the
    system's pointer never clipped or moved, so nothing of it reaches the
@@ -232,7 +232,7 @@ static int utf16(const char *s, uint16_t *out, uint32_t cap)
 static char envs[16][4096];    /* each variable asked for, as UTF-8, kept for its caller */
 static uint32_t nenv;
 
-const char *fl_dev_env(const char *name)
+const char *flop_dev_env(const char *name)
 {
     static uint16_t w[4096];
     uint32_t n = envw(name, w, 4096);
@@ -240,7 +240,7 @@ const char *fl_dev_env(const char *name)
     return utf8(w, n, envs[nenv++ % 16], sizeof envs[0]);
 }
 
-const char *fl_dev_exe(void)
+const char *flop_dev_exe(void)
 {
     static uint16_t w[32768];
     static char d[3 * 32768];
@@ -255,7 +255,7 @@ const char *fl_dev_exe(void)
 
 static uint16_t devpath[32768 + 512];
 
-uint32_t fl_dev_read(const char *name, void *p, uint32_t cap)
+uint32_t flop_dev_read(const char *name, void *p, uint32_t cap)
 {
     HANDLE f;
     uint32_t n = 0, k;
@@ -268,7 +268,7 @@ uint32_t fl_dev_read(const char *name, void *p, uint32_t cap)
 }
 
 /* n bytes to name, making the directories on the way. */
-int fl_dev_write(const char *name, const void *p, uint32_t n, int append)
+int flop_dev_write(const char *name, const void *p, uint32_t n, int append)
 {
     uint32_t k;
     if (utf16(name, devpath, sizeof devpath / sizeof devpath[0]) < 0) return -1;
@@ -286,18 +286,18 @@ int fl_dev_write(const char *name, const void *p, uint32_t n, int append)
     return n ? -1 : 0;
 }
 
-uint64_t fl_dev_wall(void)
+uint64_t flop_dev_wall(void)
 {
     uint64_t ft;
     GetSystemTimeAsFileTime(&ft);
     return (ft - 116444736000000000ull) / 10000000;
 }
 
-uint32_t fl_dev_pid(void) { return GetCurrentProcessId(); }
-const void *fl_dev_data(uint32_t *size) { *size = devndata; return devdata; }
+uint32_t flop_dev_pid(void) { return GetCurrentProcessId(); }
+const void *flop_dev_data(uint32_t *size) { *size = devndata; return devdata; }
 
 /* The data file read again, as at the start. */
-void fl_dev_reload(void)
+void flop_dev_reload(void)
 {
     HANDLE f = CreateFileW(path, 0x80000000, 1, 0, 3, 0x08000000, 0);
     uint32_t size = f != (HANDLE)-1 ? GetFileSize(f, 0) : 0, got = 0, k;
@@ -308,28 +308,28 @@ void fl_dev_reload(void)
     if (devdata) VirtualFree((void *)devdata, 0, 0x8000);
     devdata = p;
     devndata = p ? size : 0;
-    fl_load(devdata, devndata);
+    flop_load(devdata, devndata);
 }
 #endif
 
-/* The core's arrow as the system's pointer (fl_pointer), at the picture's
+/* The core's arrow as the system's pointer (flop_pointer), at the picture's
    scale: a colour cursor with its alpha, its point the hot spot. Made
    again when the arrow or the scale changes; 0 if it could not be. */
 static HANDLE   arrow;
-static uint32_t arrowkey, arrowpx[FL_POINTER_W * 8 * FL_POINTER_H * 8];
-static uint8_t  arrowmask[(FL_POINTER_W * 8 + 15) / 16 * 2 * FL_POINTER_H * 8];
+static uint32_t arrowkey, arrowpx[FLOP_POINTER_W * 8 * FLOP_POINTER_H * 8];
+static uint8_t  arrowmask[(FLOP_POINTER_W * 8 + 15) / 16 * 2 * FLOP_POINTER_H * 8];
 
 static HANDLE pointer(void)
 {
-    static uint32_t shape[FL_POINTER_W * FL_POINTER_H];
+    static uint32_t shape[FLOP_POINTER_W * FLOP_POINTER_H];
     uint32_t zoom = scale > 8 ? 8 : (uint32_t)scale;
-    uint32_t key = fl_pointer(shape) * 9 + zoom, w = FL_POINTER_W * zoom, h = FL_POINTER_H * zoom, x, y;
+    uint32_t key = flop_pointer(shape) * 9 + zoom, w = FLOP_POINTER_W * zoom, h = FLOP_POINTER_H * zoom, x, y;
     if (key == arrowkey)
         return arrow;
     arrowkey = key;
     for (y = 0; y < h; y++)
         for (x = 0; x < w; x++)
-            arrowpx[y * w + x] = shape[y / zoom * FL_POINTER_W + x / zoom];
+            arrowpx[y * w + x] = shape[y / zoom * FLOP_POINTER_W + x / zoom];
     ICONINFO ii = { 0, 0, 0, CreateBitmap((int)w, (int)h, 1, 1, arrowmask), CreateBitmap((int)w, (int)h, 1, 32, arrowpx) };
     HANDLE c = ii.mask && ii.color ? CreateIconIndirect(&ii) : 0;
     DeleteObject(ii.mask);
@@ -373,7 +373,7 @@ static void capture(int on)
     RECT r;
     if (on == captured)
         return;
-#ifdef FL_DEV
+#ifdef FLOP_DEV
     if (unseen)
         return;
 #endif
@@ -403,12 +403,12 @@ static void window_failed(void)
     quit(1);
 }
 
-/* Fullscreen, or a framed window of the size w asks for (fl_want),
+/* Fullscreen, or a framed window of the size w asks for (flop_want),
    centred on the monitor's work area. */
 static void screen(uint32_t w)
 {
     int s = w >> 8 & 255;
-    RECT r = { 0, 0, FL_W * s, FL_H * s }, *m = &mon.monitor;
+    RECT r = { 0, 0, FLOP_W * s, FLOP_H * s }, *m = &mon.monitor;
     uint32_t style = w & 1 ? STYLE : BARE;
 
     capture(0);
@@ -446,7 +446,7 @@ static int close_sound(HANDLE wo, int prepared)
 
 static uint32_t opensound(void *unused)
 {
-    static const WAVEFORMATEX wf = { 1, FL_CHANNELS, FL_RATE, FL_RATE * 2 * FL_CHANNELS, 2 * FL_CHANNELS, 16, 0 };
+    static const WAVEFORMATEX wf = { 1, FLOP_CHANNELS, FLOP_RATE, FLOP_RATE * 2 * FLOP_CHANNELS, 2 * FLOP_CHANNELS, 16, 0 };
     HANDLE wo;
     int i;
     (void)unused;
@@ -481,35 +481,35 @@ static void keep(int quitting);
 static void quit(UINT code)
 {
     keep(1);                                        /* the last save, at rest */
-    for (int n = 0; n < FL_PADS; n++)
+    for (int n = 0; n < FLOP_PADS; n++)
         pad_rumble(n, 0);                           /* XInput would keep them rumbling */
     if (savefailed) {
         MessageBoxA(0, GAME_NAME " could not save your progress.", GAME_NAME, 0x10);
         code = 1;
     }
-#ifdef FL_DEV
-    if (started) started = 0, fl_dev_end();         /* what the tools keep, written out */
+#ifdef FLOP_DEV
+    if (started) started = 0, flop_dev_end();         /* what the tools keep, written out */
 #endif
     TerminateProcess((HANDLE)-1, code);             /* GetCurrentProcess() */
 }
 
-#ifdef FL_IMAGE
+#ifdef FLOP_IMAGE
 /* The core's image (../base/image.c, in the core's place): its memory,
    its code made read and execute only; and, here or not, the end when the
    data file has no core to give, or is not where it should be. */
-void *fl_core_alloc(uint32_t n)
+void *flop_core_alloc(uint32_t n)
 {
     return VirtualAlloc(0, n, 0x3000, 4);           /* MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE */
 }
 
-int fl_core_protect(void *p, uint32_t n)
+int flop_core_protect(void *p, uint32_t n)
 {
     uint32_t was;
     return !VirtualProtect(p, n, 0x20, &was) || !FlushInstructionCache((HANDLE)-1, p, n);       /* PAGE_EXECUTE_READ */
 }
 #endif
 
-__attribute__((noreturn)) void fl_nocore(void)
+__attribute__((noreturn)) void flop_nocore(void)
 {
     MessageBoxA(0, GAME_DATA ", beside " GAME_WINDOWS ", is missing or damaged, or Windows will not "
                 "run the game's code from it.", GAME_NAME, 0x10);
@@ -519,7 +519,7 @@ __attribute__((noreturn)) void fl_nocore(void)
 
 /* ---- the save ---- */
 
-/* The save (floplib.h's fl_save) beside the game, or, when the disk
+/* The save (floplib.h's flop_save) beside the game, or, when the disk
    refuses it (write-protected, full), in %LOCALAPPDATA%\GAME_NAME: written
    by a thread of its own, since a floppy set for quick removal writes
    through to the disk before WriteFile returns, which would hold up a
@@ -529,7 +529,7 @@ __attribute__((noreturn)) void fl_nocore(void)
 static uint16_t savepath[2][32768 + 32];
 _Static_assert(sizeof GAME_SAVE == sizeof GAME_DATA, "the save's path is the data's, its last three letters SAV");
 _Static_assert(sizeof "\\" GAME_NAME "\\" GAME_SAVE <= 32, "manifest.h's GAME_NAME and GAME_SAVE must fit savepath");
-static uint8_t saveslot[FL_SLOT];
+static uint8_t saveslot[FLOP_SLOT];
 static int savewhere, savek, begun, writing, wrote = -2;   /* wrote: where the thread's went, -2 not yet */
 static int dirty;                                   /* bit w: a save went to place w this session */
 
@@ -550,10 +550,10 @@ static int put_slot(uint16_t *path, int k)
         *c = '\\';
         f = CreateFileW(path, 0x40000000, 1, 0, 1, 0, 0);       /* CREATE_NEW */
         both = 1;
-    } else if (f != (HANDLE)-1 && (size = GetFileSize(f, 0)) != 2 * FL_SLOT) {
-        if (size >= FL_SLOT && size < 2 * FL_SLOT) {
-            ok = SetFilePointer(f, FL_SLOT, 0, 0) != 0xffffffffu && WriteFile(f, saveslot, FL_SLOT, &n, 0)
-                 && n == FL_SLOT;
+    } else if (f != (HANDLE)-1 && (size = GetFileSize(f, 0)) != 2 * FLOP_SLOT) {
+        if (size >= FLOP_SLOT && size < 2 * FLOP_SLOT) {
+            ok = SetFilePointer(f, FLOP_SLOT, 0, 0) != 0xffffffffu && WriteFile(f, saveslot, FLOP_SLOT, &n, 0)
+                 && n == FLOP_SLOT;
             if (!ok || k == 2)
                 return CloseHandle(f) && ok ? 0 : -1;
         } else
@@ -562,31 +562,31 @@ static int put_slot(uint16_t *path, int k)
     if (f == (HANDLE)-1)
         return -1;
     if (both) {
-        ok = WriteFile(f, saveslot, FL_SLOT, &n, 0) && n == FL_SLOT;
-        ok = ok && WriteFile(f, saveslot, FL_SLOT, &n, 0) && n == FL_SLOT && SetEndOfFile(f);
+        ok = WriteFile(f, saveslot, FLOP_SLOT, &n, 0) && n == FLOP_SLOT;
+        ok = ok && WriteFile(f, saveslot, FLOP_SLOT, &n, 0) && n == FLOP_SLOT && SetEndOfFile(f);
     } else
-        ok = SetFilePointer(f, (k - 1) * FL_SLOT, 0, 0) != 0xffffffffu && WriteFile(f, saveslot, FL_SLOT, &n, 0)
-             && n == FL_SLOT;
+        ok = SetFilePointer(f, (k - 1) * FLOP_SLOT, 0, 0) != 0xffffffffu && WriteFile(f, saveslot, FLOP_SLOT, &n, 0)
+             && n == FLOP_SLOT;
     return CloseHandle(f) && ok ? 0 : -1;
 }
 
-#ifndef FL_DEV                  /* the dev build reads no save (start) */
+#ifndef FLOP_DEV                  /* the dev build reads no save (start) */
 /* The slots have independent checksums. A bad sector in A need not
    prevent reading B, and the extra byte detects oversized files. */
 static int read_save(HANDLE sh)
 {
-    static uint8_t sf[2 * FL_SLOT + 1];
+    static uint8_t sf[2 * FLOP_SLOT + 1];
     uint32_t got = 0;
-    if (!ReadFile(sh, sf, FL_SLOT, &got, 0) || got != FL_SLOT) {
-        __builtin_memset(sf, 0, FL_SLOT);
+    if (!ReadFile(sh, sf, FLOP_SLOT, &got, 0) || got != FLOP_SLOT) {
+        __builtin_memset(sf, 0, FLOP_SLOT);
     }
-    if (SetFilePointer(sh, FL_SLOT, 0, 0) == FL_SLOT) {
+    if (SetFilePointer(sh, FLOP_SLOT, 0, 0) == FLOP_SLOT) {
         uint32_t tail_size = 0;
-        if (ReadFile(sh, sf + FL_SLOT, FL_SLOT + 1, &tail_size, 0) && tail_size)
-            got = FL_SLOT + tail_size;
+        if (ReadFile(sh, sf + FLOP_SLOT, FLOP_SLOT + 1, &tail_size, 0) && tail_size)
+            got = FLOP_SLOT + tail_size;
     }
     CloseHandle(sh);
-    return fl_keep(sf, got);
+    return flop_keep(sf, got);
 }
 #endif
 
@@ -601,7 +601,7 @@ static int put_save(int k)
 static void saved(int w)
 {
     savefailed = w < 0;
-    fl_saved(w);
+    flop_saved(w);
     if (w == 1)
         savewhere = 1;
     if (w >= 0)
@@ -627,10 +627,10 @@ static void write_save(int quitting)
         return;                                     /* still writing: the core keeps its save */
     if ((r = wrote) != -2)
         wrote = -2, saved(r);
-    if (!(savek = fl_save(saveslot, quitting)))
+    if (!(savek = flop_save(saveslot, quitting)))
         return;
     if (savek < 0) {
-        if ((savek = fl_save(saveslot, 0)) > 0)
+        if ((savek = flop_save(saveslot, 0)) > 0)
             saved(put_save(savek));
         savefailed = 1;
         return;
@@ -694,20 +694,20 @@ static LRESULT proc(HANDLE h, UINT m, WPARAM w, LPARAM l)
         mini = w == 1;                              /* SIZE_MINIMIZED */
         if (!mini) {
             int cw = (int)(l & 0xffff), ch = (int)(l >> 16 & 0xffff);
-            scale = cw / FL_W < ch / FL_H ? cw / FL_W : ch / FL_H;
+            scale = cw / FLOP_W < ch / FLOP_H ? cw / FLOP_W : ch / FLOP_H;
             scale = scale < 1 ? 1 : scale;
-            ox = (cw - FL_W * scale) / 2;
-            oy = (ch - FL_H * scale) / 2;
+            ox = (cw - FLOP_W * scale) / 2;
+            oy = (ch - FLOP_H * scale) / 2;
         }
         break;
     case 0x007E:                                    /* WM_DISPLAYCHANGE */
         display_changed = 1;
         return 0;
     case 0x000F: {                                  /* WM_PAINT: the last picture again */
-        static const BITMAPINFOHEADER bmi = { sizeof bmi, FL_W, -FL_H, 1, 32, 0, 0, 0, 0, 0, 0 };
+        static const BITMAPINFOHEADER bmi = { sizeof bmi, FLOP_W, -FLOP_H, 1, 32, 0, 0, 0, 0, 0, 0 };
         PAINTSTRUCT ps;
         HANDLE pd = BeginPaint(h, &ps);
-        StretchDIBits(pd, ox, oy, FL_W * scale, FL_H * scale, 0, 0, FL_W, FL_H,
+        StretchDIBits(pd, ox, oy, FLOP_W * scale, FLOP_H * scale, 0, 0, FLOP_W, FLOP_H,
                       pixels, &bmi, 0, 0x00CC0020);
         EndPaint(h, &ps);
         return 0;
@@ -718,8 +718,8 @@ static LRESULT proc(HANDLE h, UINT m, WPARAM w, LPARAM l)
         capture(0);
         break;
     case 0x0020:                                    /* WM_SETCURSOR: none of ours over the picture */
-        if ((captured || (want & FL_WANT_POINTER)) && (l & 0xffff) == 1) {   /* HTCLIENT */
-            SetCursor(want & FL_WANT_POINTER && !captured ? arrow : 0);
+        if ((captured || (want & FLOP_WANT_POINTER)) && (l & 0xffff) == 1) {   /* HTCLIENT */
+            SetCursor(want & FLOP_WANT_POINTER && !captured ? arrow : 0);
             return 1;
         }
         break;
@@ -733,7 +733,7 @@ static LRESULT proc(HANDLE h, UINT m, WPARAM w, LPARAM l)
         break;
     }
     case 0x0100: case 0x0101: case 0x0104: case 0x0105: {   /* WM_(SYS)KEYDOWN/UP */
-        uint32_t sc = (uint32_t)(l >> 16) & 0xff, k = fl_hid[l >> 24 & 1 ? fl_ext(sc) : sc < 0x59 ? sc : 0];
+        uint32_t sc = (uint32_t)(l >> 16) & 0xff, k = flop_hid[l >> 24 & 1 ? flop_ext(sc) : sc < 0x59 ? sc : 0];
         if (k && m & 1)
             keys[k >> 3] &= (uint8_t)~(1u << (k & 7));
         else if (k)
@@ -752,15 +752,15 @@ static LRESULT proc(HANDLE h, UINT m, WPARAM w, LPARAM l)
         return 0;
     }
     case 0x0201: case 0x0204: case 0x0207: {        /* WM_LBUTTONDOWN, R, M */
-        uint32_t b = m == 0x0201 ? FL_MOUSE_LEFT : m == 0x0204 ? FL_MOUSE_RIGHT : FL_MOUSE_MIDDLE;
-        if (captured || want & FL_WANT_POINTER)
+        uint32_t b = m == 0x0201 ? FLOP_MOUSE_LEFT : m == 0x0204 ? FLOP_MOUSE_RIGHT : FLOP_MOUSE_MIDDLE;
+        if (captured || want & FLOP_WANT_POINTER)
             button |= b, btapped |= b;
         else if (m == 0x0201)
             arm = 1;
         return 0;
     }
     case 0x0202: case 0x0205: case 0x0208:          /* WM_LBUTTONUP, R, M */
-        button &= ~(m == 0x0202 ? FL_MOUSE_LEFT : m == 0x0205 ? FL_MOUSE_RIGHT : FL_MOUSE_MIDDLE);
+        button &= ~(m == 0x0202 ? FLOP_MOUSE_LEFT : m == 0x0205 ? FLOP_MOUSE_RIGHT : FLOP_MOUSE_MIDDLE);
         return 0;
     case 0x020A:                                    /* WM_MOUSEWHEEL: 120 a notch, away from the player above 0 */
         wheel += (short)(w >> 16);
@@ -770,7 +770,7 @@ static LRESULT proc(HANDLE h, UINT m, WPARAM w, LPARAM l)
 }
 
 /* The monitor the pointer is on, and the largest window that fits its
-   work area with a frame, for the core (fl_screen). */
+   work area with a frame, for the core (flop_screen). */
 static uint32_t most;
 static void monitor(void)
 {
@@ -787,9 +787,9 @@ static void monitor(void)
     mon = next;
     if (win) return;  /* display change: preserve the selected window scale */
     AdjustWindowRect(&f, STYLE, 0);
-    w = (mon.work.right - mon.work.left - (f.right - f.left)) / FL_W;
-    h = (mon.work.bottom - mon.work.top - (f.bottom - f.top)) / FL_H;
-    most = (uint32_t)(w < h ? w : h);              /* told to the core once it is read (fl_screen) */
+    w = (mon.work.right - mon.work.left - (f.right - f.left)) / FLOP_W;
+    h = (mon.work.bottom - mon.work.top - (f.bottom - f.top)) / FLOP_H;
+    most = (uint32_t)(w < h ? w : h);              /* told to the core once it is read (flop_screen) */
 }
 
 /* The window, as the settings ask (screen). */
@@ -802,7 +802,7 @@ static void open(void)
     c.cursor = LoadCursorA(0, 32512);               /* IDC_ARROW */
     c.brush = GetStockObject(4);                    /* BLACK_BRUSH: around the picture */
     RegisterClassA(&c);
-    win = CreateWindowExA(0, GAME_ID, GAME_NAME, BARE & ~0x10000000u, 0, 0, FL_W, FL_H, 0, 0,
+    win = CreateWindowExA(0, GAME_ID, GAME_NAME, BARE & ~0x10000000u, 0, 0, FLOP_W, FLOP_H, 0, 0,
                           &__ImageBase, 0);    /* hidden until screen() places it */
     if (!win) window_failed();
     screen(want & 0xff01);
@@ -815,7 +815,7 @@ static void icons(void)
     static const uint8_t and[64 * 64 / 8];          /* the mask: none; the icon's alpha says */
     const void *ic;
     for (int side = 64; side >= 32; side /= 2)      /* ICON_BIG, then ICON_SMALL */
-        if ((ic = fl_icon((uint32_t)side)) != 0)
+        if ((ic = flop_icon((uint32_t)side)) != 0)
             SendMessageA(win, 0x0080, side == 64,
                          (LPARAM)CreateIcon(&__ImageBase, side, side, 1, 32, and, ic));
 }
@@ -839,7 +839,7 @@ static int data_path(void)
    than that, as a floppy would: for checks and clips, which have none (a
    floppy drive reads about 25,600). */
 #define PIECE 4096
-int fl_card(const uint8_t *f, uint32_t n, uint32_t size, uint32_t *px);   /* ../base/card.c */
+int flop_card(const uint8_t *f, uint32_t n, uint32_t size, uint32_t *px);   /* ../base/card.c */
 static struct { HANDLE fh; uint8_t *p; uint32_t n, size; int64_t t0, freq, rate; } rd;
 
 /* One piece more: 1, or 0 when the file is all read or will read no more. */
@@ -862,7 +862,7 @@ static void data_open(void)
 {
     uint16_t r[16];
     uint32_t size = envw(GAME_ENV "_READ_RATE", r, 16);
-    if (!data_path()) fl_nocore();
+    if (!data_path()) flop_nocore();
     if (size && size < 16)
         for (uint32_t i = 0; i < size && r[i] >= '0' && r[i] <= '9'; i++)
             rd.rate = rd.rate * 10 + r[i] - '0';
@@ -876,21 +876,21 @@ static void data_open(void)
         if (size && size < 0x80000000u && (rd.p = VirtualAlloc(0, size, 0x3000, 4)))   /* MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE */
             rd.size = size;
     }
-    while (!fl_card(rd.p, rd.n, rd.size, pixels) && more()) {}
+    while (!flop_card(rd.p, rd.n, rd.size, pixels) && more()) {}
 }
 
 /* The picture as it stands, now. */
 static void show(void)
 {
-    static const BITMAPINFOHEADER bmi = { sizeof bmi, FL_W, -FL_H, 1, 32, 0, 0, 0, 0, 0, 0 };
+    static const BITMAPINFOHEADER bmi = { sizeof bmi, FLOP_W, -FLOP_H, 1, 32, 0, 0, 0, 0, 0, 0 };
     if (!dc) dc = GetDC(win);
-    if (dc) StretchDIBits(dc, ox, oy, FL_W * scale, FL_H * scale, 0, 0, FL_W, FL_H,
+    if (dc) StretchDIBits(dc, ox, oy, FLOP_W * scale, FLOP_H * scale, 0, 0, FLOP_W, FLOP_H,
                           pixels, &bmi, 0, 0x00CC0020);   /* DIB_RGB_COLORS, SRCCOPY */
 }
 
 void start(void)
 {
-    static const BITMAPINFOHEADER bmi = { sizeof bmi, FL_W, -FL_H, 1, 32, 0, 0, 0, 0, 0, 0 };
+    static const BITMAPINFOHEADER bmi = { sizeof bmi, FLOP_W, -FLOP_H, 1, 32, 0, 0, 0, 0, 0, 0 };
     HANDLE wo;
     int64_t freq, t0, now, due;
     uint64_t tick = 0;
@@ -901,7 +901,7 @@ void start(void)
        looks for each one in the program's directory first, and on a floppy
        every lookup costs about 60 ms. */
     SetDefaultDllDirectories(0x800);                /* LOAD_LIBRARY_SEARCH_SYSTEM32 */
-#ifdef FL_DEV
+#ifdef FLOP_DEV
     {
         uint16_t u[8];
         unseen = envw(GAME_ENV "_UNSEEN", u, 8) > 0;
@@ -932,17 +932,17 @@ void start(void)
                 TranslateMessage(&msg);
                 DispatchMessageA(&msg);
             }
-            if (fl_card(rd.p, rd.n, rd.size, pixels) > 0) show();
+            if (flop_card(rd.p, rd.n, rd.size, pixels) > 0) show();
         }
         CloseHandle(rd.fh);
         uint32_t size = rd.n == rd.size ? rd.n : 0;
         uint8_t *data = size ? rd.p : 0;
-        if (fl_card(data, size, size, pixels) > 0) show();   /* the card whole */
+        if (flop_card(data, size, size, pixels) > 0) show();   /* the card whole */
         __builtin_memset(tapped, 0, sizeof tapped); /* what was pressed while it read is not the game's */
         btapped = 0;
         in.ntyped = 0;
-        fl_load(data, size);
-#ifdef FL_DEV
+        flop_load(data, size);
+#ifdef FLOP_DEV
         devdata = data;
         devndata = size;
         (void)n;
@@ -963,7 +963,7 @@ void start(void)
                 savepath[1][n + i] = (uint8_t)tail[i];
         else
             savepath[1][0] = 0;
-        int kept[2] = { 0, 0 };                     /* fl_keep's: 1 the copy continued, -1 one refused */
+        int kept[2] = { 0, 0 };                     /* flop_keep's: 1 the copy continued, -1 one refused */
         for (int k = 0; k < 2; k++) {
             HANDLE sh = savepath[k][0] ? CreateFileW(savepath[k], 0x80000000, 1, 0, 3, 0, 0) : (HANDLE)-1;
             if (sh != (HANDLE)-1) kept[k] = read_save(sh);
@@ -979,17 +979,17 @@ void start(void)
     /* The world and its textures, under the finished card. */
     uint64_t next_open = 0;
     uint32_t opened = want;
-    fl_screen(most);
-    fl_init();
+    flop_screen(most);
+    flop_init();
     icons();
-#ifdef FL_DEV
+#ifdef FLOP_DEV
     /* The tools begin; and whatever they re-enter is ticked through unseen
        under the finished card. */
-    fl_dev_begin();
+    flop_dev_begin();
     started = 1;
-    while (fl_dev_ahead()) {
-        fl_dev_before(&in, pixels, 0, 0);
-        fl_tick(&in, pixels, sound + NBUF * TICK);
+    while (flop_dev_ahead()) {
+        flop_dev_before(&in, pixels, 0, 0);
+        flop_tick(&in, pixels, sound + NBUF * TICK);
     }
     int64_t second, d0, d1;
     uint32_t frames = 0, ns = 0, fps = 0;
@@ -1005,14 +1005,14 @@ void start(void)
         }
         if (win && (!front || mini)) {              /* not in front: wait for a message */
             capture(0);
-            for (i = 0; i < FL_PADS; i++)
+            for (i = 0; i < FLOP_PADS; i++)
                 pad_rumble(i, 0);                   /* no ticks now: XInput would keep them rumbling */
             MsgWaitForMultipleObjects(0, 0, 0, 0xFFFFFFFF, 0x04FF);
             continue;
         }
 
         QueryPerformanceCounter(&now);
-        due = t0 + (int64_t)(tick * (uint64_t)freq / FL_HZ);
+        due = t0 + (int64_t)(tick * (uint64_t)freq / FLOP_HZ);
         if (now < due) {
             MsgWaitForMultipleObjects(0, 0, 0, (uint32_t)((due - now) * 1000 / freq),
                                       0x04FF);      /* QS_ALLINPUT */
@@ -1029,12 +1029,12 @@ void start(void)
         int busy = __atomic_load_n(&opening, __ATOMIC_ACQUIRE);
         wo = __atomic_load_n(&device, __ATOMIC_ACQUIRE);
         int refused = 0;
-#ifdef FL_DEV
+#ifdef FLOP_DEV
         if (unseen)
             busy = 1;                               /* no sound device: silent, as without one */
 #endif
         if (!wo && tick >= next_open && !busy) {
-            next_open = tick + 2 * FL_HZ;
+            next_open = tick + 2 * FLOP_HZ;
             __atomic_store_n(&opening, 1, __ATOMIC_RELAXED);
             HANDLE thread = CreateThread(0, 0, opensound, 0, 0, 0);
             if (thread) CloseHandle(thread);
@@ -1077,21 +1077,21 @@ void start(void)
             }
             MapWindowPoints(0, win, &pt, 1);
             inside = known && GetClientRect(win, &cr) && pt.x >= 0 && pt.y >= 0 && pt.x < cr.right && pt.y < cr.bottom;
-            if (!captured && want & FL_WANT_POINTER) {
-                in.mouse |= FL_MOUSE_AT | (arrow ? FL_MOUSE_SHOWN : 0);
+            if (!captured && want & FLOP_WANT_POINTER) {
+                in.mouse |= FLOP_MOUSE_AT | (arrow ? FLOP_MOUSE_SHOWN : 0);
                 in.x = pt.x < ox ? 0 : (pt.x - ox) / scale;
                 in.y = pt.y < oy ? 0 : (pt.y - oy) / scale;
-                in.x = !inside ? -1 : in.x >= FL_W ? FL_W - 1 : in.x;
-                in.y = in.y >= FL_H ? FL_H - 1 : in.y;
+                in.x = !inside ? -1 : in.x >= FLOP_W ? FLOP_W - 1 : in.x;
+                in.y = in.y >= FLOP_H ? FLOP_H - 1 : in.y;
             }
         }
         in.wheel = (int8_t)(wheel / 120 < -127 ? -127 : wheel / 120 > 127 ? 127 : wheel / 120);   /* whole notches */
         wheel -= in.wheel * 120;
         pad_poll(&in);
-#ifdef FL_DEV
-        fl_dev_before(&in, pixels, ns, fps);       /* before the clock starts */
+#ifdef FLOP_DEV
+        flop_dev_before(&in, pixels, ns, fps);       /* before the clock starts */
         QueryPerformanceCounter(&d0);
-        int done = fl_tick(&in, pixels, out);
+        int done = flop_tick(&in, pixels, out);
         QueryPerformanceCounter(&d1);
         ns = (uint32_t)((d1 - d0) * 1000000000 / freq);
         frames++;
@@ -1099,7 +1099,7 @@ void start(void)
         if (done)
             quit(0);
 #else
-        if (fl_tick(&in, pixels, out))
+        if (flop_tick(&in, pixels, out))
             quit(0);
 #endif
         keep(0);                                    /* an arrival's save, written as the game goes on */
@@ -1111,9 +1111,9 @@ void start(void)
         }
         /* What the core asks for: the screen, the grab. */
         uint32_t was = want;
-        want = fl_want();
-        for (i = 0; i < FL_PADS; i++)
-            pad_rumble(i, fl_rumble((uint32_t)i));  /* the pads' motors */
+        want = flop_want();
+        for (i = 0; i < FLOP_PADS; i++)
+            pad_rumble(i, flop_rumble((uint32_t)i));  /* the pads' motors */
         if (display_changed) {
             display_changed = 0;
             monitor();
@@ -1121,19 +1121,19 @@ void start(void)
         }
         if ((want & 0xff01) != shown)
             screen(shown = want & 0xff01);
-        if (!(want & FL_WANT_MOUSE))
+        if (!(want & FLOP_WANT_MOUSE))
             capture(0);
-        else if (!captured && (!(want & 1) || arm || (inside && was & FL_WANT_POINTER)))
+        else if (!captured && (!(want & 1) || arm || (inside && was & FLOP_WANT_POINTER)))
             capture(1);
         /* The arrow, made or remade, and over the picture now: WM_SETCURSOR
            comes only when the pointer moves. */
-        if (want & FL_WANT_POINTER && !captured) {
+        if (want & FLOP_WANT_POINTER && !captured) {
             pointer();
             if (inside)
                 SetCursor(arrow);
         }
         if (!dc) dc = GetDC(win);
-        if (dc) StretchDIBits(dc, ox, oy, FL_W * scale, FL_H * scale, 0, 0, FL_W, FL_H,
+        if (dc) StretchDIBits(dc, ox, oy, FLOP_W * scale, FLOP_H * scale, 0, 0, FLOP_W, FLOP_H,
                       pixels, &bmi, 0, 0x00CC0020); /* DIB_RGB_COLORS, SRCCOPY */
         tick++;
     }

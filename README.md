@@ -41,7 +41,7 @@ It is being drawn out of [Pinion](https://github.com/iamkaf/pinion), an open-wor
 #define GAME_CHANNELS 2
 ```
 
-**2. A core.** Freestanding C that includes the manifest and `floplib.h` and defines the twelve `fl_*` functions the header declares. `fl_tick` is the game: it takes the devices as they are (keys by place, typed text, the mouse, the wheel, up to four pads) and writes the whole picture and the tick's sound. It never calls the OS, allocates, reads a clock or uses floating point it has not proved bit-exact, so the same inputs give the same pictures, sound and `fl_hash` from gcc and clang. Link `base/rt.c` with it.
+**2. A core.** Freestanding C that includes the manifest and `floplib.h` and defines the twelve `flop_*` functions the header declares. `flop_tick` is the game: it takes the devices as they are (keys by place, typed text, the mouse, the wheel, up to four pads) and writes the whole picture and the tick's sound. It never calls the OS, allocates, reads a clock or uses floating point it has not proved bit-exact, so the same inputs give the same pictures, sound and `flop_hash` from gcc and clang. Link `base/rt.c` with it.
 
 **3. The executables.** Pin floplib by commit (a `floplib.sha256` naming the commit and each file's hash, say) and run its builds from the game's root:
 
@@ -50,7 +50,7 @@ floplib/linux/build   --core "core.o rt.o" manifest.h build   # build/LINUX.COM,
 floplib/windows/build --core "core.o rt.o" manifest.h build   # build/WINDOWS.EXE, clang objects
 ```
 
-Each executable packs itself and unpacks in memory when run. With `--core` the core is linked into each shell, compiled for each system. With `--image` instead, neither executable holds the core: the data file carries it once, in its section `CORE`, compiled by gcc, and both shells load it from there (`base/image.c` says the format), so Windows runs the very instructions Linux does and the core is on the disk once. A game's harness can link the core and call it directly, as a shell does; and with `-DFL_DEV` a shell gives a game's dev tools what only a shell can (the end of `floplib.h`).
+Each executable packs itself and unpacks in memory when run. With `--core` the core is linked into each shell, compiled for each system. With `--image` instead, neither executable holds the core: the data file carries it once, in its section `CORE`, compiled by gcc, and both shells load it from there (`base/image.c` says the format), so Windows runs the very instructions Linux does and the core is on the disk once. A game's harness can link the core and call it directly, as a shell does; and with `-DFLOP_DEV` a shell gives a game's dev tools what only a shell can (the end of `floplib.h`).
 
 **The example.** `example/build` makes `build/example/EXAMPLE.COM` and `EXAMPLE.EXE` from this tree alone: arrows, WASD or a pad move the square, Space or a pad's A sounds a tone heard from where the square is (and rumbles that pad), Escape or Start quits. It needs gcc, clang, lld and llvm-objcopy, llvm-objdump and llvm-dlltool, and Python 3 to pack.
 

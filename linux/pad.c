@@ -1,11 +1,11 @@
 /* pad.c: the Linux shell's gamepads, through evdev, by raw system calls.
    Included by main.c, which has sc(). pad_poll() once a tick fills the
-   input's pads (floplib.h's fl_pad), each in the slot it took when it
+   input's pads (floplib.h's flop_pad), each in the slot it took when it
    came, zeros in a slot with none; pad_lost() when the game comes back to
    the front, or goes from it; pad_rumble() each tick with the core's
-   motors for each slot (fl_rumble).
+   motors for each slot (flop_rumble).
 
-   Which devices: up to FL_PADS of /dev/input/eventN, N under 64, each
+   Which devices: up to FLOP_PADS of /dev/input/eventN, N under 64, each
    with BTN_SOUTH, the first of the buttons the kernel's gamepad
    specification gives a gamepad (Documentation/input/gamepad.rst). That
    passes over keyboards and mice, some keyboards' joystick-like
@@ -54,18 +54,18 @@
 
 static struct pad {
     int on, fd, num, xpad, fx;                /* open; its eventN; fx: the rumble's effect id, once uploaded, or -1 */
-    unsigned rum;                             /* the motors as last sent: fl_rumble's */
+    unsigned rum;                             /* the motors as last sent: flop_rumble's */
     unsigned held, tapped;                    /* bit k: BTN_SOUTH + k; 15 to 18 the d-pad's buttons */
     int v[0x16], lo[0x16], hi[0x16];          /* each axis, by ABS_ code, and its range */
-} pads[FL_PADS];
+} pads[FLOP_PADS];
 static int padwait;
 
 /* Bit k of held, BTN_SOUTH + k, in floplib.h's bits; BTN_TL2 and BTN_TR2
    (8 and 9) are the triggers when there are no analogue ones. */
 static const u16 padbit[19] = {
-    FL_PAD_A, FL_PAD_B, 0, FL_PAD_Y, FL_PAD_X, 0, FL_PAD_LB, FL_PAD_RB, 0, 0,
-    FL_PAD_BACK, FL_PAD_START, 0, FL_PAD_LS, FL_PAD_RS,
-    FL_PAD_UP, FL_PAD_DOWN, FL_PAD_LEFT, FL_PAD_RIGHT,
+    FLOP_PAD_A, FLOP_PAD_B, 0, FLOP_PAD_Y, FLOP_PAD_X, 0, FLOP_PAD_LB, FLOP_PAD_RB, 0, 0,
+    FLOP_PAD_BACK, FLOP_PAD_START, 0, FLOP_PAD_LS, FLOP_PAD_RS,
+    FLOP_PAD_UP, FLOP_PAD_DOWN, FLOP_PAD_LEFT, FLOP_PAD_RIGHT,
 };
 
 /* A key's code as a bit of held, or -1. */
@@ -116,7 +116,7 @@ static void padfind(void)
         u8 b[96];
         char *e = path + 16, *s = sys + 22;
         struct pad *d = 0;
-        for (k = FL_PADS; k--; )
+        for (k = FLOP_PADS; k--; )
             if (!pads[k].on) d = &pads[k];
             else if (pads[k].num == n) break;
         if (k >= 0) continue;                 /* in a slot already */
@@ -140,7 +140,7 @@ static void padfind(void)
 }
 
 /* The twelve bytes, from what is held and where the axes are. */
-static void padmake(struct pad *d, struct fl_pad *g)
+static void padmake(struct pad *d, struct flop_pad *g)
 {
     unsigned h = d->held | d->tapped, b = 0, k;
     int hx = d->v[0x10], hy = d->v[0x11];
@@ -148,8 +148,8 @@ static void padmake(struct pad *d, struct fl_pad *g)
     if (d->xpad) h = (h & ~0x18u) | (h >> 1 & 8) | (h << 1 & 0x10);   /* BTN_NORTH and BTN_WEST back */
     for (k = 0; k < 19; k++)
         if (h >> k & 1) b |= padbit[k];
-    b |= hy < 0 ? FL_PAD_UP : hy > 0 ? FL_PAD_DOWN : 0;
-    b |= hx < 0 ? FL_PAD_LEFT : hx > 0 ? FL_PAD_RIGHT : 0;
+    b |= hy < 0 ? FLOP_PAD_UP : hy > 0 ? FLOP_PAD_DOWN : 0;
+    b |= hx < 0 ? FLOP_PAD_LEFT : hx > 0 ? FLOP_PAD_RIGHT : 0;
     g->buttons = (u16)b;
     g->lx = (int16_t)padaxis(d, 0, -32768, 32767);
     g->ly = (int16_t)~padaxis(d, 1, -32768, 32767);   /* up is +: -1 - y, in range both ways */
@@ -163,12 +163,12 @@ static void padmake(struct pad *d, struct fl_pad *g)
    window. Let them go, and ask afresh at the next poll. */
 static void pad_lost(void)
 {
-    for (int k = 0; k < FL_PADS; k++)
+    for (int k = 0; k < FLOP_PADS; k++)
         if (pads[k].on) padclose(&pads[k]);
     padwait = 0;
 }
 
-/* Slot n's motors, m as fl_rumble's: the heavy one, the light one << 8.
+/* Slot n's motors, m as flop_rumble's: the heavy one, the light one << 8.
    struct ff_effect, as u16s: its type FF_RUMBLE, its id (-1 for a new
    one, which the kernel writes back), the replay's length in ms, and the
    rumble's strong and weak magnitudes at bytes 16 and 18. */
@@ -193,21 +193,21 @@ static void pad_rumble(int n, unsigned m)
     sc(1 /* write */, d->fd, (i64)&ev, sizeof ev);
 }
 
-static void pad_poll(struct fl_input *in)
+static void pad_poll(struct flop_input *in)
 {
     static struct { i64 t[2]; u16 type, code; int value; } ev[64];
     int k, free = 0;
-    for (k = 0; k < FL_PADS; k++) free |= !pads[k].on;
+    for (k = 0; k < FLOP_PADS; k++) free |= !pads[k].on;
     if (free && padwait-- <= 0) {
-        padwait = FL_HZ - 1;                  /* once a second */
+        padwait = FLOP_HZ - 1;                  /* once a second */
         padfind();
     }
     in->pads = 0;
-    for (k = 0; k < FL_PADS; k++) {
+    for (k = 0; k < FLOP_PADS; k++) {
         struct pad *d = &pads[k];
         i64 r = 0;
         int dropped = 0;
-        in->pad[k] = (struct fl_pad){ 0 };
+        in->pad[k] = (struct flop_pad){ 0 };
         if (!d->on) continue;
         while ((r = sc(0 /* read */, d->fd, (i64)ev, sizeof ev)) > 0)
             for (unsigned i = 0; i < r / sizeof ev[0]; i++) {

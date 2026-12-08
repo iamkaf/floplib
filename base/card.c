@@ -8,14 +8,14 @@
    (image.c says the file's layout), a raw LZMA stream of: a u32 FNV-1a
    hash of the rest, seeded with the file's 0x1d30373c; the number of
    colours n (64 at most); three tables of n u32 colours (0x00RRGGBB), lit,
-   unlit and at the read's edge; then FL_W by FL_H bytes, each pixel's
+   unlit and at the read's edge; then FLOP_W by FLOP_H bytes, each pixel's
    colour by number; then as many bytes again, each pixel's order, 0 for
    always lit and 1 to 255 for the step of the read at which it lights. A
    core skips the section.
 
-   fl_card(f, n, size, px): f is the file as far as it has been read, n
+   flop_card(f, n, size, px): f is the file as far as it has been read, n
    bytes of size. Returns 0 while the card is not yet read, and draws
-   nothing; then 1, drawing it into px (FL_W by FL_H, 0x00RRGGBB) lit as
+   nothing; then 1, drawing it into px (FLOP_W by FLOP_H, 0x00RRGGBB) lit as
    far as the read has gone; or -1 for good when the file has no card, or
    a damaged one, and draws nothing. Whatever the bytes, it reads none of f
    past n and writes none of px past the picture. */
@@ -30,7 +30,7 @@
 
 int heddle_unpack(const uint8_t *src, uint32_t n, uint8_t *dst, uint32_t size);
 
-static uint8_t card[8 + 12 * MAXC + 2 * FL_W * FL_H];
+static uint8_t card[8 + 12 * MAXC + 2 * FLOP_W * FLOP_H];
 static uint32_t ncol, from;    /* its colours; where the rest of the file starts */
 static int state;              /* 0 not yet, 1 drawn, -1 none */
 
@@ -61,16 +61,16 @@ static int take(const uint8_t *f, uint32_t n, uint32_t size)
     for (i = 4; i < raw; i++)
         h = (h ^ card[i]) * 16777619u;
     ncol = le32(card + 4);
-    if (h != le32(card) || ncol < 1 || ncol > MAXC || raw != 8 + 12 * ncol + 2 * FL_W * FL_H)
+    if (h != le32(card) || ncol < 1 || ncol > MAXC || raw != 8 + 12 * ncol + 2 * FLOP_W * FLOP_H)
         return -1;
-    for (i = 0; i < FL_W * FL_H; i++)
+    for (i = 0; i < FLOP_W * FLOP_H; i++)
         if (card[8 + 12 * ncol + i] >= ncol)
             return -1;
     from = head + m;
     return 1;
 }
 
-int fl_card(const uint8_t *f, uint32_t n, uint32_t size, uint32_t *px)
+int flop_card(const uint8_t *f, uint32_t n, uint32_t size, uint32_t *px)
 {
     const uint8_t *pal, *pick, *ord;
     uint32_t i, cut, o;
@@ -81,11 +81,11 @@ int fl_card(const uint8_t *f, uint32_t n, uint32_t size, uint32_t *px)
         return state;
     pal = card + 8;
     pick = pal + 12 * ncol;
-    ord = pick + FL_W * FL_H;
+    ord = pick + FLOP_W * FLOP_H;
     /* How far the read has gone past the card, on its 255 steps
        and its edge beyond them: all of it lit when the file is read. */
     cut = size > from ? (uint32_t)((uint64_t)(n - from) * (255 + EDGE) / (size - from)) : 255 + EDGE;
-    for (i = 0; i < FL_W * FL_H; i++) {
+    for (i = 0; i < FLOP_W * FLOP_H; i++) {
         o = ord[i];
         px[i] = le32(pal + 4 * (pick[i] + (!o || o + EDGE <= cut ? 0 : o <= cut ? 2 * ncol : ncol)));
     }

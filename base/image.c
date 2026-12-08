@@ -1,8 +1,8 @@
-/* image.c: the core, loaded by a shell built with FL_IMAGE from the data
+/* image.c: the core, loaded by a shell built with FLOP_IMAGE from the data
    file, where it is once for both shells: its image in the section CORE.
    Each shell links this in place of the core, and calls floplib.h's
    functions as ever: each here is a call through the table at the image's
-   first byte, in floplib.h's order. The first, fl_load, is given the data
+   first byte, in floplib.h's order. The first, flop_load, is given the data
    file's bytes, and loads the image from them before it calls the core's
    own. On Windows each call is in the System V convention, the one gcc
    compiled the core in, which clang keeps for a function declared
@@ -39,7 +39,7 @@ int  heddle_unpack(const uint8_t *src, uint32_t n, uint8_t *dst, uint32_t size);
 #define SEED 0x1d30373cu       /* the data file's version */
 #define CORE 0x45524f43u       /* "CORE" */
 #define PAGE 4096u
-#define ENTRIES FL_CORE_ENTRIES
+#define ENTRIES FLOP_CORE_ENTRIES
 
 static void *const *core;      /* the image: its table first */
 static uint32_t entries;       /* in its table */
@@ -83,7 +83,7 @@ static void *const *image(const uint8_t *f, uint32_t size)
     room = (len + PAGE - 1) & ~(PAGE - 1);
     if (ent < ENTRIES || len >= 1u << 30 || code % PAGE || ent > code / 8
         || code >= hi || hi > len || room > total || nrel > (total - room) / 4
-        || le32(member + 8) > total - room || !(mem = fl_core_alloc(total)))
+        || le32(member + 8) > total - room || !(mem = flop_core_alloc(total)))
         return 0;
     b = mem + room;
     if (heddle_decode(member, m - 24 - relbytes, mem, len, b, total - room)
@@ -106,12 +106,12 @@ static void *const *image(const uint8_t *f, uint32_t size)
             return 0;
     }
     entries = ent;
-    return fl_core_protect(mem + code, room - code) ? 0 : (void *const *)mem;
+    return flop_core_protect(mem + code, room - code) ? 0 : (void *const *)mem;
 }
 
-/* The image from a data file of its own, before fl_load, for a harness:
+/* The image from a data file of its own, before flop_load, for a harness:
    the table, or 0; *n, its entries. */
-void *const *fl_core_image(const void *file, uint32_t size, uint32_t *n)
+void *const *flop_core_image(const void *file, uint32_t size, uint32_t *n)
 {
     if (!core)
         core = image(file, size);
@@ -121,26 +121,26 @@ void *const *fl_core_image(const void *file, uint32_t size, uint32_t *n)
 
 #define F(i, ret, args) ((ABI ret (*)args)core[i])
 
-int fl_load(const void *data, uint32_t size)
+int flop_load(const void *data, uint32_t size)
 {
     if (!core && !(core = image(data, size)))
-        fl_nocore();
+        flop_nocore();
     return F(0, int, (const void *, uint32_t))(data, size);
 }
 
-int fl_keep(const void *file, uint32_t size) { return F(1, int, (const void *, uint32_t))(file, size); }
-int fl_save(void *p, int quitting) { return F(2, int, (void *, int))(p, quitting); }
-void fl_saved(int where) { F(3, void, (int))(where); }
-void fl_init(void) { F(4, void, (void))(); }
+int flop_keep(const void *file, uint32_t size) { return F(1, int, (const void *, uint32_t))(file, size); }
+int flop_save(void *p, int quitting) { return F(2, int, (void *, int))(p, quitting); }
+void flop_saved(int where) { F(3, void, (int))(where); }
+void flop_init(void) { F(4, void, (void))(); }
 
-int fl_tick(const struct fl_input *in, uint32_t *pixels, int16_t *audio)
+int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
 {
-    return F(5, int, (const struct fl_input *, uint32_t *, int16_t *))(in, pixels, audio);
+    return F(5, int, (const struct flop_input *, uint32_t *, int16_t *))(in, pixels, audio);
 }
 
-uint32_t fl_want(void) { return F(6, uint32_t, (void))(); }
-void fl_screen(uint32_t most) { F(7, void, (uint32_t))(most); }
-const void *fl_icon(uint32_t side) { return F(8, const void *, (uint32_t))(side); }
-uint32_t fl_pointer(uint32_t *px) { return F(9, uint32_t, (uint32_t *))(px); }
-uint32_t fl_hash(void) { return F(10, uint32_t, (void))(); }
-uint32_t fl_rumble(uint32_t pad) { return F(11, uint32_t, (uint32_t))(pad); }
+uint32_t flop_want(void) { return F(6, uint32_t, (void))(); }
+void flop_screen(uint32_t most) { F(7, void, (uint32_t))(most); }
+const void *flop_icon(uint32_t side) { return F(8, const void *, (uint32_t))(side); }
+uint32_t flop_pointer(uint32_t *px) { return F(9, uint32_t, (uint32_t *))(px); }
+uint32_t flop_hash(void) { return F(10, uint32_t, (void))(); }
+uint32_t flop_rumble(uint32_t pad) { return F(11, uint32_t, (uint32_t))(pad); }
