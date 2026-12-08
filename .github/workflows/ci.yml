@@ -69,3 +69,23 @@ jobs:
       # The check builds offline, so ds5-native's crates are fetched first.
       - run: cargo fetch --locked --manifest-path build/ds5-native/Cargo.toml
       - run: DS5_NATIVE=build/ds5-native example/feel/check
+
+  sink:
+    name: Haptics into a stand-in sound card (Linux)
+    # example/feel/sink: the Linux shell's DualSense haptics played into a
+    # null sink with a sysfs.path under a made-up USB device, in a sound
+    # server of its own inside bwrap, with no device of the runner's.
+    # Ubuntu keeps unprivileged user namespaces from programs AppArmor has
+    # no profile for; bwrap needs one.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install bwrap and PipeWire
+        run: |
+          packages="bubblewrap pipewire pipewire-bin pipewire-pulse wireplumber pulseaudio-utils"
+          sudo rm -f /var/lib/man-db/auto-update
+          sudo apt-get install -y --no-install-recommends $packages ||
+            { sudo apt-get update && sudo apt-get install -y --no-install-recommends $packages; }
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+      - run: example/feel/sink
