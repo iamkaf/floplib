@@ -1,7 +1,9 @@
 #!/bin/sh
-# tests/synth: the synthesizer a core compiles in (sound/synth.c): it
-# compiles freestanding with nothing from outside it but base/fix.c, by
-# gcc and by clang; pack/tunes.py makes the section of
+# tests/synth: the sound a core compiles in. The synthesizer
+# (sound/synth.c) compiles freestanding with nothing from outside it but
+# base/fix.c, by gcc and by clang, and so do the cast's lines
+# (sound/talk.c, which needs Yapper's voice besides) and the
+# font (render/text.c); pack/tunes.py makes the section of
 # tests/tunes/tunes.txt; and a core built by either plays it into the same
 # samples (tests/synth.c). The meter (tools/loud) is held to BS.1770's
 # sines (tests/loud.c) and builds with one line. Run from the
@@ -20,6 +22,14 @@ for cc in gcc clang; do
     if nm -u "$out/synth-$cc.o" | grep -v ' fx_sin$' | grep -q .; then
         echo "tests/synth: synth.c built by $cc needs:" >&2; nm -u "$out/synth-$cc.o" >&2; exit 1
     fi
+    for f in sound/talk.c render/text.c; do
+        o="$out/$(basename "$f" .c)-$cc.o"
+        $cc -std=c11 -Os -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+            -I. -include example/manifest.h -c "$f" -o "$o"
+        if nm -u "$o" | grep -v -E ' (fx_[a-z_]+|yap_[a-z_]+|flop_data_[a-z_]+|memset|memcpy)$' | grep -q .; then
+            echo "tests/synth: $f built by $cc needs:" >&2; nm -u "$o" >&2; exit 1
+        fi
+    done
     $cc -std=c11 -O2 -Wall -Wextra -Werror -I. -include example/manifest.h -o "$out/synth-$cc" tests/synth.c sound/synth.c base/fix.c
     "$out/synth-$cc" > "$out/synth-$cc.txt"
 done

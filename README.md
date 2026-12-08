@@ -119,17 +119,19 @@ A Python packer, `pack/pack`, is the reference, for makers written as Python mod
 | `floplib.h` | The contract between a core and a shell. Start here. |
 | `linux/` | The Linux shell: a static x86-64 program with no C library. It talks to X11 and PulseAudio directly, reads pads through evdev, and reads a DualSense through hidraw. Over USB, a DualSense's haptics go to its own sound card (`hap.c`). |
 | `windows/` | The Windows shell: Win32, waveOut, XInput, and a DualSense through HID, its haptics over USB going to its own sound card (`hap.c`). It is cross-built on Linux with clang and lld-link. |
-| `render/` | A software 3D renderer: textured, lit and fogged polygons, terrain, sky and shadows. Your game configures it in its own `render-game.h`, and `render/game.h` lists the options. With `RD_ROLL` in its manifest the view rolls, for a game that flies. `particle.h` draws fire, smoke, sparks, debris and trails from a pool the game keeps outside its state. |
+| `render/` | A software 3D renderer: textured, lit and fogged polygons, terrain, sky and shadows. Your game configures it in its own `render-game.h`, and `render/game.h` lists the options. With `RD_ROLL` in its manifest the view rolls, for a game that flies. `particle.h` draws fire, smoke, sparks, debris and trails from a pool the game keeps outside its state. `text.c` is a 5×7 font, drawn at any scale with a shadow. |
 | `base/` | Helpers for the core: fixed-point maths, SSE2, data-file sections, loading a core from the data file, the loading picture, key tables, the DualSense, and the feel of a blow (`jolt.h`: a hit-stop, a slow motion, a shaken view, and a pad's thumps as a haptic waveform or as rumble). |
+| `sound/` | Sound for the core, in integers, the same from gcc and clang. `synth.c` plays pieces of music on instruments of FM and filtered waves, with an echo, in stereo; a piece's channels can be layered and eased in and out (`sy_layers`). `talk.c` says a cast's lines in [Yapper](https://github.com/iamkaf/yapper)'s voices, one at a time, and tells the game who is speaking and how far they have got, for a card of their words. |
 | `model/` | `flm.c`, which reads models into the core: nodes, sockets, colliders, meshes, materials, textures, animations and skins; and `clip.c`, which plays a model's clips, looping or holding, faded one into the next. `render/model.c` draws them with the renderer, at rest or posed by a clip (`MD_POSED`), and casts their shadows. |
+| `tools/loud/` | The sound standard (`standard.txt`): a class for each kind of sound, its loudness and its ceilings on peak and harshness, and the meter that holds a sound to it by BS.1770 (`loud.h` for a game's harness, `loud.c` on a WAV). It builds with one `cc` line. |
 | `tools/glb/` | `glb.c`, which converts glTF binaries (`.glb`) to floplib's model format (`FORMAT.md`). It builds with one `cc` line. |
-| `pack/` | The data-file packer, in C, with a Python version used as a byte-for-byte reference. |
+| `pack/` | The data-file packer, in C, with a Python version used as a byte-for-byte reference. `tunes.py` makes a game's music (TUNE) from a text of instruments and pieces, and `words.py` its cast and lines (WORD), with Yapper's phrase compiler. |
 | `check/` | The test runner, its result cache, the headless harness and session replay. |
 | `heddle/` | [Heddle](https://github.com/iamkaf/heddle), the code filter and LZMA codec that compress the executables and the core. It is pinned in `heddle/heddle.sha256`. |
 | `ds5/` | [ds5-native](https://github.com/iamkaf/ds5-native)'s DualSense protocol in freestanding C. It is pinned in `ds5/ds5.sha256`, and `ds5/pin` updates it. |
 | `yapper/` | [Yapper](https://github.com/iamkaf/yapper), a tiny speech synthesizer in freestanding C, for a game whose people talk: `yapper.c` goes in the core, and its phrase compiler (`cli.c`, `compile.c`, `pitch.c`) runs in the game's build to say known lines better. It speaks at 44.1 kHz, so a game at another rate resamples it. It is pinned in `yapper/yapper.sha256`, and `yapper/pin` updates it. |
 | `example/` | The example game and its checks. |
-| `tests/` | Tests for the models, the packer and the renderer. Run `python3 tests/test.py` and `python3 tests/pack.py`. |
+| `tests/` | Tests for the models, the packer, the renderer and the sound. Run `python3 tests/test.py` and `python3 tests/pack.py`. |
 
 ## Contributing and security
 

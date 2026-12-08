@@ -59,6 +59,8 @@ jobs:
         run: tests/particle
       - name: The voice
         run: tests/voice
+      - name: The synthesizer and the meter
+        run: tests/synth
       - run: example/build
       - run: example/check/check
       # The DualSense reports held to ds5-native's Rust crate, at the commit
