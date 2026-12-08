@@ -295,7 +295,8 @@ struct flop_feel {
     const int16_t *haptic;     /* this tick's waveform, or 0 */
 };
 
-_Static_assert(sizeof(struct flop_trigger) == 12 && sizeof(struct flop_feel) == 40,
+_Static_assert(sizeof(struct flop_trigger) == 12 && __builtin_offsetof(struct flop_feel, haptic) == 32
+               && sizeof(struct flop_feel) == 32 + sizeof(void *),
                "struct flop_feel crosses from one compiler to the other, laid out alike");
 
 /* flop_pointer writes FLOP_POINTER_W by FLOP_POINTER_H pixels of the core's
