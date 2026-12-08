@@ -1421,7 +1421,12 @@ static void run(void)
         /* What the core asks for: the screen, the cursor, the grab. */
         u32 was = want;
         want = flop_want();
-        for (i = 0; i < FLOP_PADS; i++) pad_rumble(i, flop_rumble(i));   /* the pads' motors */
+        for (i = 0; i < FLOP_PADS; i++)   /* the pads' motors: what this shell does of flop_feel */
+            if (in.pads >> i & 1) {
+                struct flop_feel f;
+                flop_feel((u32)i, &f);
+                pad_rumble(i, f.heavy | (u32)f.light << 8);
+            }
         if ((want & 0xff01) != shown) screen(shown = want & 0xff01);
         u32 cur = want & FLOP_WANT_MOUSE ? blank : want & FLOP_WANT_POINTER ? pointer() : 0;
         cur = want & FLOP_WANT_POINTER && !cur ? blank : cur;   /* no arrow: the core draws its own */

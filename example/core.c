@@ -1,8 +1,8 @@
 /* core.c: the example game's core, the whole of it. A square on a sky,
    moved by the arrows, WASD, or any pad's d-pad or left stick; Space, or a
    pad's A, sounds a tone, heard from where the square is, and rumbles that
-   pad. A dot in the corner for each pad in its slot. Escape, or a pad's
-   Start, quits. It never calls the OS, keeps all its state in `s`, and
+   pad; each pad's lightbar is the square's colour. A dot in the corner for
+   each pad in its slot. Escape, or a pad's Start, quits. It never calls the OS, keeps all its state in `s`, and
    uses no floating point: the same inputs give the same pictures, sound
    and hash from gcc and from clang. */
 
@@ -31,7 +31,17 @@ uint32_t flop_pointer(uint32_t *px)
     return 0;
 }
 uint32_t flop_want(void) { return (most < 3 ? most : 3) << 8 | FLOP_WANT_WINDOW; }
-uint32_t flop_rumble(uint32_t pad) { return s.held >> pad & 1 ? 0x80c0 : 0; }
+/* Each pad: its motors while its A is held, the lightbar the square's
+   colour, and the player LED of its slot; nothing for the triggers and
+   no waveform. A shell does what it can of it. */
+void flop_feel(uint32_t pad, struct flop_feel *f)
+{
+    *f = (struct flop_feel){ 0 };
+    if (s.held >> pad & 1) f->heavy = 0xc0, f->light = 0x80;
+    f->set = FLOP_FEEL_LEDS | FLOP_FEEL_LIGHT;
+    f->leds = (uint8_t)(1u << pad);
+    f->rgb = s.tone ? 0xffe070u : 0xf0f0f0u;
+}
 
 void flop_init(void)
 {

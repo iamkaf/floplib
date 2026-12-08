@@ -2,7 +2,7 @@
    PlayStation pad, with no C runtime. Included by main.c, which has API
    and HANDLE. pad_poll() once a tick fills the input's pads (floplib.h's
    flop_pad), XInput's slot n in slot n, zeros in a slot with none;
-   pad_rumble() with the core's motors for each slot (flop_rumble) each
+   pad_rumble() with the core's motors for each slot (flop_feel) each
    tick, and with 0 as the window goes from the front and as the game
    ends.
 
@@ -51,16 +51,16 @@
 API HANDLE LoadLibraryExA(const char *, HANDLE, uint32_t);
 API void  *GetProcAddress(HANDLE, const char *);
 
-struct xstate { uint32_t packet; struct flop_pad g; };
+struct xstate { uint32_t packet; uint8_t g[12]; };   /* XINPUT_STATE: floplib.h's pad's first twelve bytes */
 typedef struct { uint32_t size, flags, x, y, z, r, u, v, buttons, number, pov, res1, res2; } JOYINFOEX;
 API UINT joyGetPosEx(UINT, JOYINFOEX *);
 API UINT joyGetDevCapsA(uintptr_t, void *, UINT);
 
 static uint32_t (*xget)(uint32_t, struct xstate *);
 static uint32_t (*xset)(uint32_t, uint16_t *);
-static uint32_t padrum[FLOP_PADS];               /* each slot's motors as last sent: flop_rumble's */
+static uint32_t padrum[FLOP_PADS];               /* each slot's motors as last sent: flop_feel's heavy, light << 8 */
 static int xtried, xon[FLOP_PADS];               /* XInput's slot n has a pad */
-static int padwait, joyid = -1, joyslot;
+static int padwait, joyid = -1, joyslot, joykind;
 static uint32_t padlook;
 
 /* An axis of the joystick, 0 to 65535, as -32768 to 32767. */
@@ -81,6 +81,9 @@ static int joyread(struct flop_pad *pad)
     pad->lx = joyaxis(j.x), pad->ly = (int16_t)~joyaxis(j.y);
     pad->rx = joyaxis(j.z), pad->ry = (int16_t)~joyaxis(j.r);
     pad->lt = (uint8_t)(j.u >> 8), pad->rt = (uint8_t)(j.v >> 8);
+    pad->kind = (uint8_t)joykind;
+    pad->more = (uint8_t)((j.buttons >> 12 & 1 ? FLOP_MORE_HOME : 0) | (j.buttons >> 13 & 1 ? FLOP_MORE_TOUCHPAD : 0)
+                          | (j.buttons >> 14 & 1 ? FLOP_MORE_MUTE : 0));   /* PS, the touchpad, Mute */
     return 1;
 }
 
@@ -110,7 +113,8 @@ static void pad_poll(struct flop_input *in)
         in->pad[n] = (struct flop_pad){ 0 };
         if (!xon[n]) continue;
         if (xget((uint32_t)n, &s) == 0) {
-            in->pad[n] = s.g;
+            __builtin_memcpy(&in->pad[n], s.g, sizeof s.g);
+            in->pad[n].kind = FLOP_KIND_GENERIC;
             in->pads |= (uint8_t)(1u << n);
         } else
             xon[n] = 0, padrum[n] = 0;         /* gone: ERROR_DEVICE_NOT_CONNECTED */
@@ -129,11 +133,15 @@ static void pad_poll(struct flop_input *in)
     n = (int)(padlook & 3);
     if (!xon[n] && xget && xget((uint32_t)n, &s) == 0) {
         xon[n] = 1;                            /* a PlayStation pad here moves at the next poll */
-        in->pad[n] = s.g;
+        __builtin_memcpy(&in->pad[n], s.g, sizeof s.g);
+        in->pad[n].kind = FLOP_KIND_GENERIC;
         in->pads |= (uint8_t)(1u << n);
     } else if (joyid < 0 && (joyslot = joyfree()) >= 0) {
         joyid = (int)(padlook & 15);
-        if (joyGetDevCapsA((uintptr_t)joyid, caps, sizeof caps) != 0 || caps[0] != 0x054c || !joyread(&in->pad[joyslot]))
+        caps[1] = 0;
+        int got = joyGetDevCapsA((uintptr_t)joyid, caps, sizeof caps) == 0 && caps[0] == 0x054c;
+        joykind = caps[1] == 0x0ce6 || caps[1] == 0x0df2 ? FLOP_KIND_DUALSENSE : FLOP_KIND_GENERIC;   /* by its product */
+        if (!got || !joyread(&in->pad[joyslot]))
             joyid = -1, in->pad[joyslot] = (struct flop_pad){ 0 };
         else
             in->pads |= (uint8_t)(1u << joyslot);
@@ -141,7 +149,7 @@ static void pad_poll(struct flop_input *in)
     padlook++;
 }
 
-/* Slot n's motors, m as flop_rumble's: XINPUT_VIBRATION, the left (heavy)
+/* Slot n's motors, m as flop_feel's heavy, light << 8: XINPUT_VIBRATION, the left (heavy)
    motor's speed and the right (light) one's, 0 to 65535. */
 static void pad_rumble(int n, uint32_t m)
 {

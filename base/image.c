@@ -143,4 +143,4 @@ void flop_screen(uint32_t most) { F(7, void, (uint32_t))(most); }
 const void *flop_icon(uint32_t side) { return F(8, const void *, (uint32_t))(side); }
 uint32_t flop_pointer(uint32_t *px) { return F(9, uint32_t, (uint32_t *))(px); }
 uint32_t flop_hash(void) { return F(10, uint32_t, (void))(); }
-uint32_t flop_rumble(uint32_t pad) { return F(11, uint32_t, (uint32_t))(pad); }
+void flop_feel(uint32_t pad, struct flop_feel *f) { F(11, void, (uint32_t, struct flop_feel *))(pad, f); }

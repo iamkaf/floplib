@@ -153,10 +153,14 @@ _Static_assert(FLOP_POINTER_W <= 32 && FLOP_POINTER_H <= 32, "the pointer is 32 
 #define FLOP_MOUSE_SHOWN  16u    /* with FLOP_MOUSE_AT: the system's pointer is shown, in flop_pointer's shape,
                                   so the core draws none */
 
-/* A gamepad, as XInput's XINPUT_GAMEPAD has it, byte for byte. The face
-   buttons by place, whatever is printed on them: A the lowest, B the
-   right, X the left, Y the top. Sticks -32768 to 32767, +x right and +y
-   UP; triggers 0 to 255; no dead zone applied. Each shell reads up to
+/* A gamepad. Its first twelve bytes are XInput's XINPUT_GAMEPAD, byte
+   for byte: the face buttons by place, whatever is printed on them (A the
+   lowest, B the right, X the left, Y the top), sticks -32768 to 32767, +x
+   right and +y UP, triggers 0 to 255, no dead zone applied. After them,
+   what some pads have and others do not: which kind it is, the buttons
+   past XInput's, the touch points, the battery, the motion sensors and
+   the rate of the haptic waveform it plays (flop_feel). Each is zero
+   where the pad or the shell does not give it. Each shell reads up to
    FLOP_PADS, each in the slot it took when it came, and sends zeros in a
    slot with none. */
 #define FLOP_PAD_UP    0x0001u   /* the d-pad */
@@ -175,10 +179,35 @@ _Static_assert(FLOP_POINTER_W <= 32 && FLOP_POINTER_H <= 32, "the pointer is 32 
 #define FLOP_PAD_Y     0x8000u
 #define FLOP_PADS      4
 
+#define FLOP_KIND_NONE      0  /* no pad in the slot */
+#define FLOP_KIND_GENERIC   1  /* a pad as XInput has one, or one the shell knows no more of */
+#define FLOP_KIND_DUALSENSE 2  /* Sony's DualSense */
+
+#define FLOP_MORE_HOME     0x01u   /* the button in the middle: Guide, PS */
+#define FLOP_MORE_TOUCHPAD 0x02u   /* the touchpad, pressed down */
+#define FLOP_MORE_MUTE     0x04u
+#define FLOP_MORE_TOUCH0   0x10u   /* touch point 0 is on the touchpad */
+#define FLOP_MORE_TOUCH1   0x20u
+
+#define FLOP_POWER_CHARGING 0x01u
+#define FLOP_POWER_WIRED    0x02u
+
 struct flop_pad {
     uint16_t buttons;          /* FLOP_PAD_* held, or pressed since the last tick */
     uint8_t  lt, rt;           /* the triggers */
     int16_t  lx, ly, rx, ry;   /* the sticks */
+    /* the twelve bytes' end: what follows is not XInput's */
+    uint8_t  kind;             /* FLOP_KIND_* */
+    uint8_t  more;             /* FLOP_MORE_* held, or pressed since the last tick, and the touch points on */
+    uint8_t  battery;          /* 1 to 100, percent; 0 not known */
+    uint8_t  power;            /* FLOP_POWER_* */
+    uint16_t haptics;          /* the haptic waveform's rate, frames a second, that this pad plays; 0 none */
+    uint16_t spare;            /* 0 */
+    int16_t  gyro[3];          /* turning, degrees a second times 16: about x (+ its top tips away
+                                  from the player), y (+ it turns left) and z (+ its right side drops) */
+    int16_t  accel[3];         /* acceleration, g times 8192: x right, y up, z towards the player */
+    uint16_t touch[2][2];      /* each touch point, x then y: 0 to 65535 across the touchpad,
+                                  from its left and its top */
 };
 
 struct flop_input {
@@ -194,7 +223,7 @@ struct flop_input {
     struct flop_pad pad[FLOP_PADS];
 };
 
-_Static_assert(sizeof(struct flop_pad) == 12 && sizeof(struct flop_input) == 116,
+_Static_assert(sizeof(struct flop_pad) == 40 && sizeof(struct flop_input) == 228,
                "struct flop_input crosses from one compiler to the other, laid out alike");
 
 static inline int flop_key(const struct flop_input *in, unsigned k)
@@ -223,12 +252,51 @@ static inline int flop_key(const struct flop_input *in, unsigned k)
 #define FLOP_WANT_POINTER 2u     /* the core draws its pointer */
 #define FLOP_WANT_MOUSE   4u     /* the core turns a view by the mouse */
 
-/* flop_rumble(n), read after any tick: pad n's motors, the heavy one (the
-   left, low and slow) in bits 0 to 7, the light one (the right, quick) in
-   8 to 15, each 0 to 255; both 0, and the motors stop. A shell sets a
-   pad's motors whenever they change, stops them before its window goes
-   from the front or the game ends, and does nothing for a slot with no
-   pad, or a pad with no motors. */
+/* flop_feel(n, f), read after any tick for each slot with a pad in it:
+   what the core asks pad n to do, each part of it for a pad that can,
+   ignored by any other and by a shell that cannot. The core writes the
+   whole of *f; all zeros asks for nothing, and leaves the pad as its
+   shell keeps it. A shell sets what changes, and stops the motors, the
+   triggers' effects and the waveform before its window goes from the
+   front or the game ends.
+   - heavy and light: the motors, the heavy one (the left, low and slow)
+     and the light one (the right, quick), 0 to 255 each; both 0, still.
+   - set: FLOP_FEEL_LEDS, and leds lights the player LEDs, bit n the nth
+     from the left; FLOP_FEEL_LIGHT, and rgb (0x00RRGGBB) is the
+     lightbar's colour. Without them, each is the shell's own.
+   - trigger[0] and [1], the left and the right: a trigger's resistance or
+     buzz as its pull goes, by kind (p as each says), and FLOP_TRIGGER_OFF,
+     free. Places along the pull and strengths are 0 to 255.
+   - haptic: this tick's haptic waveform, as the core makes the sound, of
+     two channels, the left actuator and the right, interleaved: the
+     pad's haptics rate / FLOP_HZ frames of signed 16-bit samples, or 0
+     for none. It is the core's, and good until the next tick. */
+#define FLOP_FEEL_LEDS  0x01u
+#define FLOP_FEEL_LIGHT 0x02u
+
+#define FLOP_TRIGGER_OFF    0      /* free */
+#define FLOP_TRIGGER_RESIST 1      /* p[0] from, p[1] how hard: it resists from there on */
+#define FLOP_TRIGGER_WEAPON 2      /* p[0] from, p[1] to, p[2] how hard: it resists, then gives, as a trigger's break */
+#define FLOP_TRIGGER_BUZZ   3      /* p[0] from, p[1] how hard, p[2] how fast (Hz): it buzzes from there on */
+#define FLOP_TRIGGER_PAD    4      /* p[0] to p[10]: the pad's own effect, as its protocol has it (a
+                                      DualSense's mode byte and ten parameters) */
+
+struct flop_trigger {
+    uint8_t kind;              /* FLOP_TRIGGER_* */
+    uint8_t p[11];
+};
+
+struct flop_feel {
+    uint8_t  heavy, light;     /* the motors */
+    uint8_t  set;              /* FLOP_FEEL_*: which of leds and rgb the core sets */
+    uint8_t  leds;             /* the player LEDs, bit n lit */
+    uint32_t rgb;              /* the lightbar */
+    struct flop_trigger trigger[2];   /* the left, the right */
+    const int16_t *haptic;     /* this tick's waveform, or 0 */
+};
+
+_Static_assert(sizeof(struct flop_trigger) == 12 && sizeof(struct flop_feel) == 40,
+               "struct flop_feel crosses from one compiler to the other, laid out alike");
 
 /* flop_pointer writes FLOP_POINTER_W by FLOP_POINTER_H pixels of the core's
    pointer, row by row, each 0xAARRGGBB with alpha 0 or 255, its point the
@@ -271,7 +339,7 @@ void        flop_screen(uint32_t most);
 const void *flop_icon(uint32_t side);
 uint32_t    flop_pointer(uint32_t *px);
 uint32_t    flop_hash(void);
-uint32_t    flop_rumble(uint32_t pad);
+void        flop_feel(uint32_t pad, struct flop_feel *f);
 
 /* ---- a core loaded from the data file (base/image.c) ---- */
 

@@ -3,7 +3,7 @@
    input's pads (floplib.h's flop_pad), each in the slot it took when it
    came, zeros in a slot with none; pad_lost() when the game comes back to
    the front, or goes from it; pad_rumble() each tick with the core's
-   motors for each slot (flop_rumble).
+   motors for each slot (flop_feel).
 
    Which devices: up to FLOP_PADS of /dev/input/eventN, N under 64, each
    with BTN_SOUTH, the first of the buttons the kernel's gamepad
@@ -47,14 +47,15 @@
    end) takes the effect away, and the motors stop. */
 
 #define EV_IOC(nr, len) (i64)((2ul << 30) | ((u64)(len) << 16) | ('E' << 8) | (nr))
+#define EVIOCGID        EV_IOC(0x02, 8)        /* struct input_id: bus, vendor, product, version */
 #define EVIOCGKEY       EV_IOC(0x18, 96)
 #define EVIOCGBITKEY    EV_IOC(0x21, 96)       /* EVIOCGBIT(EV_KEY, 96) */
 #define EVIOCGABS(c)    EV_IOC(0x40 + (c), 24)
 #define EVIOCSFF        (i64)((1ul << 30) | (48ul << 16) | ('E' << 8) | 0x80)   /* _IOW: struct ff_effect */
 
 static struct pad {
-    int on, fd, num, xpad, fx;                /* open; its eventN; fx: the rumble's effect id, once uploaded, or -1 */
-    unsigned rum;                             /* the motors as last sent: flop_rumble's */
+    int on, fd, num, xpad, fx, kind;          /* open; its eventN; fx: the rumble's effect id, once uploaded, or -1; FLOP_KIND_ */
+    unsigned rum;                             /* the motors as last sent: flop_feel's heavy, light << 8 */
     unsigned held, tapped;                    /* bit k: BTN_SOUTH + k; 15 to 18 the d-pad's buttons */
     int v[0x16], lo[0x16], hi[0x16];          /* each axis, by ABS_ code, and its range */
 } pads[FLOP_PADS];
@@ -134,12 +135,16 @@ static void padfind(void)
             continue;
         }
         i64 m = sc(89 /* readlink */, (i64)sys, (i64)link, sizeof link);
+        u16 id[4] = { 0 };
+        sc(16, d->fd, EVIOCGID, (i64)id);
+        d->kind = id[1] == 0x054c && (id[2] == 0x0ce6 || id[2] == 0x0df2) ? FLOP_KIND_DUALSENSE : FLOP_KIND_GENERIC;
         d->on = 1, d->num = n, d->fx = -1, d->tapped = 0;
         d->xpad = m >= 5 && __builtin_memcmp(link + m - 5, "/xpad", 5) == 0;
     }
 }
 
-/* The twelve bytes, from what is held and where the axes are. */
+/* The pad, from what is held and where the axes are: XInput's twelve
+   bytes, its kind and its middle button. */
 static void padmake(struct pad *d, struct flop_pad *g)
 {
     unsigned h = d->held | d->tapped, b = 0, k;
@@ -151,6 +156,8 @@ static void padmake(struct pad *d, struct flop_pad *g)
     b |= hy < 0 ? FLOP_PAD_UP : hy > 0 ? FLOP_PAD_DOWN : 0;
     b |= hx < 0 ? FLOP_PAD_LEFT : hx > 0 ? FLOP_PAD_RIGHT : 0;
     g->buttons = (u16)b;
+    g->kind = (u8)d->kind;
+    g->more = h >> 12 & 1 ? FLOP_MORE_HOME : 0;   /* BTN_MODE */
     g->lx = (int16_t)padaxis(d, 0, -32768, 32767);
     g->ly = (int16_t)~padaxis(d, 1, -32768, 32767);   /* up is +: -1 - y, in range both ways */
     g->rx = (int16_t)padaxis(d, 3, -32768, 32767);
@@ -168,7 +175,7 @@ static void pad_lost(void)
     padwait = 0;
 }
 
-/* Slot n's motors, m as flop_rumble's: the heavy one, the light one << 8.
+/* Slot n's motors, m as flop_feel's: the heavy one, the light one << 8.
    struct ff_effect, as u16s: its type FF_RUMBLE, its id (-1 for a new
    one, which the kernel writes back), the replay's length in ms, and the
    rumble's strong and weak magnitudes at bytes 16 and 18. */

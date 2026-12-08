@@ -1113,7 +1113,11 @@ void start(void)
         uint32_t was = want;
         want = flop_want();
         for (i = 0; i < FLOP_PADS; i++)
-            pad_rumble(i, flop_rumble((uint32_t)i));  /* the pads' motors */
+            if (in.pads >> i & 1) {                 /* the pads' motors: what this shell does of flop_feel */
+                struct flop_feel f;
+                flop_feel((uint32_t)i, &f);
+                pad_rumble(i, f.heavy | (uint32_t)f.light << 8);
+            }
         if (display_changed) {
             display_changed = 0;
             monitor();
