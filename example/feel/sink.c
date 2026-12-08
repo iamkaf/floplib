@@ -7,13 +7,16 @@
    session, whose hidraw node (hidraw7) is a link under USB (readlink is
    answered here, from the command line).
 
-     sink USB SECONDS
+     sink USB SECONDS [TRACE]
 
-   For SECONDS at the game's ticks, the core's waveform for a DualSense
+   For SECONDS' worth of the game's ticks, on main.c's clock, the core's waveform for a DualSense
    (here a triangle of 100 Hz on the left actuator and of 50 Hz on the
    right, at 3 kHz) through ds5_feel and hap_feel, as the shell does each
    tick. Then one line: "external" and whether the sound card was taken,
-   its rate, the frames written to it, and hap.c's looks. */
+   its rate, the frames written to it, and hap.c's looks; then, once the
+   server played, the ticks hap.c dropped and the ticks of silence it
+   added, and the latest a tick was, in ms. TRACE, a file: each tick's
+   lateness in ns, credit, mean held and frames written. */
 
 #define _GNU_SOURCE
 #include <errno.h>
@@ -130,11 +133,16 @@ int main(int argc, char **argv)
              strrchr(argv[1], '/') + 1);
     int ticks = atoi(argv[2]) * FLOP_HZ;
     static int16_t w[2 * DS5_FRAMES];
-    u64 t0 = now();
+    u64 t0 = now(), next = t0;
     uint32_t i = 0;
     pads[0].ds = 1, pads[0].hidn = 7;
     ds5_begin(&pads[0].dsp, 0, 0, 0, 0, 0, 0);
+    FILE *tr = argc > 3 ? fopen(argv[3], "w") : 0;
+    long dropped = 0, added = 0, late = 0;
     for (int t = 0; t < ticks; t++) {
+        unsigned long w0 = written;
+        long l = (long)(now() - next);
+        if (l > late) late = l;
         for (int k = 0; k < DS5_FRAMES; k++, i++) {
             int l = (int)(i % 30), r = (int)(i % 60);   /* 3,000 frames a second: 100 Hz and 50 Hz */
             w[2 * k] = (int16_t)((l < 15 ? l : 30 - l) * 2400 - 18000);
@@ -143,13 +151,24 @@ int main(int argc, char **argv)
         struct flop_feel f = { 0 };
         f.haptic = w;
         ds5_feel(&pads[0].dsp, &f, nothing, 0);
+        int going = haps[0].going > 0;
         hap_feel(0);
-        u64 due = t0 + (u64)(t + 1) * 1000000000ul / FLOP_HZ;
-        struct timespec ts = { (time_t)(due / 1000000000ul), (long)(due % 1000000000ul) };
+        long wrote = (long)((written - w0) / DS5P_USB_FRAME), tick = (long)pads[0].dsp.nusb;
+        if (going && tick) {
+            if (wrote < tick) dropped++;
+            added += (wrote - (wrote < tick ? 0 : tick)) / tick;
+        }
+        if (tr) fprintf(tr, "%d late %ld credit %d held %d wrote %ld\n", t, l, haps[0].credit, haps[0].held / 16, wrote);
+        /* main.c's clock: the next tick at once if it is late, but more than
+           a tenth of a second behind, from now. */
+        next += 1000000000ul / FLOP_HZ;
+        if ((i64)(now() - next) > 100000000) next = now();
+        struct timespec ts = { (time_t)(next / 1000000000ul), (long)(next % 1000000000ul) };
         while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, 0) == EINTR) {}
     }
-    printf("external %d rate %u frames %lu looks %d\n", pads[0].dsp.s.external, haps[0].rate,
-           written / DS5P_USB_FRAME, haps[0].tries);
+    printf("external %d rate %u frames %lu looks %d dropped %ld added %ld late %ld\n", pads[0].dsp.s.external,
+           haps[0].rate, written / DS5P_USB_FRAME, haps[0].tries, dropped, added, late / 1000000);
+    if (tr) fclose(tr);
     hap_end(0);
     return 0;
 }

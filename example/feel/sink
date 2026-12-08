@@ -15,9 +15,30 @@
 # seconds while pad's monitor is recorded, the server's clock at pad's
 # rate as a sound card's would drive it: its stream must be on pad, at
 # pad's rate, four channels, and the recording must be the waveform,
-# upsampled as ds5-native upsamples, on channels 3 and 4, and nothing on 1
-# and 2. Then one under usb9/9-3, which has no sound card: no stream, and
-# its waveform left to rumble. Needs cc, bwrap, pipewire, wireplumber,
+# upsampled as ds5-native upsamples, on channels 3 and 4, in order, and
+# nothing on 1 and 2. hap.c may neither drop a tick nor add one of
+# silence once the server plays, but for what follows.
+#
+# A server that misses its time, as this one can on a busy machine (it has
+# no real-time priority in the sandbox), plays silence for the cycles it
+# missed (a quantum each, 512 frames here), in place of frames or before
+# them, so the waveform goes on after it from anywhere between where it
+# stopped and a quantum past the silence: none repeated, and no more lost
+# than the silence and a quantum. Such silence is counted, and allowed up
+# to a tenth of the frames. Silence put in before the frames is delay the
+# server added, which hap.c may trim by dropping whole ticks (800 or 735
+# frames): sink.c counts them, and they may be no more than the quanta of
+# silence the server played. A frame dropped or repeated anywhere else is
+# out of step with the frames before it. sink.c may itself be kept
+# waiting longer than the controller holds (it says how late it ran):
+# then the stream runs dry, as any sound card's would, hap.c may add
+# silence to fill it again, and the waveform goes on after the silence
+# from wherever the late frames left it, every frame played still
+# ds5-native's, in order.
+#
+# Then one under usb9/9-3, which has no sound card: no stream, and its
+# waveform left to rumble. Each tick hap.c had is in
+# build/feel/sink-RATE.trace. Needs cc, bwrap, pipewire, wireplumber,
 # pipewire-pulse and pactl; touches no device and no sound of the
 # machine's.
 set -eu
@@ -35,10 +56,10 @@ fi
 
 mkdir -m 700 /run/feel
 pipewire > "$o/sink-pipewire.log" 2>&1 &
-for _ in $(seq 100); do [ -S /run/feel/pipewire-0 ] && break; sleep 0.05; done
+for _ in $(seq 400); do [ -S /run/feel/pipewire-0 ] && break; sleep 0.05; done
 wireplumber > "$o/sink-wireplumber.log" 2>&1 &
 pipewire-pulse > "$o/sink-pulse.log" 2>&1 &
-for _ in $(seq 100); do [ -S /run/feel/pulse/native ] && break; sleep 0.05; done
+for _ in $(seq 400); do [ -S /run/feel/pulse/native ] && break; sleep 0.05; done
 usb=/devices/pci0000:00/0000:00:14.0/usb9
 null() {   # NAME CHANNELS RATE SYSFS
     map=front-left,front-right
@@ -47,6 +68,10 @@ null() {   # NAME CHANNELS RATE SYSFS
         sink_properties="sysfs.path=$4" > /dev/null
 }
 null room 2 48000 /devices/pci0000:00/0000:00:1f.3/sound/card0
+# The default sink is kept in WirePlumber's metadata: until WirePlumber has
+# made it, which on a busy machine can be seconds, the server answers "Not
+# supported".
+for _ in $(seq 400); do pactl set-default-sink room 2> /dev/null && break; sleep 0.05; done
 pactl set-default-sink room
 null other 4 48000 $usb/9-10/9-10:1.0/sound/card8
 
@@ -58,7 +83,7 @@ for rate in 48000 44100; do
         --rate=$rate 2> /dev/null | head -c $((rate * 8 * 4)) > "$o/sink-$rate.raw" &   # four seconds
     rec=$!
     sleep 0.3
-    "$o/sink" $usb/9-1 3 > "$o/sink-$rate.txt" &
+    "$o/sink" $usb/9-1 3 "$o/sink-$rate.trace" > "$o/sink-$rate.txt" &
     play=$!
     sleep 1.5
     # Its stream, mid-way: on which sink, in what form.
@@ -81,9 +106,9 @@ def tri(i, c):
     if c == 0:
         l = i % 30; return (l if l < 15 else 30 - l) * 2400 - 18000
     r = i % 60; return (r if r < 30 else 60 - r) * 1200 - 18000
-def upsampled(i0):    # from silence, from frame i0, the first of a tick
+def upsampled(i0, fresh):    # from frame i0, the first of a tick: from silence, or from the frame before
     want = [[], []]
-    phase, last = 0, [0, 0]
+    phase, last = 0, [0, 0] if fresh else [tri(i0 - 1, 0), tri(i0 - 1, 1)]
     for i in range(i0, i0 + 3 * 3000):
         f = [tri(i, 0), tri(i, 1)]
         while phase < rate:
@@ -97,31 +122,77 @@ def upsampled(i0):    # from silence, from frame i0, the first of a tick
     return want
 start = next((k for k, v in enumerate(ch[2]) if v), None)
 problems = []
-if not said.startswith("external 1 rate %d " % rate): problems.append("sink.c said: " + said)
+def field(name): return int(said.split(" %s " % name)[1].split()[0]) if " %s " % name in said else 0
+said_dropped = field("dropped")
+frozen = field("late") > 50    # ms: longer than the four ticks the controller holds, less a margin
+if not said.startswith("external 1 rate %d " % rate) or (" added 0 " not in said and not frozen):
+    problems.append("sink.c said: " + said)
 if stream != "on pad s16le 4ch %dHz" % rate: problems.append("its stream: " + stream)
 if any(ch[0]) or any(ch[1]): problems.append("sound on the speaker's channels")
 if start is None:
     problems.append("nothing on the actuators")
 else:
     # From the first frame that is not silence, ds5-native's frames, within 2 (the server's float).
-    # The stream begins with whichever tick the sound card was open by: the
-    # waveform's own period is 60 frames, a tick's 50, so one of six.
-    got = [ch[2][start - 1:], ch[3][start - 1:]]
-    n = min(len(got[0]), 5 * rate // 2)
-    def wrong(want): return [sum(abs(got[c][k] - want[c][k]) > 2 for k in range(n)) for c in range(2)]
-    off = min((wrong(upsampled(50 * j)) for j in range(6)), key=sum)
-    if n < rate * 5 // 2 or max(off) > 0:
-        gaps, z = [], 0
-        for k in range(n):
-            if got[0][k] or got[1][k]:
-                if z > 3: gaps.append("%d at %.3f s" % (z, (k - z) / rate))
-                z = 0
+    # The stream begins with whichever tick the server began to play by: the
+    # waveform's own period is 60 frames, a tick's 50, so one of six. The
+    # upsampler begins from silence if that tick is the first it had, its
+    # first frame silent, or else from the tick before, which the shell
+    # held back while the server woke. Which, the first quarter of a
+    # second says.
+    n = min(len(ch[2]) - start, 5 * rate // 2)
+    def wrong(fresh, j):
+        got = [ch[2][start - fresh:], ch[3][start - fresh:]]
+        want = upsampled(50 * j, fresh)
+        return [sum(abs(got[c][k] - want[c][k]) > 2 for k in range(min(n, rate // 4))) for c in range(2)]
+    fresh, j = min(((fresh, j) for fresh in (1, 0) for j in range(6)), key=lambda a: sum(wrong(*a)))
+    got = [ch[2][start - fresh:], ch[3][start - fresh:]]
+    want = upsampled(50 * j, fresh)
+    def ok(k, m): return all(abs(got[c][k] - want[c][m]) <= 2 for c in range(2))
+    def silent(k): return not got[0][k] and not got[1][k]
+    # Frame by frame against ds5-native's: a run of silence the server
+    # played, then the waveform from where it stopped to a quantum past the
+    # silence; and a tick further on for each tick hap.c dropped.
+    q, tick = 512, rate // 60
+    k = m = bad = quiet = drops = 0
+    gaps = []
+    def resume(k, m, ds):    # how far on the waveform goes on at k: one of ds, a tick more for each drop left
+        after = range(min(64, n - k))
+        return next(((d + j * tick, j) for j in range(said_dropped - drops + 1) for d in ds
+                     if all(ok(k + i, m + d + j * tick + i) for i in after)), (None, 0))
+    while k < n:
+        if ok(k, m):
+            k, m = k + 1, m + 1
+        elif silent(k):
+            z = 0
+            while k + z < n and silent(k + z): z += 1
+            d, j = resume(k + z, m, range(z + q + 1))
+            if d is None and frozen:
+                d, j = resume(k + z, m, range(z + rate))
+            if d is None:
+                bad, d = bad + z, z
+            put = z + j * tick - d
+            gaps.append("%d at %.3f s%s" % (z, k / rate, ", %d put in" % put if put > 0 else
+                                            ", %d more lost" % -put if put < 0 else ""))
+            quiet, drops, k, m = quiet + z, drops + j, k + z, m + d
+        else:
+            d, j = resume(k, m, [0]) if drops < said_dropped else (None, 0)
+            if j:
+                drops, m = drops + j, m + d
             else:
-                z += 1
-        problems.append("the actuators: %d frames compared, %d and %d not ds5-native's; silent runs: %s"
-                        % (n, off[0], off[1], ", ".join(gaps) or "none"))
+                bad, k, m = bad + 1, k + 1, m + 1
+    # The server's silence over the whole waveform, which may run past what was compared.
+    end = max(i for i, v in enumerate(ch[2]) if v)
+    quanta = sum(1 for i in range(start, end) if not ch[2][i] and not ch[3][i]) // q
+    if n < rate * 5 // 2 or bad or quiet > n // (2 if frozen else 10) or said_dropped > quanta:
+        problems.append("the actuators: %d frames compared, %d not ds5-native's, %d silent, %d ticks dropped "
+                        "and %d quanta of the server's silence; silent runs: %s"
+                        % (n, bad, quiet, said_dropped, quanta, ", ".join(gaps) or "none"))
     else:
-        print("%d Hz: %s, %d frames on the actuators, each ds5-native's; nothing on the speaker" % (rate, stream, n))
+        missed = "; %d silent, the server late: %s" % (quiet, ", ".join(gaps)) if quiet else ""
+        missed += "; %d ticks dropped to trim its delay" % said_dropped if said_dropped else ""
+        missed += "; sink.c %d ms late, the stream run dry" % field("late") if frozen else ""
+        print("%d Hz: %s, %d frames on the actuators, each ds5-native's%s; nothing on the speaker"
+              % (rate, stream, n, missed))
 if problems:
     print("%d Hz: " % rate + "; ".join(problems)); sys.exit(1)
 PY

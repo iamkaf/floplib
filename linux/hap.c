@@ -19,13 +19,27 @@
    the controller goes, its stream ends, and never moves to the speakers.
 
    Each tick the core's waveform, or silence, goes there, upsampled to the
-   sink's rate by ds5_feel. What the server has asked for and not had
-   (credit) says how full its buffer is, three ticks when it asks for
-   nothing; it is kept at two ticks to four, about three as the game's own
-   sound is, so the controller's clock cannot drift the stream into gaps or
-   delay: when it would hold less than two, ticks of silence fill it to
-   three (which is also the stream's lead as it starts), and when it holds
-   more than four, a tick is dropped. Until the stream is
+   sink's rate by ds5_feel. The stream has no prebuf, so a server that
+   runs short plays on: what it missed is silence in its place, and what
+   came too late is not played, so the waveform stays in step with the
+   game and the delay does not grow. It starts with four ticks of silence,
+   and nothing more goes until the server asks for some: it plays once the
+   sink wakes, a tick or two later, and what came meanwhile would only be
+   delay. What the server has asked for and not had (credit) says how full
+   its buffer is, three ticks when it asks for nothing; but it asks a
+   quantum at a time, not a tick, and late when it is late, so one tick's
+   look can be a tick or more off. The mean of what it holds after each
+   tick's write (held), over about a quarter of a second, is kept at two
+   ticks to six, about three and a half as it starts, which leaves the
+   game about three ticks late before the controller runs short, as the
+   game's own sound does; so the controller's clock cannot drift the
+   stream into gaps or delay, under two a tick of silence goes after this
+   one, and over six this one is dropped. A clock drifts by a tick in
+   seconds at the quickest, while a game that was late catches up in a
+   tick or two, which barely moves the mean: dropping or padding on one
+   look put the waveform out of step on a busy machine, where nothing had
+   run short. A server that stalls may still play silence and keep what
+   it held, and that delay is what a drop trims. Until the stream is
    there, and with no server, no such sink, or a server that refuses or is
    silent for two seconds, the waveform plays as rumble (ds5.c); a
    controller's sink is looked for five times, two seconds apart, then not
@@ -41,6 +55,7 @@ static struct hap {
     int tries;
     u32 chan, rate;               /* the stream, once made (rate is then not 0) */
     int credit;                   /* bytes asked for and not yet given */
+    int held, going;              /* the mean of the bytes held, times 16; the server has asked since the lead */
     u64 next;                     /* when to look again, or the server's time to answer */
     int have;
     u8 rb[1 << 16];               /* what the server sent: the list of sinks is the longest */
@@ -48,7 +63,7 @@ static struct hap {
 
 static u8 hq[640], hcookie[256];  /* a packet being made; the cookie */
 static int hn;
-static struct { u32 hdr[5]; int16_t s[4 * DS5_USB_MOST * DS5P_USB_CHANNELS]; } hw;   /* a tick, and silence */
+static struct { u32 hdr[5]; int16_t s[5 * DS5_USB_MOST * DS5P_USB_CHANNELS]; } hw;   /* a tick, and silence */
 
 static void hb(u8 b) { hq[hn++] = b; }
 static void hraw(const void *p, int n) { __builtin_memcpy(hq + hn, p, (u64)n), hn += n; }
@@ -170,7 +185,7 @@ static int hsinks(int k, const u8 *p, const u8 *e)
         hraw(f[4], 2 + DS5P_USB_CHANNELS);           /* the sink's channel map */
         hl(ld(f[0] + 1)), hb('N');                   /* the sink, by its index */
         hl(~0u), hb('0');                            /* maxlength: the server's; not corked */
-        hl(3 * tick), hl(tick), hl(tick), hl(0);     /* tlength, prebuf, minreq, sync id */
+        hl(3 * tick), hl(0), hl(tick), hl(0);        /* tlength; prebuf: none, so it plays on; minreq; sync id */
         hb('v'), hb(DS5P_USB_CHANNELS);
         for (int i = 0; i < DS5P_USB_CHANNELS; i++) h32(0x10000);   /* full volume */
         hraw("0000010", 7);                          /* no_remap ... no_move (1), variable_rate */
@@ -207,9 +222,12 @@ static int hpump(int k)
             if (cmd == 2 && tag == 4) {              /* the stream: its channel, and what it asks for first */
                 if (n < 25 || !ds5_usb(&pads[k].dsp, h->rate)) return 0;
                 h->chan = ld(m + 11), h->credit = (int)ld(m + 21);
-                h->tries = 0;
+                h->tries = 0, h->going = -1;          /* the lead to go */
             }
-            if (cmd == 61 && n >= 20 && h->rate && ld(m + 11) == h->chan) h->credit += (int)ld(m + 16);   /* REQUEST */
+            if (cmd == 61 && n >= 20 && h->rate && ld(m + 11) == h->chan) {   /* REQUEST: the server is playing */
+                h->credit += (int)ld(m + 16);
+                if (!h->going) h->going = 1;
+            }
         }
         p += 20 + n;
     }
@@ -245,15 +263,21 @@ static void hap_feel(int k)
         return;
     }
     if (!d->s.external) return;
-    int n = (int)(d->nusb * DS5P_USB_FRAME), tick = (int)(h->rate / FLOP_HZ * DS5P_USB_FRAME);
-    if (h->credit < -tick) n = 0;                    /* over four ticks held: this one dropped */
+    int n = (int)(d->nusb * DS5P_USB_FRAME), tick = (int)(h->rate / FLOP_HZ * DS5P_USB_FRAME), quiet = 0;
+    if (h->going < 0) {                              /* the lead: four ticks of silence */
+        n = 0, quiet = 4, h->going = 0, h->held = 16 * 4 * tick;
+    } else if (!h->going) {
+        n = 0;                                       /* not playing yet: the lead is there */
+    } else if (h->held > 16 * 6 * tick) {
+        n = 0, h->held -= 16 * tick;                 /* over six held: dropped */
+    } else if (h->held < 16 * 2 * tick) {
+        quiet = 1, h->held += 16 * tick;             /* under two: a tick of silence after */
+    }
     __builtin_memcpy(hw.s, d->usb, (u64)n);
-    if (h->credit - n > tick)                        /* under two held: silence, to three */
-        for (int i = 0; i < 3 && h->credit - n > 0; i++) {
-            __builtin_memset((u8 *)hw.s + n, 0, (u64)tick);
-            n += tick;
-        }
+    __builtin_memset((u8 *)hw.s + n, 0, (u64)(quiet * tick));
+    n += quiet * tick;
     h->credit -= n;
+    if (h->going > 0) h->held += 3 * tick - h->credit - h->held / 16;   /* what it holds now, into the mean */
     if (!n) return;
     hw.hdr[0] = be((u32)n), hw.hdr[1] = be(h->chan);
     if (!hsend(h, &hw, 20 + n)) hap_fail(k);
