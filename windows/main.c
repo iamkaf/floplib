@@ -531,9 +531,9 @@ __attribute__((noreturn)) void flop_nocore(void)
    tick. While it writes, the game does not ask for the next save, which
    the core keeps till it is asked; quitting waits for it, then writes the
    last itself. Once the disk has refused, the folder is tried first. */
-static uint16_t savepath[2][32768 + 32];
+#define SAVE_TAIL sizeof "\\" GAME_NAME "\\" GAME_SAVE   /* after %LOCALAPPDATA%: the game's folder and the save */
+static uint16_t savepath[2][32768 + (SAVE_TAIL > 32 ? SAVE_TAIL : 32)];   /* a folder's path, and room for the tail */
 _Static_assert(sizeof GAME_SAVE == sizeof GAME_DATA, "the save's path is the data's, its last three letters SAV");
-_Static_assert(sizeof "\\" GAME_NAME "\\" GAME_SAVE <= 32, "manifest.h's GAME_NAME and GAME_SAVE must fit savepath");
 static uint8_t saveslot[FLOP_SLOT];
 static int savewhere, savek, begun, writing, wrote = -2;   /* wrote: where the thread's went, -2 not yet */
 static int dirty;                                   /* bit w: a save went to place w this session */
