@@ -6,7 +6,7 @@ Bug reports, fixes and measurements are welcome. Open an [issue](https://github.
 
 floplib holds what any floppy game would want: the contract between a core and a shell (`floplib.h`), the shells, the renderer, the data file's packer, the model reader and the check. A fix, a port of a shell, a smaller or faster piece, or a piece that a second game needs too all fit. What belongs to one game does not: nothing here names a game, a world or a story, and a game's names come from its own manifest. [AGENTS.md](AGENTS.md) has the rules the code keeps.
 
-`heddle/` and `ds5/` are pinned copies of [Heddle](https://github.com/iamkaf/heddle) and [ds5-native](https://github.com/iamkaf/ds5-native): send changes to them there. `tools/glb/stb_image.h` and `heddle/lzma/` are third-party code, kept unchanged.
+`heddle/`, `ds5/` and `yapper/` are pinned copies of [Heddle](https://github.com/iamkaf/heddle), [ds5-native](https://github.com/iamkaf/ds5-native) and [Yapper](https://github.com/iamkaf/yapper): send changes to them there. `tools/glb/stb_image.h` and `heddle/lzma/` are third-party code, kept unchanged.
 
 ## Set up
 
@@ -32,12 +32,13 @@ cc -O2 -I tests -I . -o build/image tests/image.c render/draw.c render/frame.c r
 build/image
 tests/model
 tests/roll
+tests/voice
 example/build
 example/check/check
 DS5_NATIVE=../ds5-native example/feel/check
 ```
 
-`tests/test.py` imports every test model with `tools/glb`, reads it back with `model/flm.c` built by gcc and by clang, and holds both to a Python reader of the `.glb`. `tests/pack.py` holds the data file's packer in C to the Python one, byte for byte. `build/image` checks the renderer's image on a face against sums done in the test. `tests/model` draws the test kit's models with `render/model.c`, built by gcc and by clang, and holds the pictures alike. `tests/roll` holds the view that rolls (`RD_ROLL`) to sums in double, from gcc and clang. `example/build` makes the example game for Linux and Windows, and `example/check/check` runs its check: the core plays a script alike from gcc and clang, the keys do what they should, and a kept session plays again as it was played. `example/feel/check` holds the reports the shells send a DualSense to ds5-native's Rust crate, at the commit `ds5/ds5.sha256` pins; with ds5-native checked out beside floplib, `DS5_NATIVE` is not needed. All of it takes about half a minute. Two tests of a DualSense's haptics over USB are not in CI: `example/feel/sink` needs bwrap, PipeWire, WirePlumber and pipewire-pulse, and plays the Linux shell's into a stand-in sound card in a sandbox; `example/feel/wave` builds `wave.exe`, to run on Windows. Run them when you change `linux/hap.c` or `windows/hap.c`. A pull request needs CI to pass.
+`tests/test.py` imports every test model with `tools/glb`, reads it back with `model/flm.c` built by gcc and by clang, and holds both to a Python reader of the `.glb`. `tests/pack.py` holds the data file's packer in C to the Python one, byte for byte. `build/image` checks the renderer's image on a face against sums done in the test. `tests/model` draws the test kit's models with `render/model.c`, built by gcc and by clang, and holds the pictures alike. `tests/roll` holds the view that rolls (`RD_ROLL`) to sums in double, from gcc and clang. `tests/voice` checks the copy of Yapper against `yapper/yapper.sha256`, builds its voice freestanding with nothing from outside it, holds a line said by gcc's build and by clang's alike, and builds its phrase compiler. `example/build` makes the example game for Linux and Windows, and `example/check/check` runs its check: the core plays a script alike from gcc and clang, the keys do what they should, and a kept session plays again as it was played. `example/feel/check` holds the reports the shells send a DualSense to ds5-native's Rust crate, at the commit `ds5/ds5.sha256` pins; with ds5-native checked out beside floplib, `DS5_NATIVE` is not needed. All of it takes about half a minute. Two tests of a DualSense's haptics over USB are not in CI: `example/feel/sink` needs bwrap, PipeWire, WirePlumber and pipewire-pulse, and plays the Linux shell's into a stand-in sound card in a sandbox; `example/feel/wave` builds `wave.exe`, to run on Windows. Run them when you change `linux/hap.c` or `windows/hap.c`. A pull request needs CI to pass.
 
 Two things CI does not run:
 

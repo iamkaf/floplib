@@ -1,0 +1,22 @@
+#!/bin/sh
+# yapper/pin [YAPPER]: floplib's copy of Yapper (~/code/yapper,
+# iamkaf/yapper), made again from its last commit: the voice (yapper.h,
+# yapper.c), which a core compiles in to speak; the phrase compiler
+# (cli.c, compile.c, pitch.c), which a game's build runs to make a phrase
+# table and which never ships; the table's format (FORMAT.md), the MIT
+# licence, and yapper/yapper.sha256, which names the commit and each
+# file's hash. Change it in its own repo, commit there, then run this
+# from floplib's root.
+set -eu
+src=${1:-$HOME/code/yapper}
+files="yapper.h yapper.c cli.c compile.c pitch.c FORMAT.md"
+# shellcheck disable=SC2086
+git -C "$src" diff --quiet HEAD -- $files LICENSE || { echo "yapper/pin: $src has changes not committed" >&2; exit 1; }
+commit=$(git -C "$src" rev-parse HEAD)
+for f in $files LICENSE; do git -C "$src" show "HEAD:$f" > "yapper/$f"; done
+{
+    echo "# Copied from yapper commit $commit (MIT, copyright 2026 Kaf; LICENSE beside these, yapper/pin): the voice, which a core compiles in (yapper.c), and the phrase compiler a game's build runs (cli.c, compile.c, pitch.c), which never ships."
+    # shellcheck disable=SC2086
+    (cd yapper && sha256sum $files | sed 's|  |  yapper/|')
+} > yapper/yapper.sha256
+echo "yapper: yapper $commit"

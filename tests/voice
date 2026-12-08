@@ -1,0 +1,25 @@
+#!/bin/sh
+# tests/voice: Yapper, the voice a core compiles in (yapper/): the copy is
+# the one yapper/yapper.sha256 pins; yapper.c compiles freestanding, with
+# no symbol from outside it, by gcc and by clang; a core built by either
+# says a line and a radio call into the same samples (tests/voice.c); and
+# the phrase compiler, which a game's build runs, builds. Yapper's own
+# tests (its repo's test.py) hold the sound itself. Run from the
+# repository's root; into build/voice/.
+set -eu
+out=build/voice
+mkdir -p "$out"
+sha256sum --quiet -c yapper/yapper.sha256
+for cc in gcc clang; do
+    $cc -std=c11 -Os -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+        -c yapper/yapper.c -o "$out/yapper-$cc.o"
+    if nm -u "$out/yapper-$cc.o" | grep -q .; then
+        echo "tests/voice: yapper.c built by $cc needs:" >&2; nm -u "$out/yapper-$cc.o" >&2; exit 1
+    fi
+    $cc -O2 -Wall -Wextra -Werror -I yapper -o "$out/voice-$cc" tests/voice.c yapper/yapper.c
+    "$out/voice-$cc" > "$out/voice-$cc.txt"
+done
+cmp -s "$out/voice-gcc.txt" "$out/voice-clang.txt" || { echo "tests/voice: gcc and clang say it differently" >&2; diff "$out/voice-gcc.txt" "$out/voice-clang.txt" >&2; exit 1; }
+cc -O2 -o "$out/yapper" yapper/cli.c yapper/yapper.c yapper/compile.c yapper/pitch.c -lm
+"$out/yapper" voices > /dev/null
+echo "tests/voice: $(cat "$out/voice-gcc.txt")"

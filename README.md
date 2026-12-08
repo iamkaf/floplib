@@ -127,6 +127,7 @@ A Python packer, `pack/pack`, is the reference, for makers written as Python mod
 | `check/` | The test runner, its result cache, the headless harness and session replay. |
 | `heddle/` | [Heddle](https://github.com/iamkaf/heddle), the code filter and LZMA codec that compress the executables and the core. It is pinned in `heddle/heddle.sha256`. |
 | `ds5/` | [ds5-native](https://github.com/iamkaf/ds5-native)'s DualSense protocol in freestanding C. It is pinned in `ds5/ds5.sha256`, and `ds5/pin` updates it. |
+| `yapper/` | [Yapper](https://github.com/iamkaf/yapper), a tiny speech synthesizer in freestanding C, for a game whose people talk: `yapper.c` goes in the core, and its phrase compiler (`cli.c`, `compile.c`, `pitch.c`) runs in the game's build to say known lines better. It speaks at 44.1 kHz, so a game at another rate resamples it. It is pinned in `yapper/yapper.sha256`, and `yapper/pin` updates it. |
 | `example/` | The example game and its checks. |
 | `tests/` | Tests for the models, the packer and the renderer. Run `python3 tests/test.py` and `python3 tests/pack.py`. |
 
@@ -140,4 +141,5 @@ floplib is under the MIT license, in [LICENSE](LICENSE).
 
 - `heddle/` is [Heddle](https://github.com/iamkaf/heddle), under the MIT license ([heddle/LICENSE](heddle/LICENSE)). Its `lzma/` is from the LZMA SDK 9.20 by Igor Pavlov, in the public domain ([heddle/lzma/LICENSE](heddle/lzma/LICENSE)).
 - `ds5/` is from [ds5-native](https://github.com/iamkaf/ds5-native), under the MIT license ([ds5/LICENSE](ds5/LICENSE)).
+- `yapper/` is [Yapper](https://github.com/iamkaf/yapper), under the MIT license ([yapper/LICENSE](yapper/LICENSE)).
 - `tools/glb/stb_image.h` is [stb_image](https://github.com/nothings/stb) v2.34 by Sean Barrett, in the public domain or under the MIT license, as its own text says.
