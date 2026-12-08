@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+"""pack/flop-pack: floplib's packer in C (pack.c), built for this machine
+once and kept (datafile.py's packer()), run with the arguments given: for a
+game whose tools are Python and shell, which then name it by one path.
+
+    floplib/pack/flop-pack image CORE.ELF CORE.MAP OUT [--blind] [--entries N]
+    floplib/pack/flop-pack [--manifest MANIFEST] [--into DIR | -o FILE] ...
+
+pack.c says what each does. A game with no Python builds pack.c itself."""
+import os
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import datafile  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(subprocess.run([datafile.packer(), *sys.argv[1:]]).returncode)

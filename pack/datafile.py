@@ -3,7 +3,10 @@ lists, and read back. pack/pack runs it for a game with nothing of its own
 to add; a game's own packer calls main() with what it adds (game, below).
 It is the reference floplib's packer in C (pack.c, which needs no Python)
 is held to, byte for byte (tests/pack.py): this takes a game's sections as
-Python modules, pack.c as programs.
+Python modules, pack.c as programs. Or this makes the sections and pack.c
+packs them (main(c=True), packer()): the file is then pack.c's, whose
+streams the LZMA SDK's encoder makes, as Heddle's C packer makes them,
+where this module's are liblzma's; --python packs them here even so.
 
 The file, all little-endian:
     0       checksum  FNV-1a over bytes 4 to the end, from SEED
@@ -46,7 +49,8 @@ name, and what is "always": how a game's tests make files of their own.
 core's image and then that added, every other section the same bytes.
 
 --made FILE writes the sections too, as pack.c's makers write theirs (a
-line, TAG SIZE and stored or how its stream differs, then its bytes), for
+line, TAG SIZE and stored or how its stream differs, and under=N for a
+section with parts, then its bytes and those N bytes of its parts), for
 pack.c's --from: how a game whose makers are Python holds the C to this.
 
 Beside the file go FILE.parts, a line a section, its packed bytes and its
@@ -123,15 +127,56 @@ def assemble(entries):
     return struct.pack("<I", fnv(body, SEED)) + body, head
 
 
-def write_made(path, sections, tunes):
+def made(sections, tunes, under=None):
     """The sections, [(tag, raw bytes)], as one of pack.c's makers writes
-    them, to path: a line, TAG SIZE, then stored or KEY=VALUE for each of
-    the tag's TUNE, then the bytes."""
+    them: a line, TAG SIZE, then stored or KEY=VALUE for each of the tag's
+    TUNE, and under=N for a tag with parts (under, {tag: [(bytes,
+    label)]}), then the bytes, then N bytes of its parts, "BYTES LABEL" a
+    line."""
+    out, under = [], under or {}
+    for tag, raw in sections:
+        tune = tunes.get(tag, {})
+        how = " stored" if tune is None else "".join(f" {k}={int(v)}" for k, v in tune.items())
+        parts = "".join(f"{n} {label.strip()}\n" for n, label in under[tag]).encode() if tag in under else b""
+        if tag in under:
+            how += f" under={len(parts)}"
+        out.append(f"{tag} {len(raw)}{how}\n".encode() + raw + parts)
+    return b"".join(out)
+
+
+def write_made(path, sections, tunes, under=None):
+    """made()'s bytes, to path."""
     with open(path, "wb") as f:
-        for tag, raw in sections:
-            tune = tunes.get(tag, {})
-            how = " stored" if tune is None else "".join(f" {k}={int(v)}" for k, v in tune.items())
-            f.write(f"{tag} {len(raw)}{how}\n".encode() + raw)
+        f.write(made(sections, tunes, under))
+
+
+def packer():
+    """floplib's packer in C, pack.c, built for this machine once and kept
+    beside Heddle's (member.py's BIN, by a hash of the compiler and its
+    files); or $FLOP_PACK, one built elsewhere, as the liblzma build
+    (-DHEDDLE_LIBLZMA), whose streams are this module's byte for byte."""
+    if os.environ.get("FLOP_PACK"):
+        return os.environ["FLOP_PACK"]
+    import member
+    return member.split.built(member.BIN, "flop-pack", [os.path.join(HERE, "pack.c"), os.path.join(HERE, "heddle.c")])
+
+
+def write_c(c, out, sections, under, weigh, tunes, extra):
+    """write(), by pack.c, c: the sections handed to it on its standard
+    input, and extra added to out.index after."""
+    import subprocess
+    r = subprocess.run([c, "--from", "-", "-o", out, *(["-v"] if weigh else [])], capture_output=True,
+                       input=made(sections, tunes, under))
+    if r.returncode:
+        sys.exit(r.stderr.decode(errors="replace").strip() or f"floplib pack: {c} failed")
+    if extra:
+        with open(out + ".index") as f:
+            index = json.load(f)
+        with open(out + ".index", "w") as f:
+            json.dump({**index, **extra}, f, separators=(",", ":"))
+    with open(out, "rb") as f:
+        data = f.read()
+    return data, r.stdout.decode().replace("\r\n", "\n").splitlines()[1:]
 
 
 def parts_lines(out, head, sections, streams, under):
@@ -145,15 +190,18 @@ def parts_lines(out, head, sections, streams, under):
     return lines
 
 
-def write(out, sections, under=None, weigh=False, tunes=None, extra=None):
+def write(out, sections, under=None, weigh=False, tunes=None, extra=None, c=None):
     """sections: [(tag, raw bytes)]. Writes out, out.parts and out.index;
     returns the file's bytes and lines that say what each section cost.
     under: {tag: [(bytes, label)]}, the parts of a section. weigh: the
     report weighs the sections against one stream of them all. tunes:
-    {tag: TUNE}. extra: what to add to out.index."""
+    {tag: TUNE}. extra: what to add to out.index. c: pack.c (packer()),
+    which packs them, if given."""
     if len(sections) > MAX_SECTIONS:
         sys.exit(f"floplib pack: more than {MAX_SECTIONS} sections")
     under, tunes = under or {}, tunes or {}
+    if c:
+        return write_c(c, out, sections, under, weigh, tunes, extra)
 
     def one(section):
         tag, raw = section
@@ -248,18 +296,21 @@ def own(name):
     return sys.modules[f"floplib_{name}"]
 
 
-def main(manifest_path="manifest.h", game=None, apart=None, prog="floplib pack", build="build", argv=None):
+def main(manifest_path="manifest.h", game=None, apart=None, prog="floplib pack", build="build", argv=None,
+         c=False):
     """The packer's command line (the docstring). game: what the game adds
     of its own, a module with any of OPTIONS, begin(a) and index(a,
     sections), as a section's module has them, ahead of all of them.
     apart: a function that runs a list of functions of nothing and returns
     their results in order, in processes of their own if it likes; one
-    after another if not given. build: where what ships goes."""
+    after another if not given. build: where what ships goes. c: pack.c
+    packs the sections (packer()), unless --python is given."""
     argv = sys.argv[1:] if argv is None else argv
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument("--manifest", default=manifest_path)
     pre.add_argument("--into", default=build)
     pre.add_argument("--made")
+    pre.add_argument("--python", action="store_true")
     known, rest = pre.parse_known_args(argv)
     game_def = manifest(known.manifest)
     root = os.path.dirname(os.path.abspath(known.manifest))
@@ -272,6 +323,7 @@ def main(manifest_path="manifest.h", game=None, apart=None, prog="floplib pack",
     ap.add_argument("-v", action="store_true", help="say what each section costs")
     ap.add_argument("--made", metavar="FILE", help="the sections too, as pack.c's makers write them, "
                     "for its --from")
+    ap.add_argument("--python", action="store_true", help="pack the sections here, not by pack.c")
     ap.add_argument("--sans-core", metavar="FILE", help="what ships but the core's image, to FILE")
     ap.add_argument("--add-core", metavar="FILE", help="what ships, of FILE (--sans-core's) and the core's "
                     "image: every other section the same bytes as FILE's")
@@ -322,9 +374,9 @@ def main(manifest_path="manifest.h", game=None, apart=None, prog="floplib pack",
         tunes.update(getattr(m, "TUNE", {}))
         if hasattr(m, "index"):
             extra.update(m.index(a, sections))
-    data, report = write(a.out, sections, under, a.v, tunes, extra)
+    data, report = write(a.out, sections, under, a.v, tunes, extra, c and not a.python and packer())
     if a.made:
-        write_made(a.made, sections, tunes)
+        write_made(a.made, sections, tunes, under)
     print(f"{a.out}: {len(data)} bytes, {sum(len(r) for _, r in sections)} unpacked")
     if a.v:
         print("\n".join(report + a.report))

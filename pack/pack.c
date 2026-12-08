@@ -4,11 +4,16 @@
    reference it is held to, byte for byte (tests/pack.py); a game needs no
    Python to use this.
 
-       cc -O2 pack/pack.c pack/heddle.c -llzma -o flop-pack
+       cc -O2 pack/pack.c pack/heddle.c -o flop-pack
+       cl /O2 pack\pack.c pack\heddle.c /Fe:flop-pack.exe
 
-   liblzma (xz's) compresses, as it does for Python's lzma, so the streams
-   are the same bytes; Heddle's C packer (../heddle/pack.c, included here)
-   splits the core's code.
+   Heddle's C packer (../heddle/pack.c, included here) splits the core's
+   code and makes its member, and its encoder, the LZMA SDK's
+   (../heddle/lzma/), compresses every stream: C's library and nothing
+   else. Built with -DHEDDLE_LIBLZMA and -llzma, liblzma (xz's) compresses
+   instead, as it does for Python's lzma, and the file is the Python
+   packer's byte for byte; the SDK's streams are its own bytes, which the
+   same decoders read.
 
        flop-pack [--manifest MANIFEST] [--into DIR | -o FILE] [--core DIR]
                  [--from FILE] [-v]
@@ -34,8 +39,10 @@
    TAG its four letters, SIZE in decimal; KEY=VALUE how its stream differs
    from datafile.py's stream() (preset, dict_size, lc, lp, pb, mode,
    nice_len, mf, depth, as liblzma and Python's lzma number them), or
-   stored: kept whole, as CORE is. --from FILE: the sections from FILE, one
-   maker's output (datafile.py's --made writes it), in place of the makers.
+   stored: kept whole, as CORE is; and under=N, N bytes after its own of
+   what it is made of, for FILE.parts: lines "BYTES LABEL", as the core's
+   are. --from FILE: the sections from FILE (- standard input), one maker's
+   output (datafile.py's --made writes it), in place of the makers.
 
        flop-pack image CORE.ELF CORE.MAP OUT [--blind] [--entries N]
 
@@ -43,12 +50,26 @@
    linked by image.ld (pack/image says the image, the section and what it
    refuses). --blind: the checks' second image, not read back. */
 #define main heddle_main
-#define HEDDLE_LIBLZMA
 #include "../heddle/pack.c"
 #undef main
 #include <ctype.h>
 #include <stdarg.h>
 #include <sys/stat.h>
+#ifdef _WIN32                   /* Windows' own names; ../heddle/pack.c has popen's */
+#include <fcntl.h>
+#include <io.h>
+#define mkdir(path, mode) _mkdir(path)
+#define stat _stat
+#define S_ISREG(m) (((m) & _S_IFMT) == _S_IFREG)
+#define access(path, how) _access(path, 0)   /* a program is a file */
+#define PIPE "rb"               /* a maker's bytes as they are, not its lines' ends turned */
+#define EXE ".exe"
+#define CC "cl"                 /* the compiler a packer built by MSVC has */
+#else
+#define PIPE "r"
+#define EXE ""
+#define CC "cc"
+#endif
 
 #define SEED 0x1d30373cu        /* the format's version: datafile.py's, and base/data.c's */
 #define MAX_SECTIONS 32
@@ -192,54 +213,70 @@ typedef struct {
 
 static const char *const KEYS[] = { "preset", "dict_size", "lc", "lp", "pb", "mode", "nice_len", "mf", "depth" };
 
-static void squeeze(buf *out, const uint8_t *in, size_t n, lzma_options_lzma *opt)
+/* liblzma's preset level, | 0x80000000 for its extreme (lzma_lzma_preset()),
+   as Heddle's setting: so a stream's preset means here what it means to
+   Python's lzma. */
+static void preset(setting *s, uint32_t level)
 {
-    lzma_filter f[] = { { LZMA_FILTER_LZMA1, opt }, { LZMA_VLI_UNKNOWN, NULL } };
-    size_t pos = 0, bound = lzma_stream_buffer_bound(n);
-    out->n = 0;
-    grow(out, bound);
-    if (lzma_raw_buffer_encode(f, NULL, in, n, out->b, &pos, bound) != LZMA_OK)
-        stop("liblzma failed");
-    out->n = pos;
-}
-
-static void preset(lzma_options_lzma *o, uint32_t level)
-{
-    if (lzma_lzma_preset(o, level))
+    static const uint8_t window[] = { 18, 20, 21, 22, 22, 23, 23, 24, 25, 26 }, depth[] = { 4, 8, 24, 48 };
+    unsigned l = level & 0x1F;
+    if (l > 9 || level & ~(0x1Fu | 0x80000000u))
         stop("liblzma has no preset %u", level);
+    s->dict_size = 1u << window[l];
+    if (l <= 3)
+        s->mode = MODE_FAST, s->mf = l ? MF_HC4 : MF_HC3, s->nice_len = l <= 1 ? 128 : 273, s->depth = depth[l];
+    else
+        s->mode = MODE_NORMAL, s->mf = MF_BT4, s->nice_len = l == 4 ? 16 : l == 5 ? 32 : 64, s->depth = 0;
+    if (level & 0x80000000u) {
+        s->mode = MODE_NORMAL, s->mf = MF_BT4;
+        s->nice_len = l == 3 || l == 5 ? 192 : 273, s->depth = l == 3 || l == 5 ? 0 : 512;
+    }
 }
 
-/* datafile.py's stream(): LZMA1 at its strongest, nice_len 32, then t's. */
-static void stream(buf *out, const uint8_t *in, size_t n, const tune *t)
+/* Raw LZMA1, lc/lp/pb 3/0/2, of liblzma's preset level, its nice length
+   nice if not 0, then t's, if given. */
+static void lzma1(buf *out, const uint8_t *in, size_t n, uint32_t level, uint32_t nice, const tune *t)
 {
-    lzma_options_lzma o;
-    uint32_t level = 9 | LZMA_PRESET_EXTREME;
+    setting s;
+    uint32_t lc = 3, lp = 0, pb = 2;
     for (int i = 0; t && i < t->n; i++)
         if (!strcmp(t->key[i], "preset"))
             level = t->value[i];
-    preset(&o, level);
-    o.lc = 3, o.lp = 0, o.pb = 2, o.nice_len = 32;
+    preset(&s, level);
+    if (nice)
+        s.nice_len = nice;
     for (int i = 0; t && i < t->n; i++) {
         const char *k = t->key[i];
         uint32_t v = t->value[i];
         if (!strcmp(k, "dict_size"))
-            o.dict_size = v;
+            s.dict_size = v;
         else if (!strcmp(k, "lc"))
-            o.lc = v;
+            lc = v;
         else if (!strcmp(k, "lp"))
-            o.lp = v;
+            lp = v;
         else if (!strcmp(k, "pb"))
-            o.pb = v;
+            pb = v;
         else if (!strcmp(k, "mode"))
-            o.mode = (lzma_mode)v;
+            s.mode = v;
         else if (!strcmp(k, "nice_len"))
-            o.nice_len = v;
+            s.nice_len = v;
         else if (!strcmp(k, "mf"))
-            o.mf = (lzma_match_finder)v;
+            s.mf = v;
         else if (!strcmp(k, "depth"))
-            o.depth = v;
+            s.depth = v;
     }
-    squeeze(out, in, n, &o);
+    if (s.dict_size < 4096 || lc > 8 || lp > 4 || pb > 4 || (s.mode != MODE_FAST && s.mode != MODE_NORMAL)
+        || s.nice_len < 2 || s.nice_len > 273
+        || (s.mf != MF_HC3 && s.mf != MF_HC4 && s.mf != MF_BT2 && s.mf != MF_BT3 && s.mf != MF_BT4))
+        stop("a stream's setting is not one LZMA1 takes");
+    compress(out, in, n, &s, lc, lp, pb);
+}
+
+/* datafile.py's stream(): LZMA1 at its strongest, but for nice_len 32,
+   then t's. */
+static void stream(buf *out, const uint8_t *in, size_t n, const tune *t)
+{
+    lzma1(out, in, n, 9 | 0x80000000u, 32, t);
 }
 
 /* ---- files ---- */
@@ -248,10 +285,11 @@ static void made_dirs(const char *path)          /* each directory of path, as m
 {
     char *p = text("%s", path);
     for (char *s = p + 1; *s; s++)
-        if (*s == '/') {
+        if (*s == '/' || *s == '\\') {
+            char c = *s;
             *s = 0;
             mkdir(p, 0777);
-            *s = '/';
+            *s = c;
         }
     free(p);
 }
@@ -274,9 +312,14 @@ static char *joined(const char *dir, const char *name)    /* os.path.join's */
     return !n ? text("%s", name) : dir[n - 1] == '/' ? text("%s%s", dir, name) : text("%s/%s", dir, name);
 }
 
-static char *quoted(const char *s)                /* s, one word to sh */
+static char *quoted(const char *s)                /* s, one word to sh, or to cmd.exe */
 {
     buf b = { 0 };
+#ifdef _WIN32
+    if (strchr(s, '"'))
+        stop("%s: a path with a quote in it", s);
+    return text("\"%s\"", s);
+#endif
     put1(&b, '\'');
     for (; *s; s++)
         if (*s == '\'')
@@ -285,6 +328,21 @@ static char *quoted(const char *s)                /* s, one word to sh */
             put1(&b, (unsigned char)*s);
     put(&b, "'", 2);
     return (char *)b.b;
+}
+
+/* cmd, a command line, run with its standard output to be read. cmd.exe
+   takes the outer quotes off a line that starts with one, so a line is
+   quoted whole there. */
+static FILE *shell(const char *cmd)
+{
+#ifdef _WIN32
+    char *line = text("\"%s\"", cmd);
+    FILE *p = popen(line, PIPE);
+    free(line);
+    return p;
+#else
+    return popen(cmd, PIPE);
+#endif
 }
 
 static int is_file(const char *path, int run)
@@ -353,11 +411,47 @@ typedef struct {
     char tag[5];
     buf raw, packed;
     tune t;
+    int has_parts;
+    buf parts;                          /* what it is made of, for FILE.parts: "  n core label" lines */
 } section;
 
 static section secs[MAX_SECTIONS];
 static int nsecs;
-static buf under;                       /* the core's objects, for FILE.parts: "n label" lines */
+
+/* The lines "n label" of text, n bytes, as FILE.parts has them under their
+   section, into x; but comments and blank lines. */
+static void parts_of(section *x, const char *text_, size_t n)
+{
+    buf t = { 0 };
+    put(&t, text_, n);
+    put1(&t, 0);
+    x->has_parts = 1;
+    for (char *line = (char *)t.b, *next; line && *line; line = next) {
+        char *s = line, *e;
+        if ((next = strchr(line, '\n')))
+            *next++ = 0;
+        e = line + strlen(line);
+        if (line[0] == '#')
+            continue;
+        while (isspace((unsigned char)*s))
+            s++;
+        while (e > s && isspace((unsigned char)e[-1]))
+            *--e = 0;
+        if (!*s)
+            continue;
+        char *num = s;
+        while (*s && !isspace((unsigned char)*s))
+            s++;
+        if (*s)
+            *s++ = 0;
+        while (isspace((unsigned char)*s))
+            s++;
+        char *l = text("  %s core %s\n", num, s);
+        put(&x->parts, l, strlen(l));
+        free(l);
+    }
+    free(t.b);
+}
 
 /* The sections of one maker's output, f, which from names. */
 static void take(FILE *f, const char *from)
@@ -381,17 +475,24 @@ static void take(FILE *f, const char *from)
         section *x = &secs[nsecs++];
         memset(x, 0, sizeof *x);
         memcpy(x->tag, w[0], 5);
+        unsigned long long under = 0;
+        int listed = 0;
         for (int i = 2; i < n; i++) {
             char *eq = strchr(w[i], '=');
             int k = 0;
-            if (!strcmp(w[i], "stored") && n == 3) {
+            if (!strcmp(w[i], "stored") && !x->t.stored && !x->t.n) {
                 x->t.stored = 1;
+                continue;
+            }
+            if (!strncmp(w[i], "under=", 6) && !listed++ && isdigit((unsigned char)w[i][6])
+                && strspn(w[i] + 6, "0123456789") == strlen(w[i] + 6)) {
+                under = strtoull(w[i] + 6, NULL, 10);
                 continue;
             }
             while (eq && k < 9 && (strncmp(w[i], KEYS[k], (size_t)(eq - w[i])) || KEYS[k][eq - w[i]]))
                 k++;
-            if (!eq || k == 9 || x->t.n == 9 || strspn(eq + 1, "0123456789") != strlen(eq + 1) || !eq[1])
-                stop("%s: section %s: %s is not stored, nor one of preset, dict_size, lc, lp, pb, mode, "
+            if (!eq || k == 9 || x->t.n == 9 || x->t.stored || strspn(eq + 1, "0123456789") != strlen(eq + 1) || !eq[1])
+                stop("%s: section %s: %s is not stored, under=N, nor one of preset, dict_size, lc, lp, pb, mode, "
                      "nice_len, mf, depth with its number", from, x->tag, w[i]);
             strcpy(x->t.key[x->t.n], KEYS[k]);
             x->t.value[x->t.n++] = (uint32_t)strtoul(eq + 1, NULL, 10);
@@ -400,12 +501,20 @@ static void take(FILE *f, const char *from)
         if (fread(x->raw.b, 1, size, f) != size)
             stop("%s: section %s is shorter than its %llu bytes", from, x->tag, size);
         x->raw.n = size;
+        if (listed) {
+            buf t = { 0 };
+            grow(&t, under);
+            if (fread(t.b, 1, under, f) != under)
+                stop("%s: section %s's parts are shorter than their %llu bytes", from, x->tag, under);
+            parts_of(x, (const char *)t.b, under);
+            free(t.b);
+        }
     }
 }
 
 static void run_maker(const char *cmd, const char *name)
 {
-    FILE *p = popen(cmd, "r");
+    FILE *p = shell(cmd);
     if (!p)
         stop("cannot run %s", cmd);
     take(p, name);
@@ -419,7 +528,7 @@ static void core(const char *dir)
     const char *cmd = def("CORE");
     if (cmd) {
         char *line = text("%s %s", quoted(cmd), quoted(dir));
-        FILE *p = popen(line, "r");
+        FILE *p = shell(line);
         buf said = { 0 };
         char chunk[4096];
         size_t got;
@@ -438,34 +547,11 @@ static void core(const char *dir)
     memcpy(x->tag, "CORE", 5);
     x->t.stored = 1;
     char *path = text("%s/CORE", dir), *parts = text("%s/CORE.parts", dir);
+    buf t = { 0 };
     load(&x->raw, path);
-    FILE *f = fopen(parts, "r");
-    char line[4096];
-    if (!f)
-        cant(parts);
-    while (fgets(line, sizeof line, f)) {     /* "n label", but comments and blank lines */
-        char *s = line, *e = line + strlen(line);
-        if (line[0] == '#')
-            continue;
-        while (isspace((unsigned char)*s))
-            s++;
-        while (e > s && isspace((unsigned char)e[-1]))
-            *--e = 0;
-        if (!*s)
-            continue;
-        char *n = s;
-        while (*s && !isspace((unsigned char)*s))
-            s++;
-        if (*s)
-            *s++ = 0;
-        while (isspace((unsigned char)*s))
-            s++;
-        char *l = text("  %s core %s\n", n, s);
-        put(&under, l, strlen(l));
-        free(l);
-    }
-    fclose(f);
-    free(path), free(parts);
+    load(&t, parts);
+    parts_of(x, (const char *)t.b, t.n);
+    free(path), free(parts), free(t.b);
 }
 
 /* The makers the sections file names, each run in order. */
@@ -483,9 +569,16 @@ static void makers(const char *list, const char *out, const char *core_dir)
         if (is_file(prog, 1))
             run_maker(quoted(prog), name);
         else if (is_file(src, 0)) {
-            char *dir = dir_of(out), *bin = text("%s/makers/%s", dir, name);
-            const char *cc = getenv("CC");
-            char *line_ = text("%s -O2 -o %s %s", cc && *cc ? cc : "cc", quoted(bin), quoted(src));
+            char *dir = dir_of(out), *bin = text("%s/makers/%s" EXE, dir, name), *line_;
+            const char *cc = getenv("CC"), *base;
+            cc = cc && *cc ? cc : CC;
+            base = cc + strlen(cc);
+            while (base > cc && base[-1] != '/' && base[-1] != '\\')
+                base--;
+            if (!strcmp(base, "cl") || !strcmp(base, "cl.exe") || !strcmp(base, "CL.EXE"))   /* MSVC's words */
+                line_ = text("%s /nologo /O2 /Fo%s /Fe%s %s", cc, quoted(text("%s/makers/", dir)), quoted(bin), quoted(src));
+            else
+                line_ = text("%s -O2 -o %s %s", cc, quoted(bin), quoted(src));
             made_dirs(bin);
             if (system(line_))
                 stop("%s does not compile", src);
@@ -529,12 +622,10 @@ static void pack_file(const char *out, int weigh)
     put(&parts, l, strlen(l));
     free(l);
     for (int i = 0; i < nsecs; i++) {
-        int core_ = under.n && !strcmp(secs[i].tag, "CORE");
-        l = text("%zu %s %s\n", secs[i].packed.n, core_ ? "packed" : "data", secs[i].tag);
+        l = text("%zu %s %s\n", secs[i].packed.n, secs[i].has_parts ? "packed" : "data", secs[i].tag);
         put(&parts, l, strlen(l));
         free(l);
-        if (core_)
-            put(&parts, under.b, under.n);
+        put(&parts, secs[i].parts.b, secs[i].parts.n);
     }
     char *path = text("%s.parts", out);
     save(path, parts.b, parts.n);
@@ -650,91 +741,9 @@ static int64_t signed_le(const uint8_t *p, size_t n)     /* int.from_bytes(p[:n]
     return (int64_t)v;
 }
 
-/* The LZMA of a core's image: heddle.py's CORE_LZMA, with lc/lp/pb. */
-static void core_lzma(buf *out, const uint8_t *in, size_t n, unsigned lc, unsigned lp, unsigned pb)
-{
-    lzma_options_lzma o;
-    preset(&o, 9 | LZMA_PRESET_EXTREME);
-    o.dict_size = 1u << 21, o.mf = LZMA_MF_BT3, o.depth = 256, o.nice_len = 64;
-    o.lc = lc, o.lp = lp, o.pb = pb;
-    squeeze(out, in, n, &o);
-}
-
-/* heddle.py's member() of fields, an image of n bytes, and dict, the
-   opcodes' dictionary (fields_of()'s), with CORE_LZMA: ../heddle/pack.c's
-   grouped() and member(), but for the setting. */
-static void core_member(buf *out, const uint8_t *f, size_t fn, size_t n, const buf *dict)
-{
-    buf solid = { 0 }, payload = { 0 }, block = { 0 }, other = { 0 }, xored = { 0 };
-    const char *magic = "HDS2";
-    int xor = 0, whole = 1;
-
-    if (n > 0xFFFFFF00u || fn > LIMIT)
-        stop("an image is at most 0xffffff00 bytes");
-    core_lzma(&solid, f, fn, 3, 0, 2);
-    if (fn >= 1024) {
-        size_t head = 4 * (NS + 2), offset[NS + 2], start = 0;
-        offset[0] = head;
-        for (int i = 0; i < NS; i++)
-            offset[i + 1] = offset[i] + load4(f + 8 + 4 * i);
-        offset[NS + 1] = fn;
-        for (int g = 0; g < 4 && whole; g++) {
-            unsigned stop_ = GROUPS[g][0], lc = GROUPS[g][1], lp = GROUPS[g][2], pb = GROUPS[g][3];
-            size_t end = offset[stop_];
-            unsigned props = (pb * 5 + lp) * 9 + lc;
-            if (start < end) {
-                core_lzma(&block, f + start, end - start, lc, lp, pb);
-                size_t jcc = offset[JCC_AT];
-                if (start <= jcc && jcc < end && offset[JCC_AT + 1] > jcc) {
-                    xored.n = 0;
-                    put(&xored, f + start, end - start);
-                    uint32_t prev = 0;
-                    for (size_t p = jcc - start; p < offset[JCC_AT + 1] - start; p += 4) {
-                        uint32_t v = load4(xored.b + p);
-                        store4(xored.b + p, v ^ prev);
-                        prev = v;
-                    }
-                    core_lzma(&other, xored.b, xored.n, lc, lp, pb);
-                    if (other.n < block.n) {
-                        buf t = block;
-                        block = other, other = t, xor = 1;
-                    }
-                }
-                if (stop_ == OP + 1 && dict->n && dict->n <= n) {
-                    core_lzma(&other, dict->b, dict->n, lc, lp, pb);
-                    if (4 + other.n < block.n) {
-                        block.n = 0;
-                        put4(&block, (uint32_t)dict->n);
-                        put(&block, other.b, other.n);
-                        props = 253;
-                    }
-                }
-                if (block.n > LIMIT)
-                    whole = 0;
-                put1(&payload, props);
-                put4(&payload, (uint32_t)block.n);
-                put4(&payload, (uint32_t)(end - start));
-                put(&payload, block.b, block.n);
-            }
-            start = end;
-        }
-    }
-    if (fn < 1024 || !whole || payload.n >= solid.n) {
-        buf t = payload;
-        payload = solid, solid = t;
-        magic = "HDS2";
-    } else
-        magic = xor ? "HDX2" : "HDB2";
-    if (payload.n > LIMIT - 16)
-        stop("a member is at most 4 GiB - 1 bytes, the C reader's limit");
-    out->n = 0;
-    put(out, magic, 4);
-    put4(out, (uint32_t)n);
-    put4(out, (uint32_t)fn);
-    put4(out, crc32(crc32(0, out->b, 12), payload.b, payload.n));
-    put(out, payload.b, payload.n);
-    free(solid.b), free(payload.b), free(block.b), free(other.b), free(xored.b);
-}
+/* How a core's member is compressed: heddle.py's CORE_LZMA, Heddle's
+   setting but for a 2 MiB window. */
+static const setting CORE = { 1u << 21, 64, 256, MF_BT3, MODE_NORMAL };
 
 /* What the image is made of, object by object, from the link's map: the
    regex of pack/image's parts(), ^ \.\S+\s+0x(hex)\s+0x(hex) (\S+\.o)$,
@@ -933,11 +942,10 @@ static int image(int argc, char **argv)
 
     /* The member, read back by Heddle's own reader unless blind. */
     tables();
-    buf fo = { 0 }, packed = { 0 }, dict = { 0 };
-    fields_of(&fo, mem, end, lo, text_end);
-    uint32_t fn = load4(fo.b);
-    put(&dict, fo.b + 4 + fn, fo.n - 4 - fn);
-    core_member(&packed, fo.b + 4, fn, end, &dict);
+    buf fields = { 0 }, tokens = { 0 }, packed = { 0 };
+    split(&fields, mem, end, lo, text_end, &tokens);
+    member(&packed, &fields, end, st[OP].b, &tokens, &CORE);
+    free(fields.b), free(tokens.b);
     uint32_t scratch = load4(packed.b + 8);
     if (!blind) {
         uint8_t *back = malloc(end + 1), *room = calloc((size_t)scratch + 1, 1);
@@ -1012,9 +1020,7 @@ static int image(int argc, char **argv)
     buf deltas = { 0 }, relocations = { 0 }, section = { 0 };
     for (size_t i = 0; i < nrels; i++)
         put4(&deltas, (uint32_t)(rels[i] - (i ? rels[i - 1] : 0)));
-    lzma_options_lzma o6;
-    preset(&o6, 6);
-    squeeze(&relocations, deltas.b, deltas.n, &o6);
+    lzma1(&relocations, deltas.b, deltas.n, 6, 0, NULL);      /* pack/image's: preset 6 */
     put4(&section, (uint32_t)total);
     put4(&section, (uint32_t)lo);
     put4(&section, (uint32_t)text_end);
@@ -1065,7 +1071,12 @@ int main(int argc, char **argv)
     if ((!out && !data) || (!from && !list))
         stop("%s names no GAME_DATA or no GAME_SECTIONS", man);
     char *file = out ? text("%s", out) : joined(into, data);
-    if (from) {
+    if (from && !strcmp(from, "-")) {
+#ifdef _WIN32
+        _setmode(_fileno(stdin), _O_BINARY);
+#endif
+        take(stdin, "standard input");
+    } else if (from) {
         FILE *f = fopen(from, "rb");
         if (!f)
             cant(from);

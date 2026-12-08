@@ -5,9 +5,14 @@
    compiles it and runs it, and it writes its section to its standard
    output. look.py beside it is the same maker for the Python packer, and
    the two make the same bytes (../tests/pack.py). */
+#define _CRT_SECURE_NO_WARNINGS  /* MSVC: fopen and strtok are fine */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 static const char *const names[] = { "sky-top", "sky-bottom", "square", "sounding", "pad" };
 #define N 5
@@ -43,6 +48,9 @@ int main(int argc, char **argv)
     for (int k = 0; k < N; k++)
         if (!seen[k])
             return fprintf(stderr, "%s: no %s\n", path, names[k]), 1;
+#ifdef _WIN32
+    _setmode(_fileno(stdout), _O_BINARY);   /* the bytes as they are, no \n made \r\n */
+#endif
     printf("LOOK %d\n", 4 * N);
     for (int k = 0; k < N; k++)
         for (int b = 0; b < 4; b++)

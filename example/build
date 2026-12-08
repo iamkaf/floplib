@@ -5,7 +5,8 @@
 # Windows, both with the C library's few functions compilers call
 # (../base/rt.c) and the data file's loader (../base/data.c). The data file
 # is the sections that sections lists, made by floplib's packer in C
-# (../pack/pack.c), which compiles look.c and runs it: no Python.
+# (../pack/pack.c), which compiles look.c and runs it: no Python, and no
+# library beyond C's.
 #
 #   example/build    makes build/example/EXAMPLE.COM, EXAMPLE.EXE and EXAMPLE.DAT, at floplib's root
 set -eu
@@ -23,5 +24,5 @@ for f in core ../base/rt ../base/data; do
 done
 ../linux/build --core "$o/core-linux/core.o $o/core-linux/rt.o $o/core-linux/data.o" manifest.h "$o"
 ../windows/build --core "$o/core-windows/core.o $o/core-windows/rt.o $o/core-windows/data.o" manifest.h "$o"
-cc -O2 ../pack/pack.c ../pack/heddle.c -llzma -o "$o/flop-pack"
+cc -O2 ../pack/pack.c ../pack/heddle.c -o "$o/flop-pack"
 "$o/flop-pack" --into "$o"
