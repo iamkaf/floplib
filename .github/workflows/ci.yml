@@ -59,4 +59,6 @@ jobs:
           ref: ${{ steps.ds5.outputs.commit }}
           path: build/ds5-native
       - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
+      # The check builds offline, so ds5-native's crates are fetched first.
+      - run: cargo fetch --locked --manifest-path build/ds5-native/Cargo.toml
       - run: DS5_NATIVE=build/ds5-native example/feel/check
