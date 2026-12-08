@@ -45,9 +45,9 @@ if [ ! -x "$tool" ]; then
     tmp=$(mktemp -d "$bin/flop-pack.XXXXXX")
     trap 'rm -rf "$tmp"' EXIT
     case $(basename "$cc" .exe) in
-    cl)                         # MSVC, in Windows' own paths
+    cl)                         # MSVC, in Windows' own paths, which MSYS must not take for lists of its own
         w() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else echo "$1"; fi; }
-        "$cc" -nologo -O2 "-Fe$(w "$tmp/flop-pack$exe")" "-Fo$(w "$tmp")/" "$(w "$here/pack.c")" "$(w "$here/heddle.c")" \
+        MSYS2_ARG_CONV_EXCL='*' "$cc" -nologo -O2 "-Fe$(w "$tmp/flop-pack$exe")" "-Fo$(w "$tmp")/" "$(w "$here/pack.c")" "$(w "$here/heddle.c")" \
             >"$tmp/log" 2>&1 \
             || { cat "$tmp/log" >&2; exit 1; } ;;
     *)
