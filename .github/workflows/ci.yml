@@ -47,6 +47,8 @@ jobs:
           mkdir -p build
           cc -O2 -I tests -I . -o build/image tests/image.c render/draw.c render/frame.c render/view.c render/tex.c base/fix.c -lm
           build/image
+      - name: The renderer's models
+        run: tests/model
       - run: example/build
       - run: example/check/check
       # The DualSense reports held to ds5-native's Rust crate, at the commit

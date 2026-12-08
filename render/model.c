@@ -1,0 +1,470 @@
+/* model.c: models, read and drawn (model.h). */
+
+#include "model.h"
+#include "draw.h"
+#include "cast.h"
+
+#ifndef MD_VERTS
+#define MD_VERTS  16384
+#endif
+#ifndef MD_TRIS
+#define MD_TRIS   16384
+#endif
+#ifndef MD_IMAGES
+#define MD_IMAGES 256                  /* materials, every model's */
+#endif
+#ifndef MD_TEX
+#define MD_TEX    8                    /* textures, each once */
+#endif
+#ifndef MD_TEXELS
+#define MD_TEXELS (256 * 256)          /* the largest texture */
+#endif
+#ifndef MD_PIXELS
+#define MD_PIXELS (4 * 128 * 128)      /* every texture's texels, a byte each */
+#endif
+#ifndef MD_PIECES
+#define MD_PIECES 2048
+#endif
+
+struct md_model md[MD_MODELS];
+int md_n;
+const char *md_paint_name;
+int md_paint;
+
+static int32_t mv[MD_VERTS][3];        /* Q12 m, the renderer's frame */
+static int8_t mn[MD_VERTS][3];         /* its normal, Q7; 0s if none */
+static int32_t muv[MD_VERTS][2];       /* where on its image, Q16 */
+static int nv;
+static struct tri {
+    uint16_t v[3];
+    int16_t n[3];                      /* its outward normal, Q14 */
+    uint16_t img;                      /* its material's image */
+    uint8_t two;                       /* drawn from both sides */
+} mt[MD_TRIS];
+static int nt;
+
+/* the images: each material's palette over its texture's texels */
+static struct dr_img img[MD_IMAGES];
+static uint32_t img_pal[MD_IMAGES][256];
+static uint8_t img_paint[MD_IMAGES];   /* the paint's material: its u moves by md_paint */
+static int nimg;
+/* the textures, each once, as palette indices, and their colours */
+static struct texture { char name[32]; int w, h, n; uint32_t pal[256]; const uint8_t *px; } txs[MD_TEX];
+static uint8_t tex_px[MD_PIXELS];
+static int ntex, npx;
+static struct flm shared;              /* the textures' file the models share */
+static int32_t piece[MD_PIECES][2][3];
+int32_t (*md_piece)[2][3] = piece;
+static int npiece;
+
+static int same(const char *a, const char *b)
+{
+    while (*a && *a == *b)
+        a++, b++;
+    return *a == *b;
+}
+
+static void copy(char *to, const char *from, int room)
+{
+    int c = 0;
+
+    while (from[c] && c < room - 1)
+        to[c] = from[c], c++;
+    to[c] = 0;
+}
+
+int md_find(const char *name)
+{
+    int k;
+
+    for (k = 0; k < md_n; k++)
+        if (same(md[k].name, name))
+            return k;
+    return -1;
+}
+
+int md_socket(int k, const char *name, struct flm_trs *trs)
+{
+    int i;
+    struct flm_node n;
+
+    if (k < 0 || k >= md_n || (i = flm_find(&md[k].m, name)) == FLM_NONE)
+        return -1;
+    flm_node(&md[k].m, i, &n);
+    *trs = n.rest;
+    return 0;
+}
+
+static int lg2(int v)
+{
+    int k = 0;
+
+    while ((1 << k) < v)
+        k++;
+    return (1 << k) == v ? k : -1;
+}
+
+/* Texture t of model m, each texture once: its texels as indices into
+   its colours, the nearest where it has more than 256. -1 if it will not do. */
+static int texture(const struct flm *m, int t)
+{
+    static uint32_t rgba[MD_TEXELS];
+    struct flm_texture tx;
+    struct texture *o;
+    uint8_t *px;
+    int k, c;
+
+    flm_texture(m, t, &tx);
+    for (k = 0; k < ntex; k++)
+        if (same(txs[k].name, tx.name) && txs[k].w == tx.w && txs[k].h == tx.h)
+            return k;
+    if (ntex == MD_TEX || lg2(tx.w) < 0 || lg2(tx.h) < 0 || tx.w * tx.h > MD_TEXELS || npx + tx.w * tx.h > MD_PIXELS)
+        return -1;
+    o = txs + ntex;
+    copy(o->name, tx.name, sizeof o->name);
+    o->w = tx.w, o->h = tx.h, o->n = 0;
+    px = tex_px + npx;
+    flm_pixels(m, t, rgba);
+    for (k = 0; k < tx.w * tx.h; k++) {
+        for (c = 0; c < o->n && o->pal[c] != rgba[k]; c++)
+            ;
+        if (c == o->n) {
+            if (o->n < 256)
+                o->pal[o->n++] = rgba[k];
+            else {                     /* full: the nearest it has */
+                i64 best = (i64)1 << 62;
+                int j;
+                for (j = 0, c = 0; j < 256; j++) {
+                    i64 d = 0;
+                    int s;
+                    for (s = 0; s < 32; s += 8) {
+                        i64 e = (i64)(rgba[k] >> s & 255) - (o->pal[j] >> s & 255);
+                        d += e * e;
+                    }
+                    if (d < best)
+                        best = d, c = j;
+                }
+            }
+        }
+        px[k] = (uint8_t)c;
+    }
+    o->px = px;
+    npx += tx.w * tx.h;
+    return ntex++;
+}
+
+/* Material i of model m as an image: its texture's colours times its own, or one texel of it. */
+static int image(const struct flm *m, int i)
+{
+    static uint8_t one = 0;
+    struct flm_material ma;
+    struct dr_img *o;
+    uint32_t *pal;
+    int t = -1, c, n;
+
+    if (nimg == MD_IMAGES)
+        return -1;
+    flm_material(m, i, &ma);
+    if (ma.texture != FLM_NONE && (t = texture(m, ma.texture)) < 0)
+        return -1;
+    o = img + nimg, pal = img_pal[nimg];
+    n = t < 0 ? 1 : txs[t].n;
+    for (c = 0; c < n; c++) {
+        uint32_t p = t < 0 ? 0xffffffffu : txs[t].pal[c];
+        uint32_t r = (p >> 16 & 255) * ma.base[0] / 255, g = (p >> 8 & 255) * ma.base[1] / 255;
+        uint32_t b = (p & 255) * ma.base[2] / 255, a = (p >> 24) * ma.base[3] / 255;
+        pal[c] = a << 24 | r << 16 | g << 8 | b;
+    }
+    o->px = t < 0 ? &one : txs[t].px;
+    o->pal = pal;
+    o->wlog = (uint8_t)(t < 0 ? 0 : lg2(txs[t].w));
+    o->hlog = (uint8_t)(t < 0 ? 0 : lg2(txs[t].h));
+    o->cutoff = ma.alpha == FLM_OPAQUE ? 0 : ma.alpha == FLM_MASK ? (ma.cutoff ? ma.cutoff : 1) : 128;
+    img_paint[nimg] = md_paint_name && ma.name && same(ma.name, md_paint_name);
+    return nimg++;
+}
+
+/* Its pieces: the triangles that share a corner (where they stand, not by
+   number: a box's faces are apart in the mesh) are one, and each piece's box
+   is kept. A kit of boxes and posts casts as its boxes and posts. */
+static int up(uint16_t *set, int a)
+{
+    while (set[a] != a)
+        a = set[a] = set[set[a]];
+    return a;
+}
+
+static int pieces(struct md_model *o)
+{
+    static uint16_t set[MD_VERTS], to[MD_VERTS];
+    int i, j, k;
+
+    o->c0 = npiece, o->nc = 0;
+    for (i = 0; i < o->nv; i++)
+        set[i] = (uint16_t)i;
+    for (i = 0; i < o->nv; i++)        /* the same place, the same piece */
+        for (j = 0; j < i; j++) {
+            const int32_t *a = mv[o->v0 + i], *b = mv[o->v0 + j];
+            if (a[0] == b[0] && a[1] == b[1] && a[2] == b[2]) {
+                set[up(set, i)] = (uint16_t)up(set, j);
+                break;
+            }
+        }
+    for (i = 0; i < o->nt; i++) {
+        const struct tri *q = mt + o->t0 + i;
+        set[up(set, q->v[1])] = (uint16_t)up(set, q->v[0]);
+        set[up(set, q->v[2])] = (uint16_t)up(set, q->v[0]);
+    }
+    for (i = 0; i < o->nv; i++)
+        to[i] = 0xffff;
+    for (i = 0; i < o->nt; i++)
+        for (j = 0; j < 3; j++) {
+            int r = up(set, mt[o->t0 + i].v[j]);
+            const int32_t *p = mv[o->v0 + mt[o->t0 + i].v[j]];
+            if (to[r] == 0xffff) {
+                if (npiece == MD_PIECES)
+                    return 1;
+                to[r] = (uint16_t)o->nc++;
+                for (k = 0; k < 3; k++)
+                    piece[npiece][0][k] = piece[npiece][1][k] = p[k];
+                npiece++;
+            }
+            for (k = 0; k < 3; k++) {
+                int32_t *lo = piece[o->c0 + to[r]][0], *hi = piece[o->c0 + to[r]][1];
+                lo[k] = p[k] < lo[k] ? p[k] : lo[k];
+                hi[k] = p[k] > hi[k] ? p[k] : hi[k];
+            }
+        }
+    return 0;
+}
+
+/* Model k's meshes, where their nodes stand at rest, into the pool. */
+static int bake(struct md_model *o)
+{
+    static struct flm_trs pose[256];
+    static int32_t world[256][12];
+    static int mat_img[256];
+    const struct flm *m = &o->m;
+    int i, p, j;
+
+    if (m->nodes > 256 || m->materials > 256)
+        return 1;
+    o->v0 = nv, o->t0 = nt, o->radius = 0;
+    for (j = 0; j < 3; j++)
+        o->lo[j] = 0x7fffffff, o->hi[j] = -0x7fffffff;
+    for (i = 0; i < m->materials; i++)
+        if ((mat_img[i] = image(m, i)) < 0)
+            return 1;
+    flm_rest(m, pose);
+    flm_world(m, pose, world);
+    for (i = 0; i < m->nodes; i++) {
+        struct flm_node node;
+        struct flm_mesh mesh;
+        int base = nv;
+        uint32_t k;
+        flm_node(m, i, &node);
+        if (node.mesh == FLM_NONE || node.collider || same(node.name, "Collision"))
+            continue;
+        flm_mesh(m, node.mesh, &mesh);
+        if (nv + (int)mesh.vertices > MD_VERTS)
+            return 1;
+        for (k = 0; k < mesh.vertices; k++) {
+            struct flm_vertex v;
+            int32_t w[3], r, q[3], len;
+            flm_vertex(m, node.mesh, k, &v);
+            flm_apply(world[i], v.p, w);
+            mv[nv][0] = -(w[0] >> 4), mv[nv][1] = w[1] >> 4, mv[nv][2] = w[2] >> 4;   /* Q16 to Q12; x turned round */
+            for (j = 0; j < 3; j++) {
+                o->lo[j] = mv[nv][j] < o->lo[j] ? mv[nv][j] : o->lo[j];
+                o->hi[j] = mv[nv][j] > o->hi[j] ? mv[nv][j] : o->hi[j];
+            }
+            r = fx_len(mv[nv][0], mv[nv][1], mv[nv][2]) * 11 / 10;   /* fx_len is within 9% */
+            o->radius = r > o->radius ? r : o->radius;
+            /* the normal turned as the node is (its rotation: the matrix less its translation) */
+            {
+                const int32_t z3[3] = { 0, 0, 0 }, n3[3] = { v.n[0] * 512, v.n[1] * 512, v.n[2] * 512 };   /* Q7 to Q16 */
+                int32_t at0[3];
+                flm_apply(world[i], z3, at0);
+                flm_apply(world[i], n3, q);
+                q[0] = -(q[0] - at0[0]), q[1] -= at0[1], q[2] -= at0[2];
+            }
+            len = fx_len(q[0], q[1], q[2]);
+            for (j = 0; j < 3; j++)
+                mn[nv][j] = (int8_t)(len ? (i64)q[j] * 127 / len : 0);
+            muv[nv][0] = v.t[0], muv[nv][1] = v.t[1];
+            nv++;
+        }
+        for (p = mesh.first_part; p < mesh.first_part + mesh.parts; p++) {
+            struct flm_part part;
+            struct flm_material mat;
+            struct flm_walk wk;
+            uint32_t t[3];
+            flm_part(m, p, &part);
+            if (part.material == FLM_NONE)
+                continue;
+            flm_material(m, part.material, &mat);
+            flm_walk(m, p, &wk);
+            while (flm_next(&wk, t)) {
+                struct tri *q = mt + nt;
+                const int32_t *a, *b, *c;
+                i64 e[2][3], n[3], hint[3] = { 0, 0, 0 }, len;
+                if (nt >= MD_TRIS)
+                    return 1;
+                for (j = 0; j < 3; j++) {
+                    q->v[j] = (uint16_t)(base + (int)t[j] - o->v0);
+                    hint[0] += mn[base + t[j]][0], hint[1] += mn[base + t[j]][1], hint[2] += mn[base + t[j]][2];
+                }
+                /* The normal, turned outward by the vertices' (or by the winding, which turning x round reverses). */
+                a = mv[base + t[0]], b = mv[base + t[1]], c = mv[base + t[2]];
+                for (j = 0; j < 3; j++)
+                    e[0][j] = b[j] - a[j], e[1][j] = c[j] - a[j];
+                n[0] = e[1][1] * e[0][2] - e[1][2] * e[0][1];
+                n[1] = e[1][2] * e[0][0] - e[1][0] * e[0][2];
+                n[2] = e[1][0] * e[0][1] - e[1][1] * e[0][0];
+                if ((mesh.has & FLM_HAS_NORMALS) && n[0] * hint[0] + n[1] * hint[1] + n[2] * hint[2] < 0)
+                    n[0] = -n[0], n[1] = -n[1], n[2] = -n[2];
+                len = fx_sqrt((uint64_t)(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]));
+                if (!len)
+                    continue;          /* no area */
+                for (j = 0; j < 3; j++)
+                    q->n[j] = (int16_t)(n[j] * 16384 / len);
+                q->img = (uint16_t)mat_img[part.material];
+                q->two = (mat.flags & FLM_DOUBLE_SIDED) && mat.alpha != FLM_OPAQUE;
+                nt++;
+            }
+        }
+    }
+    o->nv = nv - o->v0, o->nt = nt - o->t0;
+    return pieces(o);
+}
+
+int md_load(const uint8_t *p, uint32_t size)
+{
+    const uint8_t *q = p, *end = p + size, *body;
+    static char names[MD_MODELS + 1][48];
+    uint32_t n, k, sizes[MD_MODELS + 1];
+
+#define U32(at) ((uint32_t)(at)[0] | (uint32_t)(at)[1] << 8 | (uint32_t)(at)[2] << 16 | (uint32_t)(at)[3] << 24)
+    md_n = 0, nv = 0, nt = 0, nimg = 0, ntex = 0, npx = 0, npiece = 0;
+    if (size < 4 || (n = U32(q)) > MD_MODELS + 1 || n < 1)
+        return 1;
+    q += 4;
+    for (k = 0; k < n; k++) {
+        int c = 0;
+        if (end - q < 5)
+            return 1;
+        sizes[k] = U32(q);
+        q += 4;
+        while (q < end && *q) {
+            if (c < (int)sizeof names[k] - 1)
+                names[k][c++] = (char)*q;
+            q++;
+        }
+        names[k][c] = 0;
+        if (q++ >= end)
+            return 1;
+    }
+    body = q;
+    /* the textures' file first, then the models */
+    if (!same(names[0], "atlas") || (uint32_t)(end - body) < sizes[0] || flm_open(&shared, body, sizes[0]))
+        return 1;
+    body += sizes[0];
+    for (k = 1; k < n; k++) {
+        struct md_model *o = md + md_n;
+        copy(o->name, names[k], sizeof o->name);
+        if ((uint32_t)(end - body) < sizes[k] || flm_open(&o->m, body, sizes[k]) || flm_share(&o->m, &shared) || bake(o))
+            return 1;
+        body += sizes[k];
+        md_n++;
+    }
+#undef U32
+    return body != end;
+}
+
+/* Model k's vertices in the world. */
+static int32_t wp[MD_VERTS][3];
+
+static void place_at(const struct md_model *o, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3],
+                     int32_t scale, int mirror)
+{
+    int i, j;
+
+    for (i = 0; i < o->nv; i++) {
+        const int32_t *p = mv[o->v0 + i];
+        i64 px = mirror ? -p[0] : p[0];
+        for (j = 0; j < 3; j++)
+            wp[i][j] = (j == 0 ? x : j == 1 ? y : z)
+                     + (int32_t)((px * basis[j][0] + (i64)p[1] * basis[j][1] + (i64)p[2] * basis[j][2]) * scale >> 18);
+    }
+}
+
+int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3],
+            int32_t scale, int mirror)
+{
+    static struct cam cam[MD_VERTS];
+    static int32_t light[MD_VERTS], fog[MD_VERTS];
+    const struct md_model *o;
+    int i, j, drawn = 0;
+
+    if (k < 0 || k >= md_n)
+        return 0;
+    o = md + k;
+    place_at(o, x, y, z, basis, scale, mirror);
+    for (i = 0; i < o->nv; i++) {
+        const int8_t *n = mn[o->v0 + i];
+        i64 nx = mirror ? -n[0] : n[0], w[3];
+        cam[i] = vw_cam(v, wp[i][0], wp[i][1], wp[i][2]);
+        fog[i] = dr_fog(cam[i]);
+        for (j = 0; j < 3; j++)
+            w[j] = (nx * basis[j][0] + (i64)n[1] * basis[j][1] + (i64)n[2] * basis[j][2]) >> 7;
+        light[i] = n[0] | n[1] | n[2] ? dr_light(w[0], w[1], w[2]) : -1;
+    }
+    for (i = 0; i < o->nt; i++) {
+        const struct tri *q = mt + o->t0 + i;
+        i64 n[3], s;
+        struct dv d[3];
+        int32_t nx = mirror ? -q->n[0] : q->n[0], flat = -1;
+        if (dr_out(cam[q->v[0]]) & dr_out(cam[q->v[1]]) & dr_out(cam[q->v[2]]))
+            continue;
+        for (j = 0; j < 3; j++)
+            n[j] = ((i64)nx * basis[j][0] + (i64)q->n[1] * basis[j][1] + (i64)q->n[2] * basis[j][2]) >> 14;
+        s = n[0] * (v->x - wp[q->v[0]][0]) + n[1] * (v->y - wp[q->v[0]][1]) + n[2] * (v->z - wp[q->v[0]][2]);
+        if (s <= 0 && !q->two)
+            continue;
+        for (j = 0; j < 3; j++) {
+            int vi = q->v[j];
+            d[j].c = cam[vi];
+            d[j].f = fog[vi];
+            if (s <= 0 || light[vi] < 0) {   /* seen from behind, or no normals: the face's, from the side seen */
+                if (flat < 0)
+                    flat = s <= 0 ? dr_light(-n[0], -n[1], -n[2]) : dr_light(n[0], n[1], n[2]);
+                d[j].l = flat;
+            } else
+                d[j].l = light[vi];
+            d[j].u = muv[o->v0 + vi][0] + (img_paint[q->img] ? md_paint * 8192 : 0), d[j].v = muv[o->v0 + vi][1];
+        }
+        dr_img = &img[q->img];
+        dr_poly(d, 3, 0, 0);
+        drawn++;
+    }
+    dr_img = 0;
+    return drawn;
+}
+
+void md_cast(int k, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3], int32_t scale, int mirror)
+{
+    const struct md_model *o;
+    int i, j;
+
+    if (k < 0 || k >= md_n)
+        return;
+    o = md + k;
+    place_at(o, x, y, z, basis, scale, mirror);
+    for (i = 0; i < o->nt; i++) {
+        const struct tri *q = mt + o->t0 + i;
+        int32_t w[3][3];
+        for (j = 0; j < 3; j++)
+            w[j][0] = wp[q->v[j]][0], w[j][1] = wp[q->v[j]][1], w[j][2] = wp[q->v[j]][2];
+        cs_fill(w, 3);
+    }
+}

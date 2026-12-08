@@ -1,0 +1,194 @@
+/* model.c: the renderer's models (render/model.h), held to what a kit
+   of two parts must do: the blob of an atlas and two models loads; each
+   is found by name and the body's sockets are where glTF puts them;
+   drawn, the body covers pixels near the middle of the picture, in its
+   materials' colours; mirrored, it covers the picture mirrored; a paint
+   moves only the paint's material; and it prints a hash of the pictures, which the same
+   test built by gcc and by clang must print alike.
+
+     cc -O2 -I tests -I . -o model tests/model.c render/model.c render/draw.c render/frame.c \
+        render/view.c render/tex.c base/fix.c model/flm.c -lm
+     model ATLAS.flm BODY.flm WHEEL.flm      (tools/glb -t ATLAS each .glb, CONTRIBUTING.md)
+
+   It prints what fails, and "model: all held" with the hash. */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "render/draw.h"
+#include "render/frame.h"
+#include "render/place.h"
+#include "render/model.h"
+
+struct rd_place pl;
+const struct rd_place *place = &pl;
+int sh_on;
+void sh_dir(int32_t d[3]) { d[0] = 0, d[1] = 16384, d[2] = 0; }
+void sh_dark(uint32_t *g) { (void)g; }
+void cs_fill(int32_t (*w)[3], int n) { (void)w, (void)n; }
+
+static uint32_t px[FR_W * FR_H], first[FR_W * FR_H];
+static uint8_t blob[1 << 20];
+static int fails;
+static uint32_t seen = 0x811c9dc5u;
+
+static void fail(const char *what)
+{
+    fails++;
+    printf("FAIL %s\n", what);
+}
+
+static uint32_t take(const char *path, uint8_t *to, uint32_t room)
+{
+    FILE *f = fopen(path, "rb");
+    size_t n;
+
+    if (!f) { perror(path); exit(1); }
+    n = fread(to, 1, room, f);
+    fclose(f);
+    return (uint32_t)n;
+}
+
+static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8), p[2] = (uint8_t)(v >> 16), p[3] = (uint8_t)(v >> 24); }
+
+/* the blob: the atlas, "body", "wheel" */
+static uint32_t make(char **paths)
+{
+    static uint8_t file[3][1 << 18];
+    static const char *const names[3] = { "atlas", "body", "wheel" };
+    uint32_t size[3], n = 4, k;
+
+    for (k = 0; k < 3; k++)
+        size[k] = take(paths[k], file[k], sizeof file[k]);
+    put32(blob, 3);
+    for (k = 0; k < 3; k++) {
+        put32(blob + n, size[k]);
+        n += 4;
+        memcpy(blob + n, names[k], strlen(names[k]) + 1);
+        n += (uint32_t)strlen(names[k]) + 1;
+    }
+    for (k = 0; k < 3; k++)
+        memcpy(blob + n, file[k], size[k]), n += size[k];
+    return n;
+}
+
+/* model k at 6 m ahead of the eye, turned by yaw; the triangles drawn */
+static int draw(int k, uint32_t yaw, int mirror)
+{
+    struct view vw;
+    int32_t b[3][3], s = fx_sin(yaw), c = fx_cos(yaw), n;
+
+    b[0][0] = c, b[1][0] = 0, b[2][0] = -s;
+    b[0][1] = 0, b[1][1] = 16384, b[2][1] = 0;
+    b[0][2] = s, b[1][2] = 0, b[2][2] = c;
+    vw_set(&vw, 0, FX_M, 0, 0, 0);
+    fr_clear();
+    dr_begin();
+    n = md_draw(k, &vw, 0, 0, 6 * FX_M, (const int32_t (*)[3])b, 16, mirror);
+    fr_finish(px);
+    for (int i = 0; i < FR_W * FR_H; i++)
+        seen = (seen ^ (fr_z[i] ? px[i] : 0xff000000u)) * 0x01000193u;
+    return n;
+}
+
+static int covered(void)
+{
+    int i, n = 0;
+
+    for (i = 0; i < FR_W * FR_H; i++)
+        n += fr_z[i] != 0;
+    return n;
+}
+
+int main(int argc, char **argv)
+{
+    struct flm_trs t;
+    uint32_t n;
+    int body = 0, wheel = 1, k, near = 0, all = 0, differ = 0;
+
+    if (argc != 4) {
+        fprintf(stderr, "usage: model ATLAS.flm BODY.flm WHEEL.flm\n");
+        return 2;
+    }
+    for (k = 0; k < FR_RAMPS; k++)
+        pl.look.ramp[k].n = 1;
+    pl.sun_up = 0x2000, pl.shade = 128, pl.far = 4000 * FX_M;
+    fr_look(&pl.look);
+    n = make(argv + 1);
+
+    if (md_load(blob, n) || md_n != 2)
+        fail("the blob did not load as two models");
+    if ((body = md_find("body")) != 0 || (wheel = md_find("wheel")) != 1 || md_find("roof") != -1)
+        fail("not found by name");
+    if (md_socket(body, "socket_wheel_FL", &t) || md_socket(body, "socket_nothing", &t) != -1)
+        fail("the body's sockets");
+    else if (t.t[1] <= 0)
+        fail("the front left wheel's socket is not above the ground");
+    if (md[body].radius <= 0 || md[body].nt <= 0 || md[wheel].nt <= 0)
+        fail("a model with no triangles or no size");
+
+    /* from the front, turned to the eye */
+    if (draw(body, 0x8000, 0) <= 0 || (all = covered()) < 1000)
+        fail("the body, from in front, drew little or nothing");
+    for (k = 0; k < FR_W * FR_H; k++)
+        near += fr_z[k] && abs(k % FR_W - FR_W / 2) < FR_W / 3;
+    if (near * 10 < all * 9)
+        fail("the body is not in the middle of the picture");
+    memcpy(first, px, sizeof px);
+
+    /* mirrored: the same picture, mirrored (to within a pixel's rounding at the edges) */
+    draw(body, 0x8000, 1);
+    {
+        int same = 0, cov = 0;
+        for (k = 0; k < FR_W * FR_H; k++) {
+            int x = k % FR_W, m = k - x + (FR_W - 1 - x);
+            if (fr_z[k]) {
+                cov++;
+                same += (first[m] & 0xffffff) == (px[k] & 0xffffff);
+            }
+        }
+        if (same * 10 < cov * 8)
+            fail("mirrored, it is not the picture mirrored");
+    }
+
+    /* a paint naming no material changes nothing */
+    md_paint = 3;
+    draw(body, 0x8000, 0);
+    for (k = 0; k < FR_W * FR_H; k++)
+        differ += px[k] != first[k];
+    if (differ)
+        fail("a paint with no material named moved a colour");
+    md_paint = 0;
+
+    /* the paint named: loaded again, its material moves and the rest stay */
+    md_paint_name = "kit paint";
+    if (md_load(blob, n))
+        fail("the blob did not load again");
+    draw(body, 0x8000, 0);
+    differ = 0;
+    for (k = 0; k < FR_W * FR_H; k++)
+        differ += px[k] != first[k];
+    if (differ)
+        fail("named, the paint at 0 moved a colour");
+    md_paint = 1;
+    draw(body, 0x8000, 0);
+    {
+        int moved = 0, kept = 0;
+        for (k = 0; k < FR_W * FR_H; k++)
+            if (fr_z[k])
+                moved += px[k] != first[k], kept += px[k] == first[k];
+        if (!moved || !kept)
+            fail("the paint did not move its material alone");
+    }
+    md_paint = 0, md_paint_name = 0;
+
+    /* the wheel alone */
+    if (draw(wheel, 0x4000, 0) <= 0 || covered() < 50)
+        fail("the wheel drew nothing");
+
+    if (fails)
+        printf("model: %d failed, hash %08x\n", fails, seen);
+    else
+        printf("model: all held, hash %08x\n", seen);
+    return fails != 0;
+}
