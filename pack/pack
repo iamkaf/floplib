@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""pack/pack: a game's data file, from the sections it lists. Run from the
+game's root, or name its manifest.
+
+    floplib/pack/pack [--manifest MANIFEST] [--into DIR] [-v]
+        DIR/GAME_DATA (build/ if not named): what ships, every section at
+        what its module ships
+    floplib/pack/pack [--manifest MANIFEST] -o FILE [section options]
+        only what the options name
+
+The game's manifest names its data file (GAME_DATA) and its list of
+sections (GAME_SECTIONS). datafile.py, beside this, says the format and
+what a section's module is."""
+import os
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import datafile  # noqa: E402
+
+if __name__ == "__main__":
+    datafile.main(prog="floplib/pack/pack")

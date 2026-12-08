@@ -1,0 +1,4 @@
+# example/sections: what EXAMPLE.DAT holds, in order (../pack/datafile.py
+# says how). One line a module beside this file, else of ../pack/; the rest
+# of the line is a note.
+look        LOOK: the sky's and the square's colours, look.txt

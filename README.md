@@ -9,7 +9,7 @@ The SDK for making whole games that ship on one 1.44 MB floppy disk and run nati
 
 A game is a freestanding C core that never calls the OS: each tick it takes the player's input and gives back one picture and one slice of sound, the same every time for the same inputs. floplib gives it the thin shells that own the window, the sound and the pads on each system, and the tools that pack, check, replay and put the game on a disk.
 
-It is being drawn out of [Pinion](https://github.com/iamkaf/pinion), an open-world RPG on a floppy, for [Racing Stars](https://github.com/iamkaf/racing-stars), a 3D racing game. So far it holds the contract and the shells.
+It is being drawn out of [Pinion](https://github.com/iamkaf/pinion), an open-world RPG on a floppy, for [Racing Stars](https://github.com/iamkaf/racing-stars), a 3D racing game. So far it holds the contract, the shells and the data file's packer.
 
 ## What is here
 
@@ -18,9 +18,10 @@ It is being drawn out of [Pinion](https://github.com/iamkaf/pinion), an open-wor
 | `floplib.h` | the contract between a core and a shell, all of it: read it first |
 | `linux/` | the Linux shell: a static x86-64 program with no C library, X11 and PulseAudio spoken by hand, evdev pads; its build and packer |
 | `windows/` | the Windows shell: Win32, waveOut, XInput and a Sony pad through winmm, cross-built on Linux with clang and lld-link; its build and packer |
-| `base/` | `rt.c`, the four functions compilers call; `image.c`, a core loaded from the data file; `card.c`, the picture shown while the data file is read; `keys.h`, the shells' key tables |
-| `heddle/` | the code filter and LZMA decoder that pack the executables and the core ([iamkaf/heddle](https://github.com/iamkaf/heddle), pinned in `heddle/heddle.sha256`) |
-| `example/` | a whole game in one file: a square, a tone, the keys and the pads |
+| `base/` | `rt.c`, the four functions compilers call; `data.c`, a core's sections of the data file; `image.c`, a core loaded from the data file; `card.c`, the picture shown while the data file is read; `keys.h`, the shells' key tables |
+| `pack/` | the data file's packer (`pack`, `datafile.py`, which says the format), the core's image packed into its section (`image`, `image.ld`, `core.py`) and the card's section (`card.py`) |
+| `heddle/` | the code filter and LZMA codec that pack the executables and the core, Python and C ([iamkaf/heddle](https://github.com/iamkaf/heddle), pinned in `heddle/heddle.sha256`) |
+| `example/` | a whole game in one file: a square, a tone, the keys and the pads, and a data file of one section, its colours |
 
 ## How a game uses floplib
 
@@ -50,7 +51,9 @@ floplib/linux/build   --core "core.o rt.o" manifest.h build   # build/LINUX.COM,
 floplib/windows/build --core "core.o rt.o" manifest.h build   # build/WINDOWS.EXE, clang objects
 ```
 
+**4. The data file.** The game lists its sections in a file its manifest names (`GAME_SECTIONS`), a line a Python module that makes them, beside that file or in `pack/`; `floplib/pack/pack` makes `GAME_DATA` of them, run from the game's root (`pack/datafile.py` says the format and what a module may have). The core gives `flop_load`'s bytes to `flop_data_load` (`base/data.c`) and finds each section by its tag.
+
 Each executable packs itself and unpacks in memory when run. With `--core` the core is linked into each shell, compiled for each system. With `--image` instead, neither executable holds the core: the data file carries it once, in its section `CORE`, compiled by gcc, and both shells load it from there (`base/image.c` says the format), so Windows runs the very instructions Linux does and the core is on the disk once. A game's harness can link the core and call it directly, as a shell does; and with `-DFLOP_DEV` a shell gives a game's dev tools what only a shell can (the end of `floplib.h`).
 
-**The example.** `example/build` makes `build/example/EXAMPLE.COM` and `EXAMPLE.EXE` from this tree alone: arrows, WASD or a pad move the square, Space or a pad's A sounds a tone heard from where the square is (and rumbles that pad, whose lightbar shows the square's colour), Escape or Start quits. It needs gcc, clang, lld and llvm-objcopy, llvm-objdump and llvm-dlltool, and Python 3 to pack.
+**The example.** `example/build` makes `build/example/EXAMPLE.COM`, `EXAMPLE.EXE` and `EXAMPLE.DAT` from this tree alone: arrows, WASD or a pad move the square, Space or a pad's A sounds a tone heard from where the square is (and rumbles that pad, whose lightbar shows the square's colour), Escape or Start quits; its colours are its data file's one section, `LOOK`, and without the file the sky is red. It needs gcc, clang, lld and llvm-objcopy, llvm-objdump and llvm-dlltool, and Python 3 to pack.
 

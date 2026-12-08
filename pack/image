@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""pack/image: the section CORE of a game's data file, from the core's image
+as image.ld (beside this) links it.
+
+    floplib/pack/image CORE.ELF CORE.MAP OUT [--blind] [--entries N]
+
+The image: the core's objects, compiled position-independent (-fPIE) and
+without the red zone (-mno-red-zone, which Windows does not leave alone),
+linked by gcc with -nostdlib -pie -T image.ld, its table of entry points,
+floplib.h's twelve in their order and then any of the game's own, an
+array of pointers in the section .flop_table, at its first byte. --entries
+N: the table holds at least N (FLOP_CORE_ENTRIES, twelve, if not given).
+
+Writes OUT/CORE, the already packed section that core.py copies into the
+data file, as ../base/image.c reads it, all little-endian:
+
+    u32  mapped image size, code start, code end, number of entry points
+    u32  relocation count, compressed relocation table length
+    ...  raw LZMA1 of the little-endian u32 relocation deltas
+    ...  complete Heddle member of the image
+
+Each relocation is the image's address added to the 8 bytes at its place,
+which hold the address it means as if the image were at 0. Beside it,
+OUT/core.img, the image's bytes as linked, and OUT/CORE.parts, what the
+image is made of, object by object, for a size report. Refuses an image that
+needs anything a loop over those relocations cannot do, a relocation in
+its code, and a bss too small for the scratch area used by image.c.
+
+And refuses one with a function whose stack frame is 4 KB or more, or of
+a size not known when it was compiled (frames()): Windows grows a thread's
+stack a page at a time, by a guard page that a function must touch on its
+way down, and code compiled for Linux, as the core is, does not probe for
+it. Read from the instructions themselves, not by the compiler's warning,
+which would hold the harnesses compiled with the same flags too.
+"""
+import lzma
+import os
+import re
+import struct
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import member  # noqa: E402  member.py, which puts ../heddle on the path
+import split  # noqa: E402  ../heddle/split.py
+
+PAGE = 0x1000
+RELATIVE = 8                    # R_X86_64_RELATIVE
+
+
+def die(msg):
+    sys.exit(f"floplib pack/image: {msg}")
+
+
+def read_elf(img):
+    if img[:5] != b"\x7fELF\x02" or struct.unpack_from("<H", img, 18)[0] != 62:
+        die("not an x86-64 ELF file")
+    shoff = struct.unpack_from("<Q", img, 40)[0]
+    shnum, shstrndx = struct.unpack_from("<HH", img, 60)
+    hdrs = [struct.unpack_from("<IIQQQQIIQQ", img, shoff + 64 * i) for i in range(shnum)]
+    names = hdrs[shstrndx][4]
+
+    def cstr(at):
+        return img[at:img.index(b"\0", at)].decode()
+
+    secs, syms = {}, {}
+    for h in hdrs:
+        name, typ, flags, addr, off, size, link = h[:7]
+        secs[cstr(names + name)] = (typ, flags, addr, off, size)
+        if typ == 2:            # the symbols
+            strs = hdrs[link][4]
+            for o in range(off, off + size, 24):
+                n, _, _, _, value = struct.unpack_from("<IBBHQ", img, o)
+                if n:
+                    syms[cstr(strs + n)] = value
+    return secs, syms
+
+
+def frames_apart(mem, code, text_end, syms, elf, out):
+    """frames(), begun in a forked process: returns what gives its answer.
+    Windows (Glass) has no fork: this script again, --frames, which reads
+    the image from OUT/core.img, written before."""
+    import json
+    if not hasattr(os, "fork"):
+        import subprocess
+        p = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--frames", elf, out],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+        def apart():
+            words, err = p.communicate()
+            if p.returncode:
+                die(f"reading the stack frames failed: {err.decode(errors='replace').strip()}")
+            return [tuple(x) for x in json.loads(words)]
+        return apart
+    r, w = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        os.close(r)
+        try:
+            words = json.dumps(frames(mem, code, text_end, syms)).encode()
+            code_ = 0
+        except BaseException as e:      # said by the parent, as its own failure
+            words, code_ = repr(e).encode(), 1
+        with os.fdopen(w, "wb") as f:
+            f.write(words)
+        os._exit(code_)
+    os.close(w)
+
+    def answer():
+        with os.fdopen(r, "rb") as f:
+            words = f.read()
+        _, status = os.waitpid(pid, 0)
+        if os.waitstatus_to_exitcode(status) != 0:
+            die(f"reading the stack frames failed: {words.decode(errors='replace')}")
+        return [tuple(x) for x in json.loads(words)]
+    return answer
+
+
+def frames(mem, code, text_end, syms):
+    """Every instruction of the code that moves the stack pointer down by
+    4,032 bytes or more (4 KB less the seven registers a function may push
+    before it), or by a register: [(function, instruction)]."""
+    names = sorted((v, k) for k, v in syms.items() if code <= v < text_end)
+    bad, o = [], code
+
+    def take(s, n):
+        nonlocal o
+        o += n
+        return mem[o - 1] if o - 1 < text_end else 0
+
+    while o < text_end:
+        at = o
+        split.walk(take)
+        i = bytes(mem[at:o])
+        if len(i) < 3 or i[0] & 0xF8 != 0x48:        # REX with W: 64 bits
+            continue
+        rex, op, m = i[0], i[1], i[2]
+        r, b = rex & 4, rex & 1                      # ModRM's reg and rm, extended to r8-r15
+        imm = int.from_bytes(i[3:7], "little", signed=True) if len(i) >= 7 else 0
+        if (op == 0x81 and not b and m == 0xEC and imm >= 4032            # sub rsp, imm
+                or op == 0x81 and not b and m == 0xC4 and imm <= -4032    # add rsp, -imm
+                or op == 0x29 and not b and m & 0xC7 == 0xC4              # sub rsp, reg
+                or op == 0x2B and not r and m & 0xF8 == 0xE0              # sub rsp, reg
+                or op == 0x8D and not r and not b and i[2:4] == b"\xa4\x24"  # lea rsp, [rsp - imm]
+                and int.from_bytes(i[4:8], "little", signed=True) <= -4032):
+            fn = max((n for n in names if n[0] <= at), default=(0, "?"))[1]
+            bad.append((fn, i.hex(" ")))
+    return bad
+
+
+def parts(mapfile, end):
+    """{object: bytes} of the image's input sections, in order."""
+    out = {}
+    for a, s, o in re.findall(r"^ \.\S+\s+0x([0-9a-f]+)\s+0x([0-9a-f]+) (\S+\.o)$",
+                              open(mapfile).read(), re.M):
+        if int(a, 16) < end:
+            o = o.rsplit("/", 1)[-1][:-2] + ".c"
+            out[o] = out.get(o, 0) + int(s, 16)
+    return out
+
+
+def main():
+    if sys.argv[1:2] == ["--frames"] and len(sys.argv) == 4:      # frames_apart()'s, on Windows
+        import json
+        secs, syms = read_elf(open(sys.argv[2], "rb").read())
+        mem = open(os.path.join(sys.argv[3], "core.img"), "rb").read()
+        print(json.dumps(frames(mem, syms["__code"], syms["__text_end"], syms)))
+        return
+    args, blind, least = sys.argv[1:], False, 12
+    if "--blind" in args:
+        args.remove("--blind")
+        blind = True
+    if "--entries" in args and args.index("--entries") + 1 < len(args) \
+            and args[args.index("--entries") + 1].isdigit():
+        least = int(args.pop(args.index("--entries") + 1))
+        args.remove("--entries")
+    if len(args) != 3:
+        die("usage: floplib/pack/image CORE.ELF CORE.MAP OUT [--blind] [--entries N]")
+    elf, mapfile, out = args
+    img = open(elf, "rb").read()
+    secs, syms = read_elf(img)
+    for s in ("__code", "__text_end", "__end", "__bss_end"):
+        if s not in syms:
+            die(f"no symbol {s}")
+    code, text_end, end, total = (syms[s] for s in ("__code", "__text_end", "__end", "__bss_end"))
+    if ".head" not in secs or secs[".head"][2] != 0 or code % PAGE or total % PAGE or not code <= text_end <= end <= total:
+        die("the sections are not where image.ld puts them")
+
+    mem = bytearray(end)
+    for name, (typ, flags, addr, off, size) in secs.items():
+        if flags & 2 and typ == 1 and addr < end:          # allocated, with bytes
+            if addr + size > end:
+                die(f"{name} runs past the image's end")
+            mem[addr:addr + size] = img[off:off + size]
+    rels = []
+    for name, (typ, flags, addr, off, size) in secs.items():
+        if typ == 4:                                       # RELA
+            for o in range(off, off + size, 24):
+                place, info, addend = struct.unpack_from("<QQq", img, o)
+                if info & 0xFFFFFFFF != RELATIVE:
+                    die(f"a relocation of type {info & 0xFFFFFFFF} at {place:#x}: "
+                        "only the image's address added (R_X86_64_RELATIVE) is loaded")
+                if not 0 <= place <= end - 8 or code < place + 8 and place < text_end:
+                    die(f"a relocation at {place:#x}, in the code or outside the image")
+                struct.pack_into("<q", mem, place, addend)
+                rels.append(place)
+    rels.sort()
+    open(os.path.join(out, "core.img"), "wb").write(mem)
+    # The frames are read in a process of their own while the image packs:
+    # each is a second of Python or near it, and this the last stage of a
+    # game's build.
+    seen = None if blind else frames_apart(mem, code, text_end, syms, elf, out)
+    packed, scratch = member.pack(mem, code, text_end, check=not blind)
+    big = seen() if seen else []
+    if big:
+        die("a stack frame of 4 KB or more, or of a size not known, which Windows' stack "
+            "cannot take without probes: " + "; ".join(f"{f} ({i})" for f, i in big[:5]))
+    entries = secs[".head"][4] // 8
+    if entries < least:
+        die(f"the table has {entries} entry points, not {least}")
+    deltas = b"".join(struct.pack("<I", b - a) for a, b in zip([0] + rels, rels))
+    relocations = lzma.compress(deltas, format=lzma.FORMAT_RAW,
+                                filters=[{"id": lzma.FILTER_LZMA1, "preset": 6}])
+    section = (struct.pack("<6I", total, code, text_end, entries, len(rels), len(relocations))
+               + relocations + packed)
+    room = -(-end // PAGE) * PAGE
+    if total - room < max(scratch, len(deltas)):
+        die("the bss cannot hold the decoder scratch or the relocation table")
+    open(os.path.join(out, "CORE"), "wb").write(section)
+    with open(os.path.join(out, "CORE.parts"), "w") as f:
+        f.write(f"# the core's image, {end:,} bytes, {len(rels)} relocations, written by floplib's pack/image\n")
+        for o, n in parts(mapfile, end).items():
+            f.write(f"{n} {o}\n")
+    print(f"{out}/CORE: {len(section):,} bytes; the image {end:,}, its bss {total - room:,}, "
+          f"{len(rels)} relocations")
+
+
+if __name__ == "__main__":
+    main()

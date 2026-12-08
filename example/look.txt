@@ -1,0 +1,7 @@
+# example/look.txt: the example's colours, a line each: its name, then the
+# colour as RRGGBB. look.py packs them into LOOK, in look.py's order.
+sky-top     283c96
+sky-bottom  63953d
+square      f0f0f0
+sounding    ffe070
+pad         60ff90

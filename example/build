@@ -1,22 +1,25 @@
 #!/bin/sh
-# example/build: the example game's Linux and Windows executables, from
-# floplib's tree alone. Its core is linked into each shell (--core),
-# compiled for each system: by gcc for Linux, by clang for Windows, both
-# with the C library's few functions compilers call (../base/rt.c).
+# example/build: the example game's Linux and Windows executables and its
+# data file, from floplib's tree alone. Its core is linked into each shell
+# (--core), compiled for each system: by gcc for Linux, by clang for
+# Windows, both with the C library's few functions compilers call
+# (../base/rt.c) and the data file's loader (../base/data.c). The data file
+# is the sections that sections lists, made by ../pack/pack.
 #
-#   example/build    makes build/example/EXAMPLE.COM and EXAMPLE.EXE, at floplib's root
+#   example/build    makes build/example/EXAMPLE.COM, EXAMPLE.EXE and EXAMPLE.DAT, at floplib's root
 set -eu
 cd "$(dirname "$0")"
 FLAGS="-std=c11 -Os -ffreestanding -nostdlib -fno-stack-protector -fno-asynchronous-unwind-tables
        -ffunction-sections -fdata-sections -Wall -Wextra -Werror -include manifest.h"
 o=../build/example
 mkdir -p "$o/core-linux" "$o/core-windows"
-for f in core ../base/rt; do
+for f in core ../base/rt ../base/data; do
     b=${f##*/}
     # shellcheck disable=SC2086
     gcc $FLAGS -fno-pic -c "$f.c" -o "$o/core-linux/$b.o"
     # shellcheck disable=SC2086
     clang --target=x86_64-pc-windows-msvc $FLAGS -c "$f.c" -o "$o/core-windows/$b.o"
 done
-../linux/build --core "$o/core-linux/core.o $o/core-linux/rt.o" manifest.h "$o"
-../windows/build --core "$o/core-windows/core.o $o/core-windows/rt.o" manifest.h "$o"
+../linux/build --core "$o/core-linux/core.o $o/core-linux/rt.o $o/core-linux/data.o" manifest.h "$o"
+../windows/build --core "$o/core-windows/core.o $o/core-windows/rt.o $o/core-windows/data.o" manifest.h "$o"
+../pack/pack --into "$o"

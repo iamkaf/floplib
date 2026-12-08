@@ -2,11 +2,12 @@
    core include before floplib.h. */
 #define GAME_NAME     "floplib example"   /* the window's title */
 #define GAME_ID       "flexample"         /* the window's class; the save's folder under ~/.local/share */
-#define GAME_DATA     "EXAMPLE.DAT"       /* the data file, beside the executables: this game needs none */
+#define GAME_DATA     "EXAMPLE.DAT"       /* the data file, beside the executables (../pack/pack) */
 #define GAME_SAVE     "EXAMPLE.SAV"       /* GAME_DATA's name with .SAV */
 #define GAME_LINUX    "EXAMPLE.COM"       /* the executables */
 #define GAME_WINDOWS  "EXAMPLE.EXE"
 #define GAME_ENV      "EXAMPLE"           /* EXAMPLE_READ_RATE, and so on */
+#define GAME_SECTIONS "sections"          /* what the data file holds, in order (../pack/datafile.py) */
 
 #define GAME_W        320                 /* the picture */
 #define GAME_H        180
