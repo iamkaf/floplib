@@ -10,3 +10,4 @@ floplib is the SDK every one of Kaf's floppy games is built on (Kaf, 7 Dec: ever
 - **Kaf** uses they/them. Answer first, keep it short.
 - **Git:** commit as `Kaf <53307144+iamkaf@users.noreply.github.com>`. Pushing, and making the GitHub repo, need Kaf's word.
 - **No Wine on kaffe** (it builds a prefix in Kaf's home, and spins). A Windows build runs on Glass, and only when a task says so.
+- **Several lanes share this checkout.** Commit your own files by named path as you go. Never `stash`, `reset`, `checkout`, `clean` or `add -A` here: uncommitted files that aren't yours are another lane's work. To pin floplib into a game while the tree is dirty, pin from a clean worktree of a commit: `git -C ~/code/floplib worktree add --detach "$TMP/floplib-pin" <commit>`, then the game's pin script with that path (`tools/make/floplib-pin "$TMP/floplib-pin"` in Pinion), then `git worktree remove` it.
