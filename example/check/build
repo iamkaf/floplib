@@ -1,0 +1,16 @@
+#!/bin/sh
+# example/check/build: what the example's check runs, from floplib's root:
+# the harness of the example's core by gcc and by clang, each with the
+# session keeper (check/harness/build --keep), and its data file
+# (example/build's, by ../pack/pack), into build/example/check/.
+set -eu
+o=build/example/check
+mkdir -p "$o"
+core="example/core.c base/rt.c base/data.c heddle/unpack.c heddle/unsplit.c"
+# shellcheck disable=SC2086
+check/harness/build --keep example/manifest.h "$o/harness-gcc" $core &
+# shellcheck disable=SC2086
+check/harness/build --cc clang --keep example/manifest.h "$o/harness-clang" $core &
+(cd example && ../pack/pack --into "../$o" > /dev/null)
+wait %1 && wait %2
+echo "ready harness"

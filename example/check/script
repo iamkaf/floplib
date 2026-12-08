@@ -1,0 +1,9 @@
+# example/check/script: a walk with every kind of input the example reads
+0   -
+10  right
+40  right,down
+70  space
+80  pad,pad.a
+95  pad,pad.lx=20000,pad.ly=-20000
+120 left,up,lmb
+150 -

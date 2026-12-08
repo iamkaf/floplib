@@ -1,0 +1,23 @@
+#!/bin/sh
+# example/check/replay: a session kept as it is played (check/replay/keep.c,
+# harness -k) plays again as it was (harness -p), and check/replay/replay
+# says so; a session whose kept hashes are not what the code plays now is
+# told, at its first tick that differs.
+set -eu
+o=build/example/check
+h="$o/harness-gcc"
+s="$o/session"
+rm -rf "$s" "$s-bad"
+"$h" -d "$o/EXAMPLE.DAT" -n 180 -s example/check/script -k "$s" > "$o/kept.txt"
+grep -q '^end 180$' "$s/session.txt" || { echo "FAIL replay: the session did not end whole"; exit 1; }
+"$h" -d "$o/EXAMPLE.DAT" -p "$s/session.txt" > "$o/played.txt"
+cmp -s "$o/kept.txt" "$o/played.txt" || { echo "FAIL replay: the session plays otherwise"; exit 1; }
+check/replay/replay check "$s" --harness "$h" -d "$o/EXAMPLE.DAT"
+cp -r "$s" "$s-bad"
+printf '\001' | dd of="$s-bad/hashes.bin" bs=1 seek=$((12 * 100)) conv=notrunc 2>/dev/null
+if check/replay/replay check "$s-bad" --harness "$h" -d "$o/EXAMPLE.DAT" > "$o/bad.txt"; then
+    echo "FAIL replay: a session kept otherwise was said to play as it was"; exit 1
+fi
+grep -q 'tick 100 differs first: picture' "$o/bad.txt" ||
+    { echo "FAIL replay: the difference was not told at tick 100: $(cat "$o/bad.txt")"; exit 1; }
+echo "ok   a kept session of 180 ticks plays again as it was played, and one kept otherwise is told at its tick"

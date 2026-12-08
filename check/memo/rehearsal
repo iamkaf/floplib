@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""check/memo/rehearsal: the store never keeps a step one of whose inputs
+changed. In a throwaway repository under the system's temporary directory
+(where a lane's worktree may stand: /tmp/pn-sr did, and its build was taken
+for the step's own temporary files, so its subjects were kept on their
+scripts alone, in every worktree, for an hour), with a store of its own and
+this checkout's memo.py and tracer, a step that is a subject's check in
+small: its test script, a script that reads, a data file the build made and
+a program the build made, which it runs. Kept once, then each input changed
+in turn: each time the step must run again, and be kept again after. The
+project's slice is never touched (its turns and moves are stubbed). Standard
+library only."""
+import importlib.util
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def main():
+    top = tempfile.mkdtemp(prefix="memo-rehearsal-")
+    repo = os.path.join(top, "repo")
+    os.makedirs(os.path.join(repo, "check", "memo"))
+    os.makedirs(os.path.join(repo, "thing"))
+    os.makedirs(os.path.join(repo, "build", "test", "bin"))
+    os.makedirs(os.path.join(repo, "game"))
+    for f in ("memo/memo.py", "memo/trace.c", "memo/cc.py", "memo/cover.c", "memo/ran.py", "port.py",
+              "share.py", "flopgame.py"):   # all memo.py and cc.py import
+        shutil.copy(os.path.join(os.path.dirname(HERE), f), os.path.join(repo, "check", f))
+    os.environ["FLOP_STORE"] = os.path.join(top, "store")
+    os.environ["FLOP_ROOT"] = repo      # the repository in small, not the game this rehearsal stands in
+    for k in ("FLOP_SLICE", "FLOP_MANIFEST", "FLOP_SHARE_FILE"):
+        os.environ.pop(k, None)
+    for k in ("FLOP_TRACED", "FLOP_READS"):   # run as a subject, its own steps are a store's of their own
+        os.environ.pop(k, None)
+    bad = []
+    try:
+        subprocess.run(["git", "init", "-q", repo], check=True)
+
+        def put(path, text, mode=0o644):
+            with open(os.path.join(repo, path), "w") as f:
+                f.write(text)
+            os.chmod(os.path.join(repo, path), mode)
+        # The subject in small: its check, a script it sources, the data and
+        # a program the build made (under build/, which the check also
+        # writes into: mkdir -p, as every check does).
+        put("thing/check", "#!/bin/sh\nset -eu\nmkdir -p build/test/thing\n"
+            ". thing/lib.sh\ncat build/data.bin > build/test/thing/copy\nbuild/test/bin/thing\n"
+            "build/test/bin/prog\nbuild/test/bin/shipped\necho ok\n", 0o755)
+        # Two programs the build makes with check/memo/cc: one from its
+        # sources (kept by the functions its run entered), one linked with an
+        # object given ready-made (as a shipped core may be: kept by its bytes).
+        put("thing/prog.c", "#include <stdio.h>\nint f(void) { return 1; }\n"
+            "int main(void) { printf(\"%d\\n\", f()); return 0; }\n")
+        put("game/core.c", "int g(void) { return 1; }\n")
+        put("thing/shipped.c", "#include <stdio.h>\nint g(void);\n"
+            "int main(void) { printf(\"%d\\n\", g()); return 0; }\n")
+        put("thing/lib.sh", "x=1\n")
+        put("build/data.bin", "data 1\n")
+        put("build/test/bin/thing", "#!/bin/sh\nexit 0\n", 0o755)
+        def build():                    # the build: outside every step, as the check's is
+            env = {k: v for k, v in os.environ.items() if k not in ("FLOP_TRACED", "FLOP_READS")}
+            cc = [sys.executable, os.path.join(repo, "check", "memo", "cc.py")]
+            for cmd in (cc + ["gcc", "-O1", "-o", "build/test/bin/prog", "thing/prog.c"],
+                        ["gcc", "-O1", "-c", "-o", "build/core.o", "game/core.c"],
+                        cc + ["gcc", "-O1", "-o", "build/test/bin/shipped", "thing/shipped.c",
+                              "build/core.o"]):
+                subprocess.run(cmd, cwd=repo, env=env, check=True)
+        build()
+        spec = importlib.util.spec_from_file_location("memo_rehearsed", os.path.join(repo, "check", "memo", "memo.py"))
+        memo = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(memo)
+
+        class Turn:                     # no turn, no slice: the live ones are never touched
+            light, free, what = True, True, "rehearsal"
+
+            def __init__(self, *a, **k):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        memo.share.Turn = Turn
+        memo.share.adopt = memo.share.nice = lambda *a, **k: None
+        os.chdir(repo)
+
+        def step():
+            return memo.Step("check thing", ["thing/check"], memo.env())
+
+        def run(why):
+            memo.forget()               # each check is a process of its own: what it saw is seen again
+            kept, code, said, note = step().run()
+            if code:
+                bad.append(f"the step failed ({why}): {said.strip()[-200:]}")
+            return kept
+        if run("first run"):
+            bad.append("an empty store kept the step")
+        if not run("unchanged"):
+            bad.append(f"the step ran again with nothing changed: {step().why_words() if step().lookup() is None else ''}")
+        for path, text, mode in (("thing/lib.sh", "x=2\n", 0o644),
+                                 ("build/data.bin", "data 2\n", 0o644),
+                                 ("build/test/bin/thing", "#!/bin/sh\n: changed\nexit 0\n", 0o755),
+                                 ("thing/check", "#!/bin/sh\nset -eu\nmkdir -p build/test/thing\n"
+                                  ". thing/lib.sh\ncat build/data.bin > build/test/thing/copy\n"
+                                  "build/test/bin/thing\nbuild/test/bin/prog\nbuild/test/bin/shipped\n"
+                                  "echo ok again\n", 0o755),
+                                 ("thing/prog.c", "#include <stdio.h>\nint f(void) { return 2; }\n"
+                                  "int main(void) { printf(\"%d\\n\", f()); return 0; }\n", 0o644),
+                                 ("game/core.c", "int g(void) { return 2; }\n", 0o644)):
+            put(path, text, mode)
+            build()
+            if run(f"{path} changed"):
+                bad.append(f"kept after {path} changed: the store kept a step one of whose inputs changed")
+            elif not run(f"{path} as it is now"):
+                bad.append(f"after {path} changed and the step ran, it was not kept")
+        # An include that used to fall through to a later directory now
+        # resolves earlier. Removing it must restore the old preprocessing.
+        for directory in ("early", "late"):
+            os.mkdir(directory)
+        put("late/choice.h", "#define CHOICE 1\n")
+        put("choice.c", "#include <choice.h>\nint main(void) { return CHOICE; }\n")
+        cc = [sys.executable, os.path.join(repo, "check/memo/cc.py")]
+        for expected in (1, 2, 1):
+            if expected == 2:
+                put("early/choice.h", "#define CHOICE 2\n")
+            elif os.path.exists("early/choice.h"):
+                os.unlink("early/choice.h")
+            subprocess.run(cc + ["gcc", "-Iearly", "-Ilate", "-c", "choice.c", "-o", "choice.o"], check=True)
+            subprocess.run(["gcc", "choice.o", "-o", "choice"], check=True)
+            if subprocess.run(["./choice"]).returncode != expected:
+                bad.append(f"earlier include candidate: expected {expected}")
+        # The store's cap takes the least recently used first, whatever it is:
+        # an old compiled object goes before a fresh one, and before the entry
+        # a step held a moment ago (which is still kept after).
+        cc = os.path.join(os.environ["FLOP_STORE"], "cc", "ab")
+        os.makedirs(cc, exist_ok=True)
+        for name, age in (("old.o", 5 * 86400), ("new.o", 0)):
+            with open(os.path.join(cc, name), "wb") as f:
+                f.write(b"\0" * (1 << 20))
+            os.utime(os.path.join(cc, name), (time.time() - age,) * 2)
+        memo.forget()
+        # Half an object over the store as the cap counts it (memo.held): one
+        # thing must go. Not every file of the store: SQLite's log, which the
+        # cap does not count, took up to the whole half and the cap took nothing.
+        memo.CAP = memo.held() - (1 << 19)
+        memo.prune()
+        if os.path.exists(os.path.join(cc, "old.o")) or not os.path.exists(os.path.join(cc, "new.o")):
+            bad.append("the store's cap did not take the least recently used object and keep the fresh one")
+        if not run("after the cap"):
+            bad.append("the store's cap took the entry a step had just held")
+    finally:
+        os.chdir("/")
+        shutil.rmtree(top, ignore_errors=True)
+    for b in bad:
+        print(f"FAIL {b}")
+    if not bad:
+        print("ok   in a repository under /tmp: a step kept, then run again whenever its script, a script it reads, "
+              "a data file the build made, a program it made, a function a program's run entered, or an object "
+              "a program was linked with ready-made changed; and the store's cap takes the least recently used first")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

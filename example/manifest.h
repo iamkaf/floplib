@@ -8,6 +8,7 @@
 #define GAME_WINDOWS  "EXAMPLE.EXE"
 #define GAME_ENV      "EXAMPLE"           /* EXAMPLE_READ_RATE, and so on */
 #define GAME_SECTIONS "sections"          /* what the data file holds, in order (../pack/datafile.py) */
+#define GAME_CHECK    "check/game.py"     /* what it gives floplib's check (../check/runner.py) */
 
 #define GAME_W        320                 /* the picture */
 #define GAME_H        180

@@ -1,0 +1,25 @@
+#!/bin/sh
+# example/check/plays: the example does what its README says: an arrow
+# moves the square (the picture changes as it is held), Space sounds a
+# tone (the sound is not silence's), Escape quits, and without its data
+# file the picture is another (the red sky).
+set -eu
+o=build/example/check
+h="$o/harness-gcc"
+d="$o/EXAMPLE.DAT"
+pic() { "$h" "$@" | awk -v t="$T" '$1 == t { print $2 }'; }
+snd() { "$h" "$@" | awk -v t="$T" '$1 == t { print $3 }'; }
+printf '0 -\n' > "$o/still"
+printf '0 right\n' > "$o/right"
+printf '0 space\n' > "$o/space"
+printf '0 -\n5 escape\n' > "$o/escape"
+T=20
+[ "$(pic -d "$d" -n 21 -s "$o/still")" != "$(pic -d "$d" -n 21 -s "$o/right")" ] ||
+    { echo "FAIL plays: holding right moved nothing"; exit 1; }
+[ "$(snd -d "$d" -n 21 -s "$o/still")" != "$(snd -d "$d" -n 21 -s "$o/space")" ] ||
+    { echo "FAIL plays: Space sounded nothing"; exit 1; }
+"$h" -d "$d" -n 60 -s "$o/escape" | grep -q '^# quit 5$' ||
+    { echo "FAIL plays: Escape on tick 5 did not quit there"; exit 1; }
+[ "$(pic -d "$d" -n 21 -s "$o/still")" != "$(pic -n 21 -s "$o/still")" ] ||
+    { echo "FAIL plays: the picture without the data file is the picture with it"; exit 1; }
+echo "ok   right moves the square, Space sounds, Escape quits, and no data file shows another picture"

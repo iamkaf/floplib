@@ -1,0 +1,17 @@
+#!/bin/sh
+# check/memo/cc [--into DIR] COMPILER ARGS ...: a compiler command, with
+# each C file's object kept in the store (check/memo/cc.py says how). It
+# goes to the server of cc.py kept warm for this worktree, by a client in
+# C (check/memo/client.c), built once into the store; a traced step's
+# (FLOP_TRACED), and any machine without a C compiler for the client,
+# runs cc.py itself, as does Windows (OS=Windows_NT), which has no client.
+d=${0%/*}
+if [ -z "${FLOP_TRACED-}" ] && [ "${OS-}" != Windows_NT ]; then
+    k=$(cksum < "$d/client.c")
+    c=${FLOP_STORE:-${XDG_CACHE_HOME:-$HOME/.cache}/floplib/store}/cc-client/${k%% *}
+    if [ ! -x "$c" ]; then
+        mkdir -p "${c%/*}" && gcc -std=c11 -O2 -o "$c.$$" "$d/client.c" 2>/dev/null && mv -f "$c.$$" "$c"
+    fi
+    [ -x "$c" ] && exec "$c" "$d" "$@"
+fi
+exec python3 "$d/cc.py" "$@"

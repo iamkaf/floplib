@@ -1,0 +1,12 @@
+#!/bin/sh
+# example/check/same: the example's core plays its script alike from gcc
+# and from clang, picture, sound and state, every tick, and alike twice.
+set -eu
+o=build/example/check
+for cc in gcc clang; do
+    "$o/harness-$cc" -d "$o/EXAMPLE.DAT" -n 180 -s example/check/script > "$o/same-$cc.txt"
+done
+"$o/harness-gcc" -d "$o/EXAMPLE.DAT" -n 180 -s example/check/script > "$o/same-again.txt"
+cmp -s "$o/same-gcc.txt" "$o/same-clang.txt" || { echo "FAIL same: gcc and clang differ:"; diff "$o/same-gcc.txt" "$o/same-clang.txt" | head -5; exit 1; }
+cmp -s "$o/same-gcc.txt" "$o/same-again.txt" || { echo "FAIL same: two runs differ"; exit 1; }
+echo "ok   180 ticks of the example's script alike from gcc and clang, and twice"

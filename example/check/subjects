@@ -1,0 +1,5 @@
+# example/check/subjects: what floplib's runner (check/runner.py) runs of the
+# example's check, a subject a line: its name, its check, the commands.
+same     quick  example/check/same
+plays    quick  example/check/plays
+replay   quick  example/check/replay

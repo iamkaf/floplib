@@ -1,0 +1,26 @@
+#!/bin/sh
+# check/harness/build [--cc CC] [--keep] MANIFEST OUT CORE.c|CORE.o ...: a
+# harness (check/harness/harness.c) of a core, linked into OUT: the core's
+# sources or objects compiled for this machine, with the game's manifest
+# included first. --keep links the session keeper in
+# (check/replay/keep.c), for harness -k. CC is gcc unless --cc names
+# another (clang, to hold the core to both compilers). A core's own
+# memset and the like (base/rt.c) may be among them: the C library's give
+# way to them.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+cc=gcc keep=
+while [ $# -gt 0 ]; do
+    case $1 in
+        --cc) cc=$2; shift 2 ;;
+        --keep) keep="$here/../replay/keep.c"; shift ;;
+        *) break ;;
+    esac
+done
+[ $# -ge 3 ] || { sed -n '2,9s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+manifest=$1 out=$2
+shift 2
+mkdir -p "$(dirname "$out")"
+# shellcheck disable=SC2086
+exec $cc -std=c11 -O2 -Wall -Wextra -Werror -fno-strict-aliasing -include "$manifest" \
+    -o "$out" "$here/harness.c" $keep "$@"

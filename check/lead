@@ -1,0 +1,8 @@
+#!/bin/sh
+# check/lead DIR CMD ...: CMD, with all it starts, in the group
+# DIR, first within the check's own unit (the share's lead());
+# as it is, where DIR cannot be joined. check/runner.py starts the
+# subject its end waits for so.
+{ echo $$ > "$1/cgroup.procs"; } 2>/dev/null
+shift
+exec "$@"

@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""check/replay/replay: a kept session (check/replay/keep.c) played again,
+headless, by a game's harness (check/harness/harness.c), on the code as it
+is now: whether it plays as it was played.
+
+    replay list [TOP]                               the sessions, newest first
+    replay check SESSION --harness H [-d DATA]      play it; say where it first
+                                                    differs, and every run of
+                                                    ticks that does; 1 if any
+    replay show SESSION TICK --harness H [-d DATA] [-o DIR]
+                                                    the picture at TICK, as
+                                                    played now (DIR/frame-NNNNN.png)
+
+SESSION is a session's directory, or any unique part of its name under
+TOP: $FLOP_SESSIONS, else ~/.local/share/GAME_ID/sessions (the game's
+manifest names GAME_ID). A hash kept as 0 is one not known (a dev build's
+sound, check/replay/dev.c), and is not compared. Standard library only."""
+
+import argparse
+import os
+import struct
+import subprocess
+import sys
+
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.dont_write_bytecode = True
+import flopgame  # noqa: E402  check/flopgame.py
+
+WHAT = ("picture", "sound", "state")
+
+
+def top():
+    return os.environ.get("FLOP_SESSIONS") or os.path.join(
+        os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"),
+        flopgame.define("ID") or "floplib", "sessions")
+
+
+def sessions(where):
+    try:
+        names = [n for n in os.listdir(where) if os.path.isfile(os.path.join(where, n, "session.txt"))]
+    except OSError:
+        return []
+    return sorted(names, key=lambda n: os.path.getmtime(os.path.join(where, n, "session.txt")), reverse=True)
+
+
+def find(ref):
+    if os.path.isfile(os.path.join(ref, "session.txt")):
+        return ref
+    where = top()
+    hits = [n for n in sessions(where) if ref in n]
+    if len(hits) != 1:
+        sys.exit(f"replay: {'no' if not hits else len(hits)} session{'s' if len(hits) > 1 else ''} "
+                 f"named {ref!r} under {where}")
+    return os.path.join(where, hits[0])
+
+
+def kept(session):
+    """[(picture, sound, state)] a tick, as it was played."""
+    with open(os.path.join(session, "hashes.bin"), "rb") as f:
+        raw = f.read()
+    return [struct.unpack_from("<III", raw, i) for i in range(0, len(raw) - 11, 12)]
+
+
+def play(session, harness, data, ticks, extra=()):
+    """[(picture, sound, state)] a tick, played now."""
+    argv = [harness, "-p", os.path.join(session, "session.txt"), "-n", str(ticks), *extra]
+    if data:
+        argv[1:1] = ["-d", data]
+    out = subprocess.run(argv, capture_output=True, text=True)
+    if out.returncode:
+        sys.exit(f"replay: the harness failed: {out.stderr.strip() or out.stdout.strip()[-300:]}")
+    now = []
+    for line in out.stdout.splitlines():
+        w = line.split()
+        if len(w) == 4 and w[0].isdigit():
+            now.append(tuple(int(x, 16) for x in w[1:]))
+    return now
+
+
+def check(a):
+    session = find(a.session)
+    then = kept(session)
+    if not then:
+        sys.exit(f"replay: {session} kept no tick")
+    now = play(session, a.harness, a.data, len(then))
+    runs, start = [], None
+    for t, was in enumerate(then):
+        got = now[t] if t < len(now) else None
+        same = got is not None and all(w == 0 or w == g for w, g in zip(was, got))
+        if not same and start is None:
+            start = t
+        if same and start is not None:
+            runs.append((start, t - 1))
+            start = None
+    if start is not None:
+        runs.append((start, len(then) - 1))
+    name = os.path.basename(os.path.normpath(session))
+    if not runs:
+        print(f"ok   {name}: {len(then)} ticks play as they were played")
+        return 0
+    t = runs[0][0]
+    got = now[t] if t < len(now) else None
+    which = "the run ended" if got is None else ", ".join(
+        f"{w} {g:08x} not {x:08x}" for w, x, g in zip(WHAT, then[t], got) if x and x != g)
+    print(f"FAIL {name}: tick {t} differs first: {which}")
+    print("     ticks that differ: " + ", ".join(f"{a_}" if a_ == b else f"{a_} to {b}" for a_, b in runs))
+    return 1
+
+
+def show(a):
+    session = find(a.session)
+    os.makedirs(a.o, exist_ok=True)
+    now = play(session, a.harness, a.data, a.tick + 1, ["-f", str(a.tick), "-o", a.o])
+    then = kept(session)
+    path = os.path.join(a.o, f"frame-{a.tick:05d}.png")
+    same = a.tick < len(then) and a.tick < len(now) and all(
+        w == 0 or w == g for w, g in zip(then[a.tick], now[a.tick]))
+    print(f"{path}: tick {a.tick}, {'as it was played' if same else 'not as it was played'}")
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="replay", description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="verb", required=True)
+    ls = sub.add_parser("list")
+    ls.add_argument("top", nargs="?")
+    for verb in ("check", "show"):
+        p = sub.add_parser(verb)
+        p.add_argument("session")
+        if verb == "show":
+            p.add_argument("tick", type=int)
+            p.add_argument("-o", default=os.path.join("build", "replay"))
+        p.add_argument("--harness", required=True)
+        p.add_argument("-d", dest="data")
+    a = ap.parse_args()
+    if a.verb == "list":
+        where = a.top or top()
+        for n in sessions(where):
+            with open(os.path.join(where, n, "session.txt")) as f:
+                end = [line.split()[1] for line in f if line.startswith("end ")]
+            print(f"{n}  {end[0] + ' ticks' if end else 'not ended'}")
+        return 0
+    return check(a) if a.verb == "check" else show(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
