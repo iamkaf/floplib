@@ -49,6 +49,8 @@ jobs:
           build/image
       - name: The renderer's models
         run: tests/model
+      - name: The view that rolls
+        run: tests/roll
       - run: example/build
       - run: example/check/check
       # The DualSense reports held to ds5-native's Rust crate, at the commit

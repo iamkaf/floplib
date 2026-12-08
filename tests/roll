@@ -1,0 +1,11 @@
+#!/bin/sh
+# tests/roll: the view that rolls (render/view.h, RD_ROLL), by tests/roll.c,
+# built by gcc and by clang with RD_ROLL on, each run. Run from the
+# repository's root; into build/roll/.
+set -eu
+out=build/roll
+mkdir -p "$out"
+for cc in gcc clang; do
+    $cc -O2 -Wall -Wextra -Werror -DRD_ROLL=1 -I tests -I . -o "$out/roll-$cc" tests/roll.c render/view.c base/fix.c -lm
+    "$out/roll-$cc"
+done

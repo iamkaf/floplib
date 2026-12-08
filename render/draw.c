@@ -87,17 +87,19 @@ void tex_view(const struct view *v)
    a slow turn, the ground's pattern slid to and fro under the eye. */
 static void unturn(i64 r, i64 u, i64 a, i64 w[3])
 {
-    i64 h;
-
     if (vw.zoom != 256) {              /* the view narrowed, or widened: its right and up back to the world's */
         r = r * 256 / vw.zoom;
         u = u * 256 / vw.zoom;
     }
-    h = (a * vw.cp22 - u * vw.sp22) / kp;
+#if VW_ROLL
+    vw_back(&vw, r, u, a, w);          /* its rows are of length one */
+#else
+    i64 h = (a * vw.cp22 - u * vw.sp22) / kp;
 
     w[1] = (u * vw.cp22 + a * vw.sp22) / kp;
     w[0] = (r * vw.cy22 + h * vw.sy22) / ky;
     w[2] = (h * vw.cy22 - r * vw.sy22) / ky;
+#endif
 }
 
 void dr_begin(void)
@@ -1159,10 +1161,19 @@ void dr_normal(void)
     len = fx_sqrt((uint64_t)(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]));
     if (len) {
         c[0] = c[0] * 16384 / len, c[1] = c[1] * 16384 / len, c[2] = c[2] * 16384 / len;
+#if VW_ROLL
+        {
+            i64 w[3];
+            (void)h;
+            vw_back(&vw, c[0], c[1], c[2], w);
+            dr_nw[0] = (int32_t)w[0], dr_nw[1] = (int32_t)w[1], dr_nw[2] = (int32_t)w[2];
+        }
+#else
         h = (c[2] * vw.cp22 - c[1] * vw.sp22) >> 22;   /* vw_cam's own sines, Q22 */
         dr_nw[1] = (int32_t)((c[1] * vw.cp22 + c[2] * vw.sp22) >> 22);
         dr_nw[0] = (int32_t)((c[0] * vw.cy22 + h * vw.sy22) >> 22);
         dr_nw[2] = (int32_t)((h * vw.cy22 - c[0] * vw.sy22) >> 22);
+#endif
     } else
         dr_nw[0] = dr_nw[2] = 0, dr_nw[1] = 16384;
     {                                  /* and where its first corner is, whatever is clipped off it after */
@@ -1409,9 +1420,15 @@ void dr_poly_any(const struct dv *in, int n, int ramp, int cull, int any)
             i64 cr = v[i].c.r, cu = v[i].c.u;
             if (vw.zoom != 256)
                 cr = cr * 256 / vw.zoom, cu = cu * 256 / vw.zoom;
+#if VW_ROLL
+            i64 w[3];
+            vw_back(&vw, cr, cu, v[i].c.a, w);
+            l = dr_lamp(vw.x + (int32_t)w[0], vw.y + (int32_t)w[1], vw.z + (int32_t)w[2], l);
+#else
             i64 h = ((i64)v[i].c.a * vw.cp22 - cu * vw.sp22) >> 22;   /* vw_cam's own sines, Q22 */
             l = dr_lamp(vw.x + (int32_t)((cr * vw.cy22 + h * vw.sy22) >> 22), vw.y + (int32_t)((cu * vw.cp22 + (i64)v[i].c.a * vw.sp22) >> 22),
                         vw.z + (int32_t)((h * vw.cy22 - cr * vw.sy22) >> 22), l);
+#endif
         }
         l -= below;
         /* Half a step up, so that rounding across the face never takes a

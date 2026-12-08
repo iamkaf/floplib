@@ -33,6 +33,10 @@
      The hard finish (look.flat) and the sky's own patterns (place.h's
      arch.dither, sky.bands) are as they were. Default 0: the pattern, and
      the code compiled as it was.
+   - RD_ROLL: 1 for a view that rolls (view.h): an eye that faces any
+     way, upside down included. It changes struct view, so it is defined
+     where every file sees it before view.h, the game's manifest, not
+     here. Default 0: the view never rolls, compiled as it was.
    - RD_HEARING and RD_HEAR_SIDE(w, n): while RD_HEARING, each face
      dr_poly is given, its n corners back in the world (int32_t [n][3],
      Q12 m), for a check of what stands where. Default none.
@@ -83,6 +87,12 @@
 #endif
 #ifndef RD_PLAIN
 #define RD_PLAIN 0
+#endif
+#ifndef RD_ROLL
+#define RD_ROLL 0
+#endif
+#if defined VIEW_H && VW_ROLL != RD_ROLL
+#error "RD_ROLL is defined after view.h was read: define it in the game's manifest"
 #endif
 #ifndef RD_CLEAN
 #define RD_CLEAN 0

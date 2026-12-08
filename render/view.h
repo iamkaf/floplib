@@ -39,12 +39,32 @@
      picture is that much enlarged about its middle (a gun aimed). vw_set makes it 256, none; only
      the picture's view is given more, never a view the game decides by.
      It costs vw_cam nothing: its right and up turn by sines already
-     scaled. */
+     scaled.
+   - A view that rolls (game.h's RD_ROLL, which a game defines where
+     every file sees it before this header: its manifest): the eye may
+     face any way, upside down included, and vw_cam turns by a matrix,
+     its rows the eye's right, up and ahead as world vectors, Q22.
+     vw_set_axes sets it from those three (any length near one, Q30;
+     made square to one another and to length one here); vw_set_fine
+     sets it from a heading and a pitch as ever. vw_ray, vw_rays and
+     what turns a point back (draw.c's texture, its lamp) turn by the
+     same rows, backwards. The heading and pitch fields are the ahead
+     row's, for what reads them; the sky's bands (sky.c) and the
+     terrain's hiding of ground behind ground (terrain.c) hold only for
+     a level eye (vw_level), so a game that rolls draws its own sky, and
+     the terrain hides nothing while the eye leans. Without RD_ROLL
+     none of it is compiled: the view is as it was, byte for byte. */
 
 #ifndef VIEW_H
 #define VIEW_H
 
 #include "../base/fix.h"
+
+#if defined RD_ROLL && RD_ROLL
+#define VW_ROLL 1
+#else
+#define VW_ROLL 0
+#endif
 
 #define VW_F    320                    /* focal length, pixels: FR_W / 2 */
 #define VW_NEAR (FX_M / 10)            /* 10 cm */
@@ -58,6 +78,10 @@ struct view {
     int32_t sy22, cy22, sp22, cp22;    /* the same in Q22, which vw_cam turns by: in Q14, rounded afresh every frame
                                           of a slow turn, they carried edges over pixels' centres and back */
     int32_t rcy, rsy, ucp, usp;        /* cy22, sy22, cp22, sp22 times zoom: vw_cam's right and up, Q22 */
+#if VW_ROLL
+    int32_t m[3][3];                   /* the eye's right, up and ahead, world vectors, Q22, square and of length one */
+    int32_t mz[2][3];                  /* right and up times zoom: what vw_cam turns by */
+#endif
 };
 
 struct cam { int32_t r, u, a; };       /* a point in the eye's frame, Q12 metres */
@@ -68,12 +92,39 @@ struct dir { int32_t x, y, z; };       /* a direction in the world */
 void       vw_set(struct view *v, int32_t x, int32_t y, int32_t z, uint32_t yaw, int32_t pitch);
 void       vw_set_fine(struct view *v, int32_t x, int32_t y, int32_t z, uint32_t yaw8, int32_t pitch8);   /* angles in 1/256 of a unit */
 void       vw_zoom(struct view *v, int32_t zoom);
-/* Turn by the heading about y, then by the pitch about the right axis.
-   Inline: it is asked of every corner drawn, a quarter of a million a
-   tick in a city's street, and its call was a third of its cost. */
+#if VW_ROLL
+/* The eye at (x, y, z) facing any way: its right, up and ahead, world
+   vectors of length near one, Q30. Ahead is kept; up is made square to it
+   and right to both. */
+void       vw_set_axes(struct view *v, int32_t x, int32_t y, int32_t z, const int32_t right[3], const int32_t up[3],
+                       const int32_t ahead[3]);
+/* Whether the eye is level: its right lies flat and its up points up. */
+static inline int vw_level(const struct view *v) { return v->m[0][1] == 0 && v->m[1][1] > 0; }
+/* A point in the eye's frame (r, u, a) back into the world, less the eye:
+   the rows turned backwards. r and u without the zoom. */
+static inline void vw_back(const struct view *v, i64 r, i64 u, i64 a, i64 w[3])
+{
+    for (int k = 0; k < 3; k++)
+        w[k] = (r * v->m[0][k] + u * v->m[1][k] + a * v->m[2][k]) >> 22;
+}
+#else
+static inline int vw_level(const struct view *v) { (void)v; return 1; }
+#endif
+/* Turn by the heading about y, then by the pitch about the right axis
+   (or, rolling, by the rows). Inline: it is asked of every corner drawn,
+   a quarter of a million a tick in a city's street, and its call was a
+   third of its cost. */
 static inline __attribute__((always_inline)) struct cam vw_cam(const struct view *v, int32_t x, int32_t y, int32_t z)
 {
     i64 dx = x - v->x, dy = y - v->y, dz = z - v->z;
+#if VW_ROLL
+    struct cam c;
+
+    c.r = (int32_t)((dx * v->mz[0][0] + dy * v->mz[0][1] + dz * v->mz[0][2]) >> 22);
+    c.u = (int32_t)((dx * v->mz[1][0] + dy * v->mz[1][1] + dz * v->mz[1][2]) >> 22);
+    c.a = (int32_t)((dx * v->m[2][0] + dy * v->m[2][1] + dz * v->m[2][2]) >> 22);
+    return c;
+#else
     i64 h = (dx * v->sy22 + dz * v->cy22) >> 22;    /* ahead, along the ground */
     struct cam c;
 
@@ -81,6 +132,7 @@ static inline __attribute__((always_inline)) struct cam vw_cam(const struct view
     c.u = (int32_t)((dy * v->ucp - h * v->usp) >> 22);
     c.a = (int32_t)((dy * v->sp22 + h * v->cp22) >> 22);
     return c;
+#endif
 }
 struct dir vw_ray(const struct view *v, int col, int row);
 void       vw_rays(const struct view *v, struct vw_rays *r);

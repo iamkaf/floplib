@@ -238,12 +238,15 @@ static void land(struct cam c, int32_t *x, int32_t *y)
 
 /* Whether a projection from column x0 to x1 and down from row y0, all Q4
    pixels, is ground already. */
+static int level_eye;                  /* the eye is level (view.h's vw_level): ground hides ground below it */
 static int hidden(int32_t x0, int32_t x1, int32_t y0)
 {
     int32_t k;
 
     if (x1 < 0 || x0 >= FR_W * 16)
         return 1;
+    if (VW_ROLL && !level_eye)
+        return 0;
     x0 = x0 < 0 ? 0 : x0 >> 7;
     x1 = x1 >= FR_W * 16 ? FR_W / 8 - 1 : x1 >> 7;
     for (k = x0; k <= x1; k++)
@@ -572,6 +575,7 @@ void terrain_draw(const struct view *v)
     int level, i, r, bx, bz;
     int32_t keep = dr_s;               /* the finish's sun part of what is drawn after (draw.h) */
 
+    level_eye = vw_level(v);
     under = terrain_under;             /* for this frame alone */
     terrain_under = 0;
     for (i = 0; i < 4; i++)
