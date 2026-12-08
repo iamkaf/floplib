@@ -30,7 +30,8 @@ const struct rd_place *place = &pl;
 int sh_on;
 void sh_dir(int32_t d[3]) { d[0] = 0, d[1] = 16384, d[2] = 0; }
 void sh_dark(uint32_t *g) { (void)g; }
-void cs_fill(int32_t (*w)[3], int n) { (void)w, (void)n; }
+static int cast_n;
+void cs_fill(int32_t (*w)[3], int n) { (void)w, (void)n, cast_n++; }
 
 static uint32_t px[FR_W * FR_H], first[FR_W * FR_H];
 static uint8_t blob[1 << 20];
@@ -295,6 +296,47 @@ int main(int argc, char **argv)
     /* the wheel alone */
     if (draw(wheel, 0x4000, 0) <= 0 || covered() < 50)
         fail("the wheel drew nothing");
+
+    /* far: narrower than md_far pixels, not drawn; wider, drawn as before */
+    {
+        struct view vw;
+        int32_t b[3][3] = { { 16384, 0, 0 }, { 0, 16384, 0 }, { 0, 0, 16384 } };
+        int32_t w = (int32_t)((int64_t)2 * md[body].radius * VW_F / (6 * FX_M));
+        vw_set(&vw, 0, FX_M, 0, 0, 0);
+        md_far = w + 2;
+        fr_clear(), dr_begin();
+        if (md_draw(body, &vw, 0, 0, 6 * FX_M, (const int32_t (*)[3])b, 16, 0))
+            fail("narrower than md_far, it was drawn");
+        md_far = w - 2;
+        fr_clear(), dr_begin();
+        if (md_draw(body, &vw, 0, 0, 6 * FX_M, (const int32_t (*)[3])b, 16, 0) <= 0)
+            fail("wider than md_far, it was not drawn");
+        md_far = 0;
+
+        /* cast to the sun: some triangles, fewer than all of them */
+        int every, lit;
+        cast_n = 0;
+        md_cast(body, 0, 0, 6 * FX_M, (const int32_t (*)[3])b, 16, 0);
+        every = cast_n;
+        md_cast_sun = 1, cast_n = 0;
+        md_cast(body, 0, 0, 6 * FX_M, (const int32_t (*)[3])b, 16, 0);
+        lit = cast_n, md_cast_sun = 0;
+#if MD_POSED
+        {   /* posed at rest, the same triangles to the sun */
+            static struct flm_trs pose[256];
+            static int32_t world[256][12];
+            flm_rest(&md[body].m, pose);
+            flm_world(&md[body].m, pose, world);
+            md_cast_sun = 1, cast_n = 0;
+            md_cast_posed(body, 0, 0, 6 * FX_M, (const int32_t (*)[3])b, 16, 0, (const int32_t (*)[12])world, 0);
+            md_cast_sun = 0;
+            if (cast_n != lit)
+                fail("posed at rest, cast to the sun, not the triangles cast at rest");
+        }
+#endif
+        if (every != md[body].nt || lit <= 0 || lit >= every)
+            fail("cast to the sun, not fewer triangles than all of them");
+    }
 
     if (fails)
         printf("model: %d failed, hash %08x\n", fails, seen);

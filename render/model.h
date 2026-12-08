@@ -49,6 +49,18 @@
    byte a node, non-zero for each not drawn, or 0 for none. Without
    MD_POSED, model.c is compiled as it was.
 
+   Far and simpler: a game that draws many models, many of them far off,
+   sets md_far to a width in pixels, and a model whose reach (its radius
+   round its origin, scaled) is narrower than that across on the picture
+   is not drawn: md_draw and md_draw_posed return 0 for it before placing
+   a vertex. A game that casts its moving models' shadows (md_cast) sets
+   md_cast_sun, and only the triangles that face the sun are handed to the
+   mask, with every double-sided one: a closed body's faces toward the sun
+   cover all of it as the sun sees it, so the shadow is the same for about
+   half the work, but an open one-sided surface turned from the sun casts
+   nothing. Both are 0 at first: every model drawn however small, every
+   triangle cast.
+
    The limits are a game's to raise, by defining them before this header
    is first included (its render-game.h): MD_MODELS, MD_VERTS, MD_TRIS,
    MD_IMAGES, MD_TEX, MD_TEXELS, MD_PIXELS, MD_PIECES and, posed,
@@ -86,6 +98,8 @@ extern const char *md_paint_name;      /* the material a paint moves, or 0: read
 extern int md_paint;                   /* eighths of the atlas that material's u moves by, at md_draw */
 extern const uint32_t *md_glow_rgb;    /* the colours that give light, 0x00RRGGBB as the images have them: read at md_load */
 extern int md_glow_n;                  /* how many */
+extern int md_far;                     /* pixels: a model narrower on the picture is not drawn; 0 draws every one */
+extern int md_cast_sun;                /* 1: md_cast hands the mask only what faces the sun, and what is double-sided */
 /* The place's light, 0x00RRGGBB (0xffffff: the colours as they are), and
    the ramp what gives light is drawn on, or -1 to draw it as the rest. */
 void md_light(uint32_t rgb, int ramp);

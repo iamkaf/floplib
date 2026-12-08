@@ -3,6 +3,7 @@
 #include "model.h"
 #include "draw.h"
 #include "cast.h"
+#include "shadow.h"
 
 #ifndef MD_VERTS
 #define MD_VERTS  16384
@@ -35,6 +36,7 @@ const char *md_paint_name;
 int md_paint;
 const uint32_t *md_glow_rgb;
 int md_glow_n;
+int md_far, md_cast_sun;
 static int glow_ramp = -1;             /* md_light's */
 
 static int32_t mv[MD_VERTS][3];        /* Q12 m, the renderer's frame */
@@ -455,6 +457,27 @@ int md_load(const uint8_t *p, uint32_t size)
 /* Model k's vertices in the world. */
 static int32_t wp[MD_VERTS][3];
 
+/* Narrower than md_far pixels on the picture, at (x, y, z): not drawn. */
+static int far_off(const struct md_model *o, const struct view *v, int32_t x, int32_t y, int32_t z, int32_t scale)
+{
+    struct cam c;
+    int32_t r;
+
+    if (!md_far)
+        return 0;
+    c = vw_cam(v, x, y, z);
+    r = (int32_t)((i64)o->radius * scale / 16);
+    return c.a > r && (i64)2 * r * VW_F < (i64)md_far * c.a;
+}
+
+/* With md_cast_sun, a one-sided triangle whose normal n (the world's, any length) turns from the sun is not cast. */
+static int32_t sun[3];
+
+static int unlit(const struct tri *q, const i64 *n)
+{
+    return md_cast_sun && !q->two && n[0] * sun[0] + n[1] * sun[1] + n[2] * sun[2] <= 0;
+}
+
 static void place_at(const struct md_model *o, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3],
                      int32_t scale, int mirror)
 {
@@ -477,7 +500,7 @@ int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const 
     const struct md_model *o;
     int i, j, drawn = 0;
 
-    if (k < 0 || k >= md_n)
+    if (k < 0 || k >= md_n || far_off(md + k, v, x, y, z, scale))
         return 0;
     o = md + k;
     place_at(o, x, y, z, basis, scale, mirror);
@@ -533,9 +556,19 @@ void md_cast(int k, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3], 
         return;
     o = md + k;
     place_at(o, x, y, z, basis, scale, mirror);
+    if (md_cast_sun)
+        sh_dir(sun);
     for (i = 0; i < o->nt; i++) {
         const struct tri *q = mt + o->t0 + i;
         int32_t w[3][3];
+        if (md_cast_sun) {
+            i64 n[3];
+            int32_t nx = mirror ? -q->n[0] : q->n[0];
+            for (j = 0; j < 3; j++)
+                n[j] = (i64)nx * basis[j][0] + (i64)q->n[1] * basis[j][1] + (i64)q->n[2] * basis[j][2];
+            if (unlit(q, n))
+                continue;
+        }
         for (j = 0; j < 3; j++)
             w[j][0] = wp[q->v[j]][0], w[j][1] = wp[q->v[j]][1], w[j][2] = wp[q->v[j]][2];
         cs_fill(w, 3);
@@ -598,7 +631,7 @@ int md_draw_posed(int k, const struct view *v, int32_t x, int32_t y, int32_t z, 
     const struct md_model *o;
     int i, j, drawn = 0;
 
-    if (k < 0 || k >= md_n || md[k].m.nodes > 256)
+    if (k < 0 || k >= md_n || md[k].m.nodes > 256 || far_off(md + k, v, x, y, z, scale))
         return 0;
     o = md + k;
     moves(o, world);
@@ -663,11 +696,23 @@ void md_cast_posed(int k, int32_t x, int32_t y, int32_t z, const int32_t basis[3
     o = md + k;
     moves(o, world);
     place_posed(o, x, y, z, basis, scale, mirror);
+    if (md_cast_sun)
+        sh_dir(sun);
     for (i = 0; i < o->nt; i++) {
         const struct tri *q = mt + o->t0 + i;
         int32_t w[3][3];
         if (hide && hide[tnode[o->t0 + i]])
             continue;
+        if (md_cast_sun) {
+            i64 t[3], n[3];
+            turn(tnode[o->t0 + i], q->n[0], q->n[1], q->n[2], t);
+            if (mirror)
+                t[0] = -t[0];
+            for (j = 0; j < 3; j++)
+                n[j] = t[0] * basis[j][0] + t[1] * basis[j][1] + t[2] * basis[j][2];
+            if (unlit(q, n))
+                continue;
+        }
         for (j = 0; j < 3; j++)
             w[j][0] = wp[q->v[j]][0], w[j][1] = wp[q->v[j]][1], w[j][2] = wp[q->v[j]][2];
         cs_fill(w, 3);
