@@ -36,6 +36,7 @@ const char *md_paint_name;
 int md_paint;
 const uint32_t *md_glow_rgb;
 int md_glow_n;
+int md_glow_emissive;
 int md_far, md_cast_sun;
 static int glow_ramp = -1;             /* md_light's */
 
@@ -48,7 +49,7 @@ static struct tri {
     int16_t n[3];                      /* its outward normal, Q14 */
     uint16_t img;                      /* its material's image */
     uint8_t two;                       /* drawn from both sides */
-    uint8_t glow;                      /* it gives light (md_glow_rgb, FLM_UNLIT) */
+    uint8_t glow;                      /* it gives light (md_glow_rgb, FLM_UNLIT, md_glow_emissive) */
 } mt[MD_TRIS];
 static int nt;
 
@@ -58,6 +59,7 @@ static uint32_t img_pal[MD_IMAGES][256];
 static uint32_t img_own[MD_IMAGES][256];   /* the colours as loaded, before md_light's */
 static uint16_t img_n[MD_IMAGES];      /* how many */
 static uint8_t img_paint[MD_IMAGES];   /* the paint's material: its u moves by md_paint */
+static uint8_t img_glow[MD_IMAGES];    /* its material gives light, every colour of it (md_glow_emissive) */
 static int nimg;
 /* the textures, each once, as palette indices, and their colours */
 static struct texture { char name[32]; int w, h, n; uint32_t pal[256]; const uint8_t *px; } txs[MD_TEX];
@@ -201,6 +203,7 @@ static int image(const struct flm *m, int i)
     o->hlog = (uint8_t)(t < 0 ? 0 : lg2(txs[t].h));
     o->cutoff = ma.alpha == FLM_OPAQUE ? 0 : ma.alpha == FLM_MASK ? (ma.cutoff ? ma.cutoff : 1) : 128;
     img_paint[nimg] = md_paint_name && ma.name && same(ma.name, md_paint_name);
+    img_glow[nimg] = (uint8_t)(md_glow_emissive && (ma.emissive[0] | ma.emissive[1] | ma.emissive[2]));
     return nimg++;
 }
 
@@ -289,7 +292,7 @@ void md_light(uint32_t rgb, int ramp)
     for (i = 0; i < nimg; i++)
         for (c = 0; c < img_n[i]; c++) {
             uint32_t p = img_own[i][c];
-            img_pal[i][c] = glow_colour(p) ? p
+            img_pal[i][c] = img_glow[i] || glow_colour(p) ? p
                 : (p & 0xff000000u) | ((p >> 16 & 255) * r / 255) << 16 | ((p >> 8 & 255) * g / 255) << 8 | (p & 255) * b / 255;
         }
 }
@@ -396,7 +399,8 @@ static int bake(struct md_model *o)
                     q->n[j] = (int16_t)(n[j] * 16384 / len);
                 q->img = (uint16_t)mat_img[part.material];
                 q->two = (mat.flags & FLM_DOUBLE_SIDED) && mat.alpha != FLM_OPAQUE;
-                q->glow = (mat.flags & FLM_UNLIT) || glows(q->img, base + (int)t[0], base + (int)t[1], base + (int)t[2]);
+                q->glow = (mat.flags & FLM_UNLIT) || img_glow[q->img]
+                       || glows(q->img, base + (int)t[0], base + (int)t[1], base + (int)t[2]);
 #if MD_POSED
                 tnode[nt] = (uint16_t)i;
 #endif

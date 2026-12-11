@@ -37,8 +37,12 @@
    light are drawn on that ramp at its full level, which the game's place
    names as giving light (place.h's glow): unshaded, fogged half, casting
    no light's share, so that they read at night. md_load starts each
-   model in its own colours, nothing drawn so. A game that sets none of
-   this draws as before.
+   model in its own colours, nothing drawn so. A game whose models say
+   what gives light by their materials (glTF's emissive colour, which a
+   lamp's shade or a neon strip carries) sets md_glow_emissive before
+   md_load: then every triangle of a material with an emissive colour
+   gives light, whatever its texels. A game that sets none of this draws
+   as before.
 
    Posed: a game whose models are rigid parts on hinges, played from
    clips (model/clip.h), defines MD_POSED 1 in its render-game.h, and
@@ -98,6 +102,7 @@ extern const char *md_paint_name;      /* the material a paint moves, or 0: read
 extern int md_paint;                   /* eighths of the atlas that material's u moves by, at md_draw */
 extern const uint32_t *md_glow_rgb;    /* the colours that give light, 0x00RRGGBB as the images have them: read at md_load */
 extern int md_glow_n;                  /* how many */
+extern int md_glow_emissive;           /* 1: a material with an emissive colour gives light: read at md_load */
 extern int md_far;                     /* pixels: a model narrower on the picture is not drawn; 0 draws every one */
 extern int md_cast_sun;                /* 1: md_cast hands the mask only what faces the sun, and what is double-sided */
 /* The place's light, 0x00RRGGBB (0xffffff: the colours as they are), and

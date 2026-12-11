@@ -5,7 +5,9 @@
    materials' colours; mirrored, it covers the picture mirrored; a paint
    moves only the paint's material; the place's light dims every colour
    but those that give light, and white leaves the picture as it was;
-   what gives light, with its ramp set, is drawn at its full colour; and it prints a hash of the pictures, which the same
+   what gives light, with its ramp set, is drawn at its full colour; a
+   material with an emissive colour gives light only when the game says
+   so (md_glow_emissive), the car's lamps and nothing else; and it prints a hash of the pictures, which the same
    test built by gcc and by clang must print alike. Built with -DMD_POSED=1
    it holds posed drawing too: at the rest pose it is the picture drawn at
    rest, every node hidden it draws nothing, and every node moved a metre
@@ -13,7 +15,7 @@
 
      cc -O2 -I tests -I . -o model tests/model.c render/model.c render/draw.c render/frame.c \
         render/view.c render/tex.c base/fix.c model/flm.c -lm
-     model ATLAS.flm BODY.flm WHEEL.flm      (tools/glb -t ATLAS each .glb, CONTRIBUTING.md)
+     model ATLAS.flm BODY.flm WHEEL.flm CAR.flm      (tools/glb -t ATLAS each .glb, CONTRIBUTING.md)
 
    It prints what fails, and "model: all held" with the hash. */
 
@@ -57,23 +59,23 @@ static uint32_t take(const char *path, uint8_t *to, uint32_t room)
 
 static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8), p[2] = (uint8_t)(v >> 16), p[3] = (uint8_t)(v >> 24); }
 
-/* the blob: the atlas, "body", "wheel" */
+/* the blob: the atlas, "body", "wheel", "car" */
 static uint32_t make(char **paths)
 {
-    static uint8_t file[3][1 << 18];
-    static const char *const names[3] = { "atlas", "body", "wheel" };
-    uint32_t size[3], n = 4, k;
+    static uint8_t file[4][1 << 18];
+    static const char *const names[4] = { "atlas", "body", "wheel", "car" };
+    uint32_t size[4], n = 4, k;
 
-    for (k = 0; k < 3; k++)
+    for (k = 0; k < 4; k++)
         size[k] = take(paths[k], file[k], sizeof file[k]);
-    put32(blob, 3);
-    for (k = 0; k < 3; k++) {
+    put32(blob, 4);
+    for (k = 0; k < 4; k++) {
         put32(blob + n, size[k]);
         n += 4;
         memcpy(blob + n, names[k], strlen(names[k]) + 1);
         n += (uint32_t)strlen(names[k]) + 1;
     }
-    for (k = 0; k < 3; k++)
+    for (k = 0; k < 4; k++)
         memcpy(blob + n, file[k], size[k]), n += size[k];
     return n;
 }
@@ -112,8 +114,8 @@ int main(int argc, char **argv)
     uint32_t n;
     int body = 0, wheel = 1, k, near = 0, all = 0, differ = 0;
 
-    if (argc != 4) {
-        fprintf(stderr, "usage: model ATLAS.flm BODY.flm WHEEL.flm\n");
+    if (argc != 5) {
+        fprintf(stderr, "usage: model ATLAS.flm BODY.flm WHEEL.flm CAR.flm\n");
         return 2;
     }
     for (k = 0; k < FR_RAMPS; k++)
@@ -122,8 +124,8 @@ int main(int argc, char **argv)
     fr_look(&pl.look);
     n = make(argv + 1);
 
-    if (md_load(blob, n) || md_n != 2)
-        fail("the blob did not load as two models");
+    if (md_load(blob, n) || md_n != 3)
+        fail("the blob did not load as three models");
     if ((body = md_find("body")) != 0 || (wheel = md_find("wheel")) != 1 || md_find("roof") != -1)
         fail("not found by name");
     if (md_socket(body, "socket_wheel_FL", &t) || md_socket(body, "socket_nothing", &t) != -1)
@@ -247,6 +249,40 @@ int main(int argc, char **argv)
                 fail("what gives light was not drawn at its full colour");
         }
         pl.glow = 0, md_glow_rgb = 0, md_glow_n = 0;
+        if (md_load(blob, n))
+            fail("the blob did not load again");
+    }
+
+    /* what gives light by its material: the car's head and tail lamps are emissive, its paint, glass, tyres and
+       rims not. Unasked, nothing of it is drawn on the ramp that gives light; asked, the lamps are, at their full
+       colour, and only they: the rest is dimmed as before. */
+    {
+        int car = md_find("car"), ramp = 3, lit[2] = { 0, 0 }, i;
+        static uint32_t dim[FR_W * FR_H];
+        for (i = 0; i < 2; i++) {
+            md_glow_emissive = i;
+            if (md_load(blob, n))
+                fail("the blob did not load, asked for emissive light");
+            pl.glow = 1 << ramp;
+            md_light(0x404040, ramp);
+            draw(car, 0, 0);           /* from behind: the tail lamps */
+            draw(car, 0x8000, 0);      /* from in front: the head lamps */
+            for (k = 0; k < FR_W * FR_H; k++)
+                lit[i] += fr_z[k] && (fr_g[k] & 15) == (uint32_t)ramp;
+            if (!i)
+                memcpy(dim, px, sizeof px);
+        }
+        if (lit[0])
+            fail("an emissive material gave light though the game did not ask");
+        if (!lit[1])
+            fail("asked, the car's emissive lamps did not give light");
+        for (k = 0; k < FR_W * FR_H; k++)
+            if (fr_z[k] && (fr_g[k] & 15) != (uint32_t)ramp && px[k] != dim[k]) {
+                fail("asked, a material with no emissive colour changed");
+                break;
+            }
+        pl.glow = 0, md_glow_emissive = 0;
+        md_light(0xffffff, -1);
         if (md_load(blob, n))
             fail("the blob did not load again");
     }
