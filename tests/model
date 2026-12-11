@@ -14,11 +14,12 @@ rm -f "$out/atlas.flm"
 "$out/glb" -q -t "$out/atlas.flm" tests/models/car.glb "$out/car.flm"
 for posed in 0 1; do
     for cc in gcc clang; do
-        $cc -O2 -Wall -Wextra -Werror -DMD_POSED=$posed -I tests -I . -o "$out/model-$cc" tests/model.c render/model.c \
+        $cc -O2 -Wall -Wextra -Werror -DMD_POSED=$posed -I tests -I . -o "$out/model-$cc" tests/model.c \
             render/draw.c render/frame.c render/view.c render/tex.c base/fix.c model/flm.c -lm
         $cc -std=c11 -Os -ffreestanding -fno-builtin -Wall -Wextra -Werror -DMD_POSED=$posed -I tests -I . \
             -c render/model.c -o "$out/model-$cc.o"
-        "$out/model-$cc" "$out/atlas.flm" "$out/body.flm" "$out/wheel.flm" "$out/car.flm" | tee "$out/$cc.txt"
+        "$out/model-$cc" "$out/atlas.flm" "$out/body.flm" "$out/wheel.flm" "$out/car.flm" > "$out/$cc.txt" || { cat "$out/$cc.txt"; exit 1; }
+        cat "$out/$cc.txt"
     done
     cmp -s "$out/gcc.txt" "$out/clang.txt" || { echo "tests/model: gcc's and clang's pictures differ" >&2; exit 1; }
 done

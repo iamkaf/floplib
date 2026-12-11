@@ -197,6 +197,10 @@ static int image(const struct flm *m, int i)
         uint32_t p = t < 0 ? 0xffffffffu : txs[t].pal[c];
         uint32_t r = (p >> 16 & 255) * ma.base[0] / 255, g = (p >> 8 & 255) * ma.base[1] / 255;
         uint32_t b = (p & 255) * ma.base[2] / 255, a = (p >> 24) * ma.base[3] / 255;
+        /* Opaque materials ignore alpha, including when colours are
+           averaged for mips or compared to share them with another image. */
+        if (ma.alpha == FLM_OPAQUE)
+            a = 255;
         pal[c] = a << 24 | r << 16 | g << 8 | b;
     }
     for (c = 0; c < n; c++)
@@ -204,6 +208,7 @@ static int image(const struct flm *m, int i)
     img_n[nimg] = (uint16_t)n;
     o->px = t < 0 ? &one : txs[t].px;
     o->pal = pal;
+    o->mips = 0, o->mip = 0;
     o->wlog = (uint8_t)(t < 0 ? 0 : lg2(txs[t].w));
     o->hlog = (uint8_t)(t < 0 ? 0 : lg2(txs[t].h));
     o->cutoff = ma.alpha == FLM_OPAQUE ? 0 : ma.alpha == FLM_MASK ? (ma.cutoff ? ma.cutoff : 1) : 128;
@@ -484,7 +489,7 @@ static int bake(struct md_model *o)
                     }
                     e = (int32_t)(((i64)(u1 - u0) << img[q->img].wlog) >> 16);
                     j = (int32_t)(((i64)(v1 - v0) << img[q->img].hlog) >> 16);
-                    e = j > e ? j : e;
+                    e = j < e ? j : e;   /* half the shorter side */
                     while (e >= 4 << lod)
                         lod++;
                     q->lod = (uint8_t)lod;

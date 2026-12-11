@@ -18,7 +18,7 @@
    rest, every node hidden it draws nothing, and every node moved a metre
    to the side moves the picture.
 
-     cc -O2 -I tests -I . -o model tests/model.c render/model.c render/draw.c render/frame.c \
+     cc -O2 -I tests -I . -o model tests/model.c render/draw.c render/frame.c \
         render/view.c render/tex.c base/fix.c model/flm.c -lm
      model ATLAS.flm BODY.flm WHEEL.flm CAR.flm      (tools/glb -t ATLAS each .glb, CONTRIBUTING.md)
 
@@ -30,7 +30,7 @@
 #include "render/draw.h"
 #include "render/frame.h"
 #include "render/place.h"
-#include "render/model.h"
+#include "../render/model.c"  /* check the baked triangles and their images */
 
 struct rd_place pl;
 const struct rd_place *place = &pl;
@@ -139,6 +139,42 @@ int main(int argc, char **argv)
         fail("the front left wheel's socket is not above the ground");
     if (md[body].radius <= 0 || md[body].nt <= 0 || md[wheel].nt <= 0)
         fail("a model with no triangles or no size");
+
+    /* The kit has long narrow patches both ways round. A mip texel
+       must fit twice across each axis, even on the shorter one. */
+    for (int i = 0; i < md[body].nt; i++) {
+        const struct tri *q = mt + md[body].t0 + i;
+        const struct dr_img *im = img + q->img;
+        if (!q->lod)
+            continue;
+        for (int axis = 0; axis < 2; axis++) {
+            int span = 0;
+            for (int j = 0; j < 3; j++) {
+                int a = md[body].v0 + q->v[j], b = md[body].v0 + q->v[(j + 1) % 3];
+                int d = abs(muv[a][axis] - muv[b][axis]);
+                if (d > span)
+                    span = d;
+            }
+            if ((span << (axis ? im->hlog : im->wlog)) < (2 << q->lod) * 65536)
+                fail("mip too wide for the short side of an atlas patch");
+        }
+    }
+
+    /* The card and the paint share the kit atlas. At (22, 2) three
+       texels are grey (51), one clear black. Only the card ignores it. */
+    md_mipmap(1);
+    for (int i = 0; i < md[body].m.materials; i++) {
+        struct flm_material ma;
+        flm_material(&md[body].m, i, &ma);
+        uint32_t want = ma.alpha == FLM_OPAQUE ? 0xff262626u : 0xbf333333u;
+        if (!img[i].mips || img[i].mip[16 + 11] != want)
+            fail("the card and opaque paint did not filter clear black differently");
+    }
+    if (md_load(blob, n))
+        fail("the blob did not reload after making mips");
+    for (int i = 0; i < nimg; i++)
+        if (img[i].mips || img[i].mip)
+            fail("a reloaded image kept its old mips");
 
     /* from the front, turned to the eye */
     if (draw(body, 0x8000, 0) <= 0 || (all = covered()) < 1000)
