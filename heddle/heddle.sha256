@@ -1,11 +1,11 @@
-# Copied from heddle commit a705a8b487f5884630d97f81d1a40f1c2963d93b (MIT, copyright 2026 Kaf; LICENSE beside these): its decoder, which every executable carries, and its packer, Python and C (pack.c; lzma/ is the LZMA SDK 9.20's encoder, public domain, its LICENSE beside it).
-a51b21e495bc1971c36a435efea9d7adf4639c219f673809b5d9a555c6716e09  heddle/heddle.h
+# Copied from heddle commit 2824a34827e30c0194d76b1981d6975956061c4a (MIT, copyright 2026 Kaf; LICENSE beside these): its decoder, which every executable carries, and its packer, Python and C (pack.c; lzma/ is the LZMA SDK 9.20's encoder, public domain, its LICENSE beside it).
+b6f0802fd6b730cbc7e97ff9fcefeb40eea44efeae01616ca0ab5481e19c4d84  heddle/heddle.h
 a48af3e9748353c92d648d4db57a212192ad0aa1fbd6b55c47ff1aea9c90ceac  heddle/unsplit.c
-e50f301bc8fe6cc26c2aa23ab440f814d44041f6a38b463417cc1e05ea8d2577  heddle/unpack.c
-d0fa9b37f174c3f95cd5176876e89bb382850d8c4d5e6d8c498c1a4a29b665f7  heddle/heddle.py
+a1e3a3562df4d4296b05d6377b4915fd00940d7a19bea7204cc65c76ff459bfb  heddle/unpack.c
+6f1134826c4b122e7f17d0017cdaea2aa2502df5e8d806d9418b2fd002e1c826  heddle/heddle.py
 aa72def746015504feb75db9b762534e080ad2e6501dfab48550b10808c6dab1  heddle/opcodes.py
 5840bdaa500b271ed7f6db71a08d7a856f63ef5a1ab8eef65213b639c84d9193  heddle/split.py
-68eddd4aaebb77e495b333d04ee591ebe072f28ef7b6cf0ec1b82b093cff40cb  heddle/pack.c
+8392c604b810cd57656c779e58f09f50d80a2d0558d1068cb7d28085465d34e8  heddle/pack.c
 643a07bed9bac98218e4a4a057c7c6db115c3c640e1cb7312dcdf617c1ca4156  heddle/lzma/Bra86.c
 1865ca3e7e97a695406a602330a5e8feb58c09182f363dbd3d2497b22cac1359  heddle/lzma/Bra.h
 be241b9f8db1e4d5e17a52c4c5036f1a41499e79bb4e7edb6253371ca186341d  heddle/lzma/LICENSE
