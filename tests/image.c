@@ -71,6 +71,25 @@ static struct dv screen(int x, int y, int a)
     return (struct dv){ { (x - FR_W / 2) * (a / VW_F), (FR_H / 2 - y) * (a / VW_F), a }, 255, 0, 0, 0 };
 }
 
+static void depth(void)
+{
+    struct dv slope[] = { screen(80, 100, 409600), screen(560, 100, 424960), screen(80, 260, 409600) };
+    struct dv wall[] = { screen(80, 100, 422400), screen(560, 100, 422400), screen(80, 260, 422400) };
+    int i = 110 * FR_W + 480;
+
+    /* At x = 480.5 the slope's inverse depth is 671088 - 24256 * 400.5 / 480
+       = 650849.4, nearer than the wall's 650752. Rounding the step to -51
+       instead put it behind the wall, at 650662. */
+    for (int order = 0; order < 2; order++) {
+        fr_clear();
+        dr_begin();
+        dr_poly(order ? slope : wall, 3, order ? 1 : 2, 0);
+        dr_poly(order ? wall : slope, 3, order ? 2 : 1, 0);
+        if (fr_z[i] != 650849 || (fr_g[i] & 15) != 1)
+            fail("farther triangle won", 480, 110);
+    }
+}
+
 /* Draw the halves separately so the depth test cannot hide a double hit.
    On the 13 by 300 diagonal, (112.5, 308.5) lies 1/600 pixel inside the
    left triangle. On the square's diagonal every centre is an exact tie. */
@@ -156,9 +175,11 @@ int main(void)
                 fail("the floor's texel not where its depth puts it", x, y);
         }
     }
+    depth();
     edges(13);
     edges(300);
     dr_img = &img;
+    depth();
     edges(13);
     edges(300);
     dr_img = 0;
