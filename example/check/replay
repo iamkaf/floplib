@@ -21,3 +21,12 @@ fi
 grep -q 'tick 100 differs first: picture' "$o/bad.txt" ||
     { echo "FAIL replay: the difference was not told at tick 100: $(cat "$o/bad.txt")"; exit 1; }
 echo "ok   a kept session of 180 ticks plays again as it was played, and one kept otherwise is told at its tick"
+
+# Two identical inputs share a session line. Each script type= still
+# lasts just one tick, so the third tick adds nothing.
+check/harness/build --keep example/manifest.h "$o/typed" example/check/typed.c
+printf '0 type=a\n1 type=a\n' > "$o/type"
+"$o/typed" -n 3 -s "$o/type" -k "$o/repeated" > "$o/typed.txt"
+grep -q '^2 .* 00006161$' "$o/typed.txt" ||
+    { echo "FAIL replay: expected a, a, then no text"; exit 1; }
+check/replay/replay check "$o/repeated" --harness "$o/typed"

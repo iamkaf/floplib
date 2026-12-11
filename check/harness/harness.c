@@ -191,7 +191,8 @@ static struct line *read_script(const char *path, size_t *count)
 }
 
 /* A kept session's frames (check/replay/keep.c's format): a line each
-   "<tick> <456 hex digits>" of the input from that tick on. */
+   "<tick> <456 hex digits>" of the input from that tick on. Unlike a
+   script's type=, typed text holds too: identical ticks share a line. */
 static struct line *read_session(const char *path, size_t *count, uint32_t *ticks)
 {
     FILE *f = fopen(path, "r");
@@ -222,7 +223,6 @@ static struct line *read_session(const char *path, size_t *count, uint32_t *tick
                 die("a damaged frame in the session", path);
             ((unsigned char *)&l.in)[i] = (unsigned char)b;
         }
-        l.typed_once = 1;      /* typed was what that one tick got */
         if (n == cap && !(lines = realloc(lines, (cap = cap * 2 + 16) * sizeof *lines)))
             die("out of memory", 0);
         lines[n++] = l;
