@@ -91,8 +91,23 @@ extern const struct dr_img *dr_img;
    level 0's is. Close, where a texel spans a pixel or more, it is level 0,
    unfiltered, as ever. dr_img_lod caps the level for the polygon being
    drawn, which its caller sets: an atlas's level past a patch's own size
-   mixes its neighbours in. An image without mips draws as it always has. */
+   mixes its neighbours in. An image without mips draws as it always has.
+
+   Seen at a slant (a floor far off), a pixel's step down the image is
+   many times its step across, and a level chosen by the larger smears
+   the image into streaks across the picture. dr_img_aniso, 1 at first
+   (as above), lets an opaque image with mips be drawn from as many as
+   that many texels a pixel, 2 or 4, taken along the longer step and
+   averaged, from the level whose texel is that many times finer: where
+   the longer step is at least twice the shorter, two, and four where it
+   is four times. Close, where a texel spans a pixel or more, it is level
+   0, one texel, as ever. The taps keep to dr_img_box, the polygon's patch
+   of the image (u0, v0, u1, v1, in 1/65536 texel), which its caller sets
+   as it sets dr_img_lod, so an atlas's neighbours stay out; at first it is
+   all of the image. */
 extern int dr_img_lod;
+extern int dr_img_aniso;
+extern uint32_t dr_img_box[4];
 
 /* The faces' word: while dr_nbuf is set, every pixel an image is drawn on
    keeps dr_nrm, which the caller gives each polygon, in dr_nbuf beside its

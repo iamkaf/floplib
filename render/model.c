@@ -572,6 +572,25 @@ static int unlit(const struct tri *q, const i64 *n)
 
 /* md_normals: the face at full light, its share of the sun the most a shadow takes (none if it gives light),
    and its normal n (Q14, the world's), turned to the side seen, in the faces' word (draw.h's dr_nrm) */
+/* the triangle's patch of its image, which a slant's taps keep to (draw.h's dr_img_box): its corners' texture
+   coordinates' box, in 1/65536 texel; all of the image where they go past its edges (a texture that repeats) */
+static void img_box(const struct dv *d, const struct dr_img *im)
+{
+    int32_t lo[2] = { d[0].u, d[0].v }, hi[2] = { d[0].u, d[0].v };
+
+    for (int j = 1; j < 3; j++) {
+        lo[0] = d[j].u < lo[0] ? d[j].u : lo[0], hi[0] = d[j].u > hi[0] ? d[j].u : hi[0];
+        lo[1] = d[j].v < lo[1] ? d[j].v : lo[1], hi[1] = d[j].v > hi[1] ? d[j].v : hi[1];
+    }
+    if (lo[0] < 0 || lo[1] < 0 || hi[0] > 65536 || hi[1] > 65536) {
+        dr_img_box[0] = dr_img_box[1] = 0, dr_img_box[2] = dr_img_box[3] = 0xffffffffu;
+        return;
+    }
+    dr_img_box[0] = (uint32_t)lo[0] << im->wlog, dr_img_box[1] = (uint32_t)lo[1] << im->hlog;
+    dr_img_box[2] = hi[0] > lo[0] ? ((uint32_t)hi[0] << im->wlog) - 1 : dr_img_box[0];
+    dr_img_box[3] = hi[1] > lo[1] ? ((uint32_t)hi[1] << im->hlog) - 1 : dr_img_box[1];
+}
+
 static void lit_after(struct dv *d, const struct tri *q, const i64 *n, i64 seen)
 {
     int32_t k = seen <= 0 ? -1 : 1;
@@ -648,11 +667,13 @@ int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const 
             lit_after(d, q, n, s);
         dr_img = &img[q->img];
         dr_img_lod = q->lod;
+        img_box(d, &img[q->img]);
         dr_poly(d, 3, q->glow && glow_ramp >= 0 ? glow_ramp : 0, 0);
         drawn++;
     }
     dr_img = 0;
     dr_img_lod = 15;
+    dr_img_box[0] = dr_img_box[1] = 0, dr_img_box[2] = dr_img_box[3] = 0xffffffffu;
     if (md_normals)
         dr_s = -1;
     return drawn;
@@ -792,11 +813,13 @@ int md_draw_posed(int k, const struct view *v, int32_t x, int32_t y, int32_t z, 
             lit_after(d, q, n, s);
         dr_img = &img[q->img];
         dr_img_lod = q->lod;
+        img_box(d, &img[q->img]);
         dr_poly(d, 3, q->glow && glow_ramp >= 0 ? glow_ramp : 0, 0);
         drawn++;
     }
     dr_img = 0;
     dr_img_lod = 15;
+    dr_img_box[0] = dr_img_box[1] = 0, dr_img_box[2] = dr_img_box[3] = 0xffffffffu;
     if (md_normals)
         dr_s = -1;
     return drawn;

@@ -12,7 +12,8 @@
    (md_normals), every face is drawn at full level with its normal kept
    per pixel, turned to the eye, and without it none is kept; with mips
    (md_mipmap), the body far off is drawn otherwise, and close, where a
-   texel spans pixels, as it was. Built with -DMD_POSED=1
+   texel spans pixels, as it was; and so, at a slant, with four taps
+   (dr_img_aniso) and without. Built with -DMD_POSED=1
    it holds posed drawing too: at the rest pose it is the picture drawn at
    rest, every node hidden it draws nothing, and every node moved a metre
    to the side moves the picture.
@@ -441,6 +442,42 @@ int main(int argc, char **argv)
             fail("mips, far off: the picture as it was");
         if (!n2 || nearby * 50 > n2)
             fail("mips, close: the picture not as it was");
+    }
+
+    /* at a slant (dr_img_aniso): the body laid nearly flat, far off, is drawn otherwise with four taps than with
+       one; close, where a texel spans pixels, it is as it was */
+    {
+        static uint32_t one[FR_W * FR_H];
+        struct view vw;
+        int32_t b[3][3] = { { 16384, 0, 0 }, { 0, 2845, -16135 }, { 0, 16135, 2845 } };   /* turned 80 degrees about x */
+        int far = 0, nearby = 0, n2 = 0;
+        vw_set(&vw, 0, FX_M, 0, 0, 0);
+        md_mipmap(4);
+        for (int pass = 0; pass < 4; pass++) {   /* far with one tap, far with four, close with one, close with four */
+            int32_t at = pass < 2 ? 12 * FX_M : 2 * FX_M;
+            dr_img_aniso = pass & 1 ? 4 : 1;
+            fr_clear(), dr_begin();
+            md_draw(body, &vw, 0, 0, at, (const int32_t (*)[3])b, 16, 0);
+            fr_finish(px);
+            if (!(pass & 1))
+                memcpy(one, px, sizeof px);
+            else
+                for (k = 0; k < FR_W * FR_H; k++)
+                    if (fr_z[k]) {
+                        n2 += pass == 3;
+                        if (px[k] != one[k])
+                            *(pass == 1 ? &far : &nearby) += 1;
+                    }
+            for (k = 0; k < FR_W * FR_H; k++)
+                seen = (seen ^ (fr_z[k] ? px[k] : 0xff000000u)) * 0x01000193u;
+        }
+        dr_img_aniso = 1;
+        md_mipmap(0);
+        if (!far)
+            fail("at a slant, far off: four taps drew as one");
+        if (!n2 || nearby * 50 > n2)
+            fail("at a slant, close: the picture not as it was");
+        printf("at a slant: %d pixels far off drawn otherwise, %d of %d close\n", far, nearby, n2);
     }
 
     if (fails)
