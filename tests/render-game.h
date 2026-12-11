@@ -8,6 +8,7 @@
 #include "render/place.h"
 
 extern const struct rd_place *place;
+int32_t wd_height(int32_t x, int32_t z);
 enum { RP_CROWN = RP_RING + 1, RP_UNION, RP_CLOTH, RP_COUNT };
 
 #endif

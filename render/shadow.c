@@ -236,6 +236,7 @@ static void shape(const int32_t o[3], const int32_t ax[3], const int32_t az[3], 
         }
 }
 
+#ifdef RD_CARDS
 /* A card, as a slab square to the sun: its picture's silhouette, column
    by column across the rows, in the cell of the rows it stands in. */
 #define SMOOTH (FX_M * 3 / 4)           /* how far a card's outline is smoothed for its shadow, each side */
@@ -299,6 +300,7 @@ static void stamp(const struct card_at *c)
         }
     }
 }
+#endif
 
 /* Making a level, in stages that each frame takes a share of (WORK
    cells): the ground row by row, the buildings one by one, the cards, then
@@ -468,8 +470,10 @@ static int more(i64 budget)
                 job.stage = MK_SWEEP, job.at = 0;
                 break;
             }
+#ifdef RD_CARDS
             if (k < 2)
                 stamp(RD_CARDS + job.at);
+#endif
             work += 16;
             job.at++;
             break;

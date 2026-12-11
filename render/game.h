@@ -121,9 +121,7 @@
 #define RD_SHADOWS_AHEAD() 0
 #endif
 #ifndef RD_CARDS
-#define RD_CARDS ((const struct card_at *)0)
 #define RD_NCARDS 0
-#define RD_CARD_PIC ((const struct card *)0)
 #endif
 #ifndef RD_PAINT0
 #define RD_PAINT0 RP_SKY

@@ -6,6 +6,8 @@ set -eu
 out=build/cast
 mkdir -p "$out"
 for cc in gcc clang; do
+    # A game without cards must also build the world's shadows cleanly.
+    $cc -std=c11 -Os -ffreestanding -Wall -Wextra -Werror -I tests -I . -c render/shadow.c -o "$out/shadow-$cc.o"
     for clean in 0 1; do
         $cc -O2 -Wall -Wextra -Werror -DRD_CLEAN=$clean '-DRD_GROUND(x,z)=((x) * 0 + (z) * 0 - FX_M)' -I tests -I . \
             -o "$out/cast-$cc-$clean" tests/cast.c render/cast.c render/draw.c render/frame.c render/view.c render/tex.c base/fix.c -lm
