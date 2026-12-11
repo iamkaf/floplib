@@ -90,6 +90,31 @@ static void depth(void)
     }
 }
 
+/* Two triangles on exactly the same wall: ahead = 204800 + right / 3.
+   Their rounded projections disagree by one depth unit at (130, 181).
+   A trim drawn first should stay visible in the flat finish. Moving the
+   wall two millimetres forward should hide it. */
+static void coplanar(void)
+{
+    struct dv trim[] = { { .c = { -119700, 0, 164900 } }, { .c = { -45000, 0, 189800 } },
+                         { .c = { -119700, -30000, 164900 } } };
+    struct dv wall[] = { { .c = { -135000, 0, 159800 } }, { .c = { 0, 0, 204800 } },
+                         { .c = { -135000, -30000, 159800 } } };
+    int i = 181 * FR_W + 130;
+
+    fr_clear();
+    dr_begin();
+    dr_poly(trim, 3, 1, 0);
+    dr_poly(wall, 3, 2, 0);
+    if ((fr_g[i] & 15) != 1 || !fr_z[i])
+        fail("coplanar trim lost its colour", 130, 181);
+    for (int k = 0; k < 3; k++)
+        wall[k].c.a -= 8;
+    dr_poly(wall, 3, 2, 0);
+    if ((fr_g[i] & 15) != 2)
+        fail("trim in front of a nearer wall", 130, 181);
+}
+
 /* Draw the halves separately so the depth test cannot hide a double hit.
    On the 13 by 300 diagonal, (112.5, 308.5) lies 1/600 pixel inside the
    left triangle. On the square's diagonal every centre is an exact tie. */
@@ -213,6 +238,10 @@ int main(void)
     depth();
     edges(13);
     edges(300);
+    pl.look.flat = 1;
+    coplanar();
+    depth();
+    pl.look.flat = 0;
     dr_img = &img;
     depth();
     edges(13);

@@ -755,7 +755,7 @@ static void img_span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int x
 #define FILL4 24
 static inline __attribute__((always_inline)) void fill(uint32_t *g, int32_t *zb, int x, int xe, uint32_t base,
                                                        uint64_t z, uint64_t dz, uint32_t l, uint32_t dl, uint32_t f,
-                                                       uint32_t df)
+                                                       uint32_t df, int32_t tie)
 {
     if (xe - x >= 4) {
         /* Two pairs of Q16 depths, shifted up so their whole parts are
@@ -769,7 +769,7 @@ static inline __attribute__((always_inline)) void fill(uint32_t *g, int32_t *zb,
         __m128i mb = _mm_set1_epi32((int)base), m8 = _mm_set1_epi32(0xff00), m16 = _mm_set1_epi32(0xff0000);
         for (; x + 4 <= xe; x += 4, z += 4 * dz, l += 4 * dl, f += 4 * df) {
             __m128i vz = (__m128i)__builtin_shufflevector((words)ze, (words)zo, 1, 5, 3, 7);
-            __m128i old = _mm_loadu_si128((const __m128i *)(zb + x)), in = _mm_cmpgt_epi32(vz, old);
+            __m128i old = _mm_loadu_si128((const __m128i *)(zb + x)), in = _mm_cmpgt_epi32(vz, _mm_add_epi32(old, _mm_set1_epi32(tie)));
             if (_mm_movemask_epi8(in)) {
                 __m128i w = _mm_or_si128(mb, _mm_or_si128(_mm_and_si128(_mm_srli_epi32(vl, 8), m8), _mm_and_si128(vf, m16)));
                 __m128i og = _mm_loadu_si128((const __m128i *)(g + x));
@@ -783,7 +783,7 @@ static inline __attribute__((always_inline)) void fill(uint32_t *g, int32_t *zb,
         }
     }
     for (; x < xe; x++, z += dz, l += dl, f += df)
-        if (ZI(z) > zb[x]) {
+        if (ZI(z) > zb[x] + tie) {
             zb[x] = ZI(z);
             g[x] = base | (l >> 16 & 255) << 8 | (f >> 16 & 255) << 16;
         }
@@ -992,6 +992,20 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
         int32_t *zb = fr_z + y * FR_W;
         uint8_t *mark = dr_mark;
         int list = dr_hide != 0, soft = dr_soft;
+        int32_t tie = 0;
+
+        /* The flat finish puts trim in the plane of a wall. Its smaller
+           triangles round their projected corners independently. On a
+           slope that can change which colour wins every frame of a turn.
+           Treat up to one subpixel of depth change as a tie, bounded by
+           one part in 2^18 (one camera unit at 64 m). Keep the full
+           depth, and the ordinary strict test on front-facing planes. */
+        if (flat) {
+            int32_t least = a->z < b->z ? a->z : b->z;
+            int32_t limit = (least < c->z ? least : c->z) >> 18;
+            i64 error = ((zx < 0 ? -zx : zx) + (zy < 0 ? -zy : zy)) >> (16 + SUB);
+            tie = error < limit ? (int32_t)error : limit;
+        }
 
         for (; y < end; y++, L.x += L.dx, S.x += S.dx, g += FR_W, zb += FR_W, kz += (uint64_t)zy, kl += sl, kf += sf) {
             i64 xa = L.x, xb, ex;
@@ -1029,7 +1043,7 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
                 dr_box[2] = xe > dr_box[2] ? xe : dr_box[2];
                 dr_box[3] = y + 1 > dr_box[3] ? y + 1 : dr_box[3];
                 for (; x < xe; x++, z += dz, l += dl, f += df)
-                    if (ZI(z) > zb[x]) {
+                    if (ZI(z) > zb[x] + tie) {
                         zb[x] = ZI(z);
                         g[x] = base | (l >> 16 & 255) << 8 | (f >> 16 & 255) << 16;
                         mk[x] = dr_markv;
@@ -1039,14 +1053,14 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
             if (soft) {                /* on some of every other pixel (draw.h's dr_soft) */
                 const uint8_t *by = bayer4 + (y & 3) * 4;
                 for (; x < xe; x++, z += dz, l += dl, f += df)
-                    if (ZI(z) > zb[x] && by[x & 3] >= 8 && by[x & 3] < soft) {
+                    if (ZI(z) > zb[x] + tie && by[x & 3] >= 8 && by[x & 3] < soft) {
                         zb[x] = ZI(z);
                         g[x] = base | (l >> 16 & 255) << 8 | (f >> 16 & 255) << 16;
                     }
                 continue;
             }
             if (xe - x >= FILL4) {
-                fill(g, zb, x, xe, base, z, dz, l, dl, f, df);
+                fill(g, zb, x, xe, base, z, dz, l, dl, f, df, tie);
                 continue;
             }
             if (!dl) {                 /* one light over the face, as a flat face's is: its part of the word */
@@ -1054,21 +1068,21 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
                 if (!df) {             /* and one fog: the word itself */
                     w |= (f >> 16 & 255) << 16;
                     for (; x < xe; x++, z += dz)
-                        if (ZI(z) > zb[x]) {
+                        if (ZI(z) > zb[x] + tie) {
                             zb[x] = ZI(z);
                             g[x] = w;
                         }
                     continue;
                 }
                 for (; x < xe; x++, z += dz, f += df)
-                    if (ZI(z) > zb[x]) {
+                    if (ZI(z) > zb[x] + tie) {
                         zb[x] = ZI(z);
                         g[x] = w | (f >> 16 & 255) << 16;
                     }
                 continue;
             }
             for (; x < xe; x++, z += dz, l += dl, f += df)
-                if (ZI(z) > zb[x]) {
+                if (ZI(z) > zb[x] + tie) {
                     zb[x] = ZI(z);
                     g[x] = base | (l >> 16 & 255) << 8 | (f >> 16 & 255) << 16;
                 }

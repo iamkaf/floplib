@@ -22,6 +22,9 @@
      a caller can test before it builds the polygon.
    - A pixel is in a polygon when its centre is; polygons that share an
      edge cover each pixel along it exactly once.
+   - With look.flat, coplanar untextured faces keep the first colour
+     within the projected corners' rounding error (one subpixel of slope,
+     at most 1/262144 of inverse depth). Else only equal depths tie.
    - Texture plugs in to the inner loop of tri() in draw.c, where a level
      is written; an image on a face (dr_img, below) is a texture whose
      coordinates come with the corners (struct dv's u and v). */
