@@ -377,6 +377,41 @@ void md_mipmap(int levels)
     }
 }
 
+/* Outward in Q14, by the vertices' normals or by the winding (reversed
+   when we turned x round). A triangle with no area has no normal. */
+static int face_normal(int16_t out[3], const int32_t *a, const int32_t *b, const int32_t *c, const i64 *hint)
+{
+    i64 e[2][3], n[3], len;
+    int j;
+
+    for (j = 0; j < 3; j++)
+        e[0][j] = (i64)b[j] - a[j], e[1][j] = (i64)c[j] - a[j];
+    n[0] = e[1][1] * e[0][2] - e[1][2] * e[0][1];
+    n[1] = e[1][2] * e[0][0] - e[1][0] * e[0][2];
+    n[2] = e[1][0] * e[0][1] - e[1][1] * e[0][0];
+    /* Edges below 2^28 (Q16 positions baked to Q12) give a cross
+       product below 2^57 per axis. Split off its low byte to multiply
+       by three summed Q7 normals in 64 bits. Keep the carry from the
+       low bytes for the exact sign even when the terms nearly cancel. */
+    if (hint) {
+        i64 hi = 0, lo = 0;
+        for (j = 0; j < 3; j++)
+            hi += (n[j] >> 8) * hint[j], lo += (n[j] & 255) * hint[j];
+        if (hi + (lo >> 8) < 0)
+            n[0] = -n[0], n[1] = -n[1], n[2] = -n[2];
+    }
+    /* Leave room for three squares, scaling every axis alike. */
+    for (j = 0; j < 3; j++)
+        while (n[j] > (1ll << 30) || n[j] < -(1ll << 30))
+            n[0] /= 2, n[1] /= 2, n[2] /= 2;
+    len = fx_sqrt((uint64_t)(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]));
+    if (!len)
+        return 0;          /* no area */
+    for (j = 0; j < 3; j++)
+        out[j] = (int16_t)(n[j] * 16384 / len);
+    return 1;
+}
+
 /* Model k's meshes, where their nodes stand at rest, into the pool. */
 static int bake(struct md_model *o)
 {
@@ -455,28 +490,16 @@ static int bake(struct md_model *o)
             flm_walk(m, p, &wk);
             while (flm_next(&wk, t)) {
                 struct tri *q = mt + nt;
-                const int32_t *a, *b, *c;
-                i64 e[2][3], n[3], hint[3] = { 0, 0, 0 }, len;
+                i64 hint[3] = { 0, 0, 0 };
                 if (nt >= MD_TRIS)
                     return 1;
                 for (j = 0; j < 3; j++) {
                     q->v[j] = (uint16_t)(base + (int)t[j] - o->v0);
                     hint[0] += mn[base + t[j]][0], hint[1] += mn[base + t[j]][1], hint[2] += mn[base + t[j]][2];
                 }
-                /* The normal, turned outward by the vertices' (or by the winding, which turning x round reverses). */
-                a = mv[base + t[0]], b = mv[base + t[1]], c = mv[base + t[2]];
-                for (j = 0; j < 3; j++)
-                    e[0][j] = b[j] - a[j], e[1][j] = c[j] - a[j];
-                n[0] = e[1][1] * e[0][2] - e[1][2] * e[0][1];
-                n[1] = e[1][2] * e[0][0] - e[1][0] * e[0][2];
-                n[2] = e[1][0] * e[0][1] - e[1][1] * e[0][0];
-                if ((mesh.has & FLM_HAS_NORMALS) && n[0] * hint[0] + n[1] * hint[1] + n[2] * hint[2] < 0)
-                    n[0] = -n[0], n[1] = -n[1], n[2] = -n[2];
-                len = fx_sqrt((uint64_t)(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]));
-                if (!len)
-                    continue;          /* no area */
-                for (j = 0; j < 3; j++)
-                    q->n[j] = (int16_t)(n[j] * 16384 / len);
+                if (!face_normal(q->n, mv[base + t[0]], mv[base + t[1]], mv[base + t[2]],
+                                 mesh.has & FLM_HAS_NORMALS ? hint : 0))
+                    continue;
                 q->img = (uint16_t)mat_img[part.material];
                 q->two = (mat.flags & FLM_DOUBLE_SIDED) && mat.alpha != FLM_OPAQUE;
                 q->glow = (mat.flags & FLM_UNLIT) || img_glow[q->img]

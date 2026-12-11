@@ -127,6 +127,36 @@ int main(int argc, char **argv)
         pl.look.ramp[k].n = 1;
     pl.sun_up = 0x2000, pl.shade = 128, pl.far = 4000 * FX_M;
     fr_look(&pl.look);
+    /* A 16 m edge across a 12 by 16 m slope gives a 3:4:5 normal.
+       Even its first nonzero component squared is 2^64 in Q12 metres. */
+    {
+        const int32_t a[] = { 0, 0, 0 }, b[] = { 16 * FX_M, 0, 0 }, c[] = { 0, 12 * FX_M, 16 * FX_M };
+        int16_t v[3];
+        if (!face_normal(v, a, b, c, 0) || v[0] || v[1] != 13107 || v[2] != -9830)
+            fail("the large slope lost its unit normal");
+        if (face_normal(v, a, b, a, 0))
+            fail("a triangle with no area has a normal");
+    }
+    /* Three vertices facing +z overrule the winding, even when their
+       sum times the face's area would overflow a signed 64-bit word. */
+    {
+        const int d = 20480 * FX_M;
+        const int32_t a[] = { -d, -d, 0 }, b[] = { d, -d, 0 }, c[] = { -d, d, 0 };
+        const i64 hint[] = { 0, 0, 3 * 127 };
+        int16_t v[3];
+        if (!face_normal(v, a, b, c, hint) || v[0] || v[1] || v[2] != 16384)
+            fail("the large face turned away from its vertices' normals");
+    }
+    /* The last two components are d*d and 1-d*d. Rounding before
+       testing the hint can lose the single unit that turns the face. */
+    {
+        const int d = 16 * FX_M;
+        const int32_t a[] = { 0, 0, 0 }, b[] = { d, 1, 0 }, c[] = { 1, d, d };
+        const i64 hint[] = { 0, -1, -1 };
+        int16_t v[3];
+        if (!face_normal(v, a, b, c, hint) || v[1] >= 0 || v[2] <= 0)
+            fail("a nearly perpendicular hint did not turn the face");
+    }
     n = make(argv + 1);
 
     if (md_load(blob, n) || md_n != 3)
