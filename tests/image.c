@@ -65,6 +65,36 @@ static int want(double u, double v)
     return ((int)floor(tv) & 3) * 4 + ((int)floor(tu) & 3);
 }
 
+/* At these depths, multiples of VW_F, the corners project exactly. */
+static struct dv screen(int x, int y, int a)
+{
+    return (struct dv){ { (x - FR_W / 2) * (a / VW_F), (FR_H / 2 - y) * (a / VW_F), a }, 255, 0, 0, 0 };
+}
+
+/* Draw the halves separately so the depth test cannot hide a double hit.
+   On the 13 by 300 diagonal, (112.5, 308.5) lies 1/600 pixel inside the
+   left triangle. On the square's diagonal every centre is an exact tie. */
+static void edges(int w)
+{
+    int a = 81920;
+    struct dv p = screen(100, 20, a), q = screen(100 + w, 320, a);
+    struct dv left[] = { p, q, screen(100, 320, a) }, right[] = { q, p, screen(100 + w, 20, a) };
+
+    for (int side = 0; side < 2; side++) {
+        fr_clear();
+        dr_begin();
+        dr_poly(side ? right : left, 3, 1, 0);
+        for (int y = 0; y < 300; y++)
+            for (int x = 0; x < w; x++) {
+                int on_right = (2 * x + 1) * 300 >= (2 * y + 1) * w;
+                if (!!fr_z[(20 + y) * FR_W + 100 + x] != (on_right == side)) {
+                    fail("wrong side of shared edge", 100 + x, 20 + y);
+                    return;
+                }
+            }
+    }
+}
+
 int main(void)
 {
     struct dv d[4];
@@ -126,6 +156,13 @@ int main(void)
                 fail("the floor's texel not where its depth puts it", x, y);
         }
     }
+    edges(13);
+    edges(300);
+    dr_img = &img;
+    edges(13);
+    edges(300);
+    dr_img = 0;
+
     /* An edge 1/16 pixel before the centre, the whole image 1.5
        pixels across. Both taps belong to texel zero after clamping:
        the first falls just below zero, the second just short of one. */

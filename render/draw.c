@@ -774,19 +774,27 @@ static inline __attribute__((always_inline)) void fill(uint32_t *g, int32_t *zb,
         }
 }
 
-/* An edge, walked down the rows: where it crosses the row's centre line,
-   in Q16 pixels, and how far that moves from one row to the next. */
+/* Walk an edge in Q40 pixels, rounding its step down, including for
+   negative slopes. This keeps exact centre ties on the same side as
+   ceil(x - 1/2). The error in FR_H rows is under (FR_H + 1) / 2^40
+   pixels, less than the smallest nonzero gap to a centre, 1/(dy * ONE)
+   for endpoints in SUB bits. Q16 drifted across centres on long edges. */
+#define EDGE_ONE ((i64)1 << 40)
 struct edge { i64 x, dx; };
 
-/* Start at row y, from the edge's upper corner p: every triangle that
-   shares the edge starts it at the same row with the same sum, so they
-   agree on every row. Only called when a row lies between p and q. */
 static void edge(struct edge *e, const struct sv *p, const struct sv *q, int y)
 {
     i64 dx = q->x - p->x, dy = q->y - p->y;
+    i64 offset = y * ONE + HALF - p->y;    /* 0 .. dy - 1 */
 
-    e->dx = dx * 65536 / dy;
-    e->x = (i64)p->x * TO16 + (y * ONE + HALF - p->y) * dx * TO16 / dy;
+    e->dx = (dx * EDGE_ONE - (dx < 0 ? dy - 1 : 0)) / dy;
+    e->x = p->x * (EDGE_ONE / ONE) + ((offset * e->dx) >> SUB);
+}
+
+/* First pixel with its centre on or to the right of the edge. */
+static int32_t column(i64 x)
+{
+    return (int32_t)((x + EDGE_ONE / 2 - 1) >> 40);
 }
 
 /* How far past its outline a face laid on another (dr_lay) is written,
@@ -992,8 +1000,8 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
                 edge(&S, b, c, y);
             xb = S.x;
             if (xa > xb) { ex = xa; xa = xb; xb = ex; }
-            x = (int32_t)((xa + 32767) >> 16);
-            xe = (int32_t)((xb + 32767) >> 16);
+            x = column(xa);
+            xe = column(xb);
             x = x < 0 ? 0 : x;
             xe = xe > FR_W ? FR_W : xe;
             if (x >= xe)
@@ -1074,8 +1082,8 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
             edge(&S, b, c, y);
         xb = S.x;
         if (xa > xb) { ex = xa; xa = xb; xb = ex; }
-        x = (int32_t)((xa + 32767) >> 16);
-        xe = (int32_t)((xb + 32767) >> 16);
+        x = column(xa);
+        xe = column(xb);
         x = x < 0 ? 0 : x;
         xe = xe > FR_W ? FR_W : xe;
         if (x >= xe)
