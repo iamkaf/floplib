@@ -53,6 +53,24 @@
    byte a node, non-zero for each not drawn, or 0 for none. Without
    MD_POSED, model.c is compiled as it was.
 
+   Lit after: a game that lights the picture itself, once it is drawn
+   (a light pass of its own, from each pixel's colour, depth and normal),
+   sets md_normals. Then md_draw and md_draw_posed draw every face that
+   does not give light at full level (its image's colour as it is), with
+   MD_SHARE as its share of the sun, so that after the shadows (cast.h,
+   shadow.h) a pixel's level says how much of the sun reaches it: 255 all,
+   255 - MD_SHARE none. And each face's normal goes to the faces' word
+   (draw.h's dr_nrm), kept per pixel while dr_nbuf is set: x, y and z a
+   signed byte each in bits 0 to 23, Q7, the world's, turned to the side
+   seen, and bit 24 set. A face that gives light is drawn as without it,
+   and casts no share.
+
+   Mips: md_mipmap(levels) gives every image up to that many smaller
+   images (draw.h's dr_img), from its colours as they are then, so call it
+   after md_light. A face uses no level whose texel is more than half its
+   own patch of the image, so an atlas's neighbours stay apart. Without
+   it, images are drawn unfiltered, as ever.
+
    Far and simpler: a game that draws many models, many of them far off,
    sets md_far to a width in pixels, and a model whose reach (its radius
    round its origin, scaled) is narrower than that across on the picture
@@ -105,6 +123,9 @@ extern int md_glow_n;                  /* how many */
 extern int md_glow_emissive;           /* 1: a material with an emissive colour gives light: read at md_load */
 extern int md_far;                     /* pixels: a model narrower on the picture is not drawn; 0 draws every one */
 extern int md_cast_sun;                /* 1: md_cast hands the mask only what faces the sun, and what is double-sided */
+extern int md_normals;                 /* 1: the game lights the picture after it is drawn (below) */
+#define MD_SHARE 253                   /* md_normals: a face's share of the sun, all a shadow may take */
+void md_mipmap(int levels);            /* each image's mips, up to levels, from its colours now (after md_light) */
 /* The place's light, 0x00RRGGBB (0xffffff: the colours as they are), and
    the ramp what gives light is drawn on, or -1 to draw it as the rest. */
 void md_light(uint32_t rgb, int ramp);

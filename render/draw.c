@@ -35,6 +35,9 @@ static int32_t pave_step(int ramp);
 static int32_t pave_tab[FR_RAMPS];     /* pave_step of each ramp, this frame */
 int32_t dr_sun, dr_s;
 const struct dr_img *dr_img;
+int dr_img_lod = 15;
+uint32_t dr_nrm;
+uint32_t *dr_nbuf;
 int dr_decal;
 int dr_soft;
 int dr_lay;
@@ -614,36 +617,76 @@ static void span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int xe, i
 
 /* A row of an image on a face (dr_img): span()'s steps, a texel each
    pixel, its colour kept beside the word (frame.h's fr_ic), a cutout's
-   clear texels passed over. */
+   clear texels passed over. dsy, dty and zqy are s's, t's and zq's steps a
+   row, which say how far a pixel's step down the picture goes on the image
+   (its mips: draw.h). */
 static void img_span(const struct dr_img *im, uint32_t *g, int32_t *zb, int x, int xe, int y, uint32_t base,
-                     uint32_t z, uint32_t l, uint32_t f, i64 s, i64 t, const int32_t *d3, i64 ds, i64 dt, i64 zq, i64 zqx)
+                     uint32_t z, uint32_t l, uint32_t f, i64 s, i64 t, const int32_t *d3, i64 ds, i64 dt, i64 zq, i64 zqx,
+                     i64 dsy, i64 dty, i64 zqy)
 {
     uint64_t S = (uint64_t)s, T = (uint64_t)t;
     uint32_t dz = (uint32_t)d3[0], dl = (uint32_t)d3[1], df = (uint32_t)d3[2], wm = (1u << im->wlog) - 1, hm = (1u << im->hlog) - 1;
-    uint32_t *ic = fr_ic + y * FR_W;
+    uint32_t *ic = fr_ic + y * FR_W, *nb = dr_nbuf ? dr_nbuf + y * FR_W : 0, nrm = dr_nrm;
     int32_t *iz = fr_iz + y * FR_W, z0 = zq >> 16 < 1 << 12 ? 1 << 12 : zq >> 16 > 0x7fffffff ? 0x7fffffff : (int32_t)(zq >> 16);
-    int32_t a = (int32_t)(FR_ZK / z0), any = 0;
+    int32_t a = (int32_t)(FR_ZK / z0), any = 0, top = im->mips < dr_img_lod ? im->mips : dr_img_lod;
     uint32_t u = (uint32_t)(S * (uint64_t)a >> 22), v = (uint32_t)(T * (uint64_t)a >> 22);   /* in 1/65536 texel */
+    const uint8_t *by = bayer4 + (y & 3) * 4;
 
+    top = top < 0 ? 0 : top;
     while (x < xe) {
         int n = xe - x < SPAN ? xe - x : SPAN, k;
         i64 zq1 = zq + zqx * n;
         int32_t z1 = zq1 >> 16 < 1 << 12 ? 1 << 12 : zq1 >> 16 > 0x7fffffff ? 0x7fffffff : (int32_t)(zq1 >> 16);
-        int32_t a1 = (int32_t)(FR_ZK / z1);
+        int32_t a1 = (int32_t)(FR_ZK / z1), lq = 0;
         uint32_t u1 = (uint32_t)((S + (uint64_t)ds * (uint64_t)n) * (uint64_t)a1 >> 22);
         uint32_t v1 = (uint32_t)((T + (uint64_t)dt * (uint64_t)n) * (uint64_t)a1 >> 22);
         int32_t du = (int32_t)(u1 - u) / n, dv = (int32_t)(v1 - v) / n;
+        const uint32_t *lv[2] = { 0, 0 };
+        if (top) {
+            /* the level whose texel is about a pixel, Q4: from the larger of a pixel's steps across and down, on
+               the image, Q16 texels; a row down worked out at the span's start */
+            i64 zd = zq + zqy;
+            int32_t zr = zd >> 16 < 1 << 12 ? 1 << 12 : zd >> 16 > 0x7fffffff ? 0x7fffffff : (int32_t)(zd >> 16);
+            int32_t ad = (int32_t)(FR_ZK / zr);
+            int32_t duy = (int32_t)((uint32_t)((S + (uint64_t)dsy) * (uint64_t)ad >> 22) - u);
+            int32_t dvy = (int32_t)((uint32_t)((T + (uint64_t)dty) * (uint64_t)ad >> 22) - v);
+            uint64_t rx = (uint64_t)((i64)du * du + (i64)dv * dv), ry = (uint64_t)((i64)duy * duy + (i64)dvy * dvy);
+            uint64_t r = rx > ry ? rx : ry;
+            if (r >> 32) {             /* a texel smaller than a pixel: log2 of the step, Q4, less level 0's */
+                int e = 63 - __builtin_clzll(r);
+                lq = ((e << 4 | (int32_t)(r >> (e - 4) & 15)) >> 1) - (16 << 4);
+                lq = lq > top << 4 ? top << 4 : lq;
+                if (lq > 0) {          /* the two levels it lies between, L and L + 1: where each starts in mip */
+                    const uint32_t *m = im->mip;
+                    int L = lq >> 4;
+                    for (int i = 1; i < L; i++)
+                        m += ((wm + 1) >> i) * ((hm + 1) >> i);
+                    lv[0] = m;
+                    lv[1] = !L ? m : L < top ? m + ((wm + 1) >> L) * ((hm + 1) >> L) : m;
+                }
+            }
+        }
         for (k = 0; k < n; k++, x++, z += dz, l += dl, f += df, u += (uint32_t)du, v += (uint32_t)dv) {
             uint32_t c;
+            int L;
             if ((int32_t)z <= zb[x])
                 continue;
-            c = im->pal[im->px[(v >> 16 & hm) << im->wlog | (u >> 16 & wm)]];
+            L = lq > 0 ? (lq + by[x & 3]) >> 4 : 0;   /* one level or the next, by the pattern */
+            L = L > top ? top : L;
+            if (!L)
+                c = im->pal[im->px[(v >> 16 & hm) << im->wlog | (u >> 16 & wm)]];
+            else {
+                const uint32_t *m = lv[L > lq >> 4];   /* the level above the one below, or that one */
+                c = m[(v >> (16 + L) & hm >> L) << (im->wlog - L) | (u >> (16 + L) & wm >> L)];
+            }
             if (c >> 24 < im->cutoff)
                 continue;
             zb[x] = (int32_t)z;
             g[x] = base | (l >> 16 & 255) << 8 | (f >> 16 & 255) << 16;
             ic[x] = c;
             iz[x] = (int32_t)z;
+            if (nb)
+                nb[x] = nrm;
             any = 1;
         }
         u = u1;
@@ -1017,7 +1060,8 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
             i64 t0 = a->t + (((hx[1] >> 4) * ex + (hy[1] >> 4) * ey) >> (SUB - 4));
             i64 zq = ((i64)a->z << 16) + (((zx >> 4) * ex + (zy >> 4) * ey) >> (SUB - 4));
             if (MORE && tp->img)
-                img_span(tp->img, fr_g + y * FR_W, fr_z + y * FR_W, x, xe, y, base, z, l, f, s0, t0, gx, hx[0], hx[1], zq, zx);
+                img_span(tp->img, fr_g + y * FR_W, fr_z + y * FR_W, x, xe, y, base, z, l, f, s0, t0, gx, hx[0], hx[1], zq, zx,
+                         hy[0], hy[1], zy);
             else
                 span(tp, fr_g + y * FR_W, fr_z + y * FR_W, x, xe, y, base, z, l, f, s0, t0, gx, hx[0], hx[1], zq, zx);
         }

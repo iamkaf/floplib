@@ -32,7 +32,7 @@ void sh_dark(uint32_t *g) { dark[g - fr_g] = 1; }
 static uint32_t px[FR_W * FR_H];
 static const uint8_t tex[1] = { 0 };
 static uint32_t pal[1] = { 0xff808080u };
-static struct dr_img img = { tex, pal, 0, 0, 0 };
+static struct dr_img img = { tex, pal, 0, 0, 0, 0, 0 };
 static struct view vw;
 static int fails;
 

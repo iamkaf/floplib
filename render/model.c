@@ -29,6 +29,9 @@
 #ifndef MD_POSED_NODES
 #define MD_POSED_NODES 1024
 #endif
+#ifndef MD_MIP_TEXELS
+#define MD_MIP_TEXELS (1 << 18)        /* every image's mips (md_mipmap), a word a texel */
+#endif
 
 struct md_model md[MD_MODELS];
 int md_n;
@@ -38,6 +41,7 @@ const uint32_t *md_glow_rgb;
 int md_glow_n;
 int md_glow_emissive;
 int md_far, md_cast_sun;
+int md_normals;
 static int glow_ramp = -1;             /* md_light's */
 
 static int32_t mv[MD_VERTS][3];        /* Q12 m, the renderer's frame */
@@ -50,6 +54,7 @@ static struct tri {
     uint16_t img;                      /* its material's image */
     uint8_t two;                       /* drawn from both sides */
     uint8_t glow;                      /* it gives light (md_glow_rgb, FLM_UNLIT, md_glow_emissive) */
+    uint8_t lod;                       /* the deepest mip its patch of the image keeps to (md_mipmap) */
 } mt[MD_TRIS];
 static int nt;
 
@@ -297,6 +302,76 @@ void md_light(uint32_t rgb, int ramp)
         }
 }
 
+/* Each image's mips (draw.h's dr_img), from its colours as they are now:
+   a texel of a level the mean of the four under it, each colour by its
+   alpha, so a cutout's clear texels lend it none of theirs. Images with
+   the same texels and colours share theirs. */
+static uint32_t mip_px[MD_MIP_TEXELS];
+
+static uint32_t mean4(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
+{
+    uint32_t q[4] = { a, b, c, d }, al = 0, r = 0, g = 0, bl = 0;
+
+    for (int i = 0; i < 4; i++) {
+        uint32_t w = q[i] >> 24;
+        al += w, r += (q[i] >> 16 & 255) * w, g += (q[i] >> 8 & 255) * w, bl += (q[i] & 255) * w;
+    }
+    if (!al)
+        return 0;
+    return (al + 2) / 4 << 24 | (r + al / 2) / al << 16 | (g + al / 2) / al << 8 | (bl + al / 2) / al;
+}
+
+void md_mipmap(int levels)
+{
+    int used = 0;
+
+    for (int i = 0; i < nimg; i++) {
+        struct dr_img *o = img + i;
+        int L = levels, w = 1 << o->wlog, h = 1 << o->hlog, need = 0, j;
+        o->mips = 0, o->mip = 0;
+        L = L > o->wlog ? o->wlog : L;
+        L = L > o->hlog ? o->hlog : L;
+        if (L <= 0)
+            continue;
+        for (j = 0; j < i; j++) {      /* the same texels and colours: its mips */
+            int c;
+            if (img[j].px != o->px || img[j].wlog != o->wlog || img[j].hlog != o->hlog || img_n[j] != img_n[i] || !img[j].mips)
+                continue;
+            for (c = 0; c < img_n[i] && img_pal[j][c] == img_pal[i][c]; c++)
+                ;
+            if (c == img_n[i])
+                break;
+        }
+        if (j < i) {
+            o->mip = img[j].mip, o->mips = (uint8_t)(img[j].mips < L ? img[j].mips : L);
+            continue;
+        }
+        for (j = 1; j <= L; j++)
+            need += (w >> j) * (h >> j);
+        if (used + need > MD_MIP_TEXELS)
+            continue;
+        {
+            uint32_t *at = mip_px + used, *up = 0;
+            for (j = 1; j <= L; j++) {
+                int lw = w >> j, lh = h >> j;
+                for (int y = 0; y < lh; y++)
+                    for (int x = 0; x < lw; x++) {
+                        uint32_t t[4];
+                        for (int k = 0; k < 4; k++) {
+                            int xx = 2 * x + (k & 1), yy = 2 * y + (k >> 1);
+                            t[k] = j == 1 ? o->pal[o->px[yy * w + xx]] : up[yy * (lw * 2) + xx];
+                        }
+                        at[y * lw + x] = mean4(t[0], t[1], t[2], t[3]);
+                    }
+                up = at;
+                at += lw * lh;
+            }
+        }
+        o->mip = mip_px + used, o->mips = (uint8_t)L;
+        used += need;
+    }
+}
+
 /* Model k's meshes, where their nodes stand at rest, into the pool. */
 static int bake(struct md_model *o)
 {
@@ -401,6 +476,19 @@ static int bake(struct md_model *o)
                 q->two = (mat.flags & FLM_DOUBLE_SIDED) && mat.alpha != FLM_OPAQUE;
                 q->glow = (mat.flags & FLM_UNLIT) || img_glow[q->img]
                        || glows(q->img, base + (int)t[0], base + (int)t[1], base + (int)t[2]);
+                {              /* its patch of the image, in texels: a mip a texel of which is half of it at most */
+                    int32_t u0 = muv[base + t[0]][0], u1 = u0, v0 = muv[base + t[0]][1], v1 = v0, e, lod = 0;
+                    for (j = 1; j < 3; j++) {
+                        int32_t uu = muv[base + t[j]][0], vv = muv[base + t[j]][1];
+                        u0 = uu < u0 ? uu : u0, u1 = uu > u1 ? uu : u1, v0 = vv < v0 ? vv : v0, v1 = vv > v1 ? vv : v1;
+                    }
+                    e = (int32_t)(((i64)(u1 - u0) << img[q->img].wlog) >> 16);
+                    j = (int32_t)(((i64)(v1 - v0) << img[q->img].hlog) >> 16);
+                    e = j > e ? j : e;
+                    while (e >= 4 << lod)
+                        lod++;
+                    q->lod = (uint8_t)lod;
+                }
 #if MD_POSED
                 tnode[nt] = (uint16_t)i;
 #endif
@@ -482,6 +570,19 @@ static int unlit(const struct tri *q, const i64 *n)
     return md_cast_sun && !q->two && n[0] * sun[0] + n[1] * sun[1] + n[2] * sun[2] <= 0;
 }
 
+/* md_normals: the face at full light, its share of the sun the most a shadow takes (none if it gives light),
+   and its normal n (Q14, the world's), turned to the side seen, in the faces' word (draw.h's dr_nrm) */
+static void lit_after(struct dv *d, const struct tri *q, const i64 *n, i64 seen)
+{
+    int32_t k = seen <= 0 ? -1 : 1;
+
+    if (!q->glow || glow_ramp < 0)
+        d[0].l = d[1].l = d[2].l = 255;
+    dr_s = q->glow ? 0 : MD_SHARE;
+    dr_nrm = 1u << 24 | (uint32_t)(uint8_t)(int8_t)(k * n[0] * 127 >> 14) | (uint32_t)(uint8_t)(int8_t)(k * n[1] * 127 >> 14) << 8
+           | (uint32_t)(uint8_t)(int8_t)(k * n[2] * 127 >> 14) << 16;
+}
+
 static void place_at(const struct md_model *o, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3],
                      int32_t scale, int mirror)
 {
@@ -543,11 +644,17 @@ int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const 
                 d[j].l = light[vi];
             d[j].u = muv[o->v0 + vi][0] + (img_paint[q->img] ? md_paint * 8192 : 0), d[j].v = muv[o->v0 + vi][1];
         }
+        if (md_normals)
+            lit_after(d, q, n, s);
         dr_img = &img[q->img];
+        dr_img_lod = q->lod;
         dr_poly(d, 3, q->glow && glow_ramp >= 0 ? glow_ramp : 0, 0);
         drawn++;
     }
     dr_img = 0;
+    dr_img_lod = 15;
+    if (md_normals)
+        dr_s = -1;
     return drawn;
 }
 
@@ -681,11 +788,17 @@ int md_draw_posed(int k, const struct view *v, int32_t x, int32_t y, int32_t z, 
                 d[j].l = light[vi];
             d[j].u = muv[o->v0 + vi][0] + (img_paint[q->img] ? md_paint * 8192 : 0), d[j].v = muv[o->v0 + vi][1];
         }
+        if (md_normals)
+            lit_after(d, q, n, s);
         dr_img = &img[q->img];
+        dr_img_lod = q->lod;
         dr_poly(d, 3, q->glow && glow_ramp >= 0 ? glow_ramp : 0, 0);
         drawn++;
     }
     dr_img = 0;
+    dr_img_lod = 15;
+    if (md_normals)
+        dr_s = -1;
     return drawn;
 }
 

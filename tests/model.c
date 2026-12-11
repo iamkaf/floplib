@@ -8,7 +8,11 @@
    what gives light, with its ramp set, is drawn at its full colour; a
    material with an emissive colour gives light only when the game says
    so (md_glow_emissive), the car's lamps and nothing else; and it prints a hash of the pictures, which the same
-   test built by gcc and by clang must print alike. Built with -DMD_POSED=1
+   test built by gcc and by clang must print alike. Lit after
+   (md_normals), every face is drawn at full level with its normal kept
+   per pixel, turned to the eye, and without it none is kept; with mips
+   (md_mipmap), the body far off is drawn otherwise, and close, where a
+   texel spans pixels, as it was. Built with -DMD_POSED=1
    it holds posed drawing too: at the rest pose it is the picture drawn at
    rest, every node hidden it draws nothing, and every node moved a metre
    to the side moves the picture.
@@ -372,6 +376,71 @@ int main(int argc, char **argv)
 #endif
         if (every != md[body].nt || lit <= 0 || lit >= every)
             fail("cast to the sun, not fewer triangles than all of them");
+    }
+
+    /* lit after (md_normals): every face drawn at full level, its normal kept per pixel, turned to the eye */
+    {
+        static uint32_t nbuf[FR_W * FR_H];
+        int drawn = 0, bad = 0, away = 0;
+        int64_t sz = 0;
+        md_normals = 1, dr_nbuf = nbuf;
+        memset(nbuf, 0, sizeof nbuf);
+        draw(body, 0x8000, 0);
+        for (k = 0; k < FR_W * FR_H; k++) {
+            int32_t x, y, z, l;
+            if (!fr_z[k])
+                continue;
+            drawn++;
+            x = (int8_t)(nbuf[k] & 255), y = (int8_t)(nbuf[k] >> 8 & 255), z = (int8_t)(nbuf[k] >> 16 & 255);
+            l = x * x + y * y + z * z;
+            if (!(nbuf[k] >> 24 & 1) || l < 127 * 127 * 9 / 10 || l > 128 * 128 * 11 / 10 || (fr_g[k] >> 8 & 255) != 255)
+                bad++;
+            away += z > 64;            /* the eye looks along +z: a face turned to it looks back along -z */
+            sz += z;
+        }
+        if (!drawn || bad)
+            fail("lit after, a face not at full level, or its normal not kept");
+        if (sz >= 0 || away * 20 > drawn)
+            fail("lit after, the normals not turned to the eye");
+        md_normals = 0, dr_nbuf = 0;
+        memset(nbuf, 0, sizeof nbuf);
+        draw(body, 0x8000, 0);
+        for (k = 0; k < FR_W * FR_H && !nbuf[k]; k++)
+            ;
+        if (k < FR_W * FR_H)
+            fail("not lit after, the normals kept all the same");
+    }
+
+    /* mips: far off, the picture changes; close, where a texel spans pixels, it is as it was */
+    {
+        static uint32_t plain[FR_W * FR_H];
+        struct view vw;
+        int32_t b[3][3] = { { 16384, 0, 0 }, { 0, 16384, 0 }, { 0, 0, 16384 } };
+        int far = 0, nearby = 0, n2 = 0;
+        vw_set(&vw, 0, FX_M, 0, 0, 0);
+        for (int pass = 0; pass < 4; pass++) {   /* far without, far with, close without, close with */
+            int32_t at = pass < 2 ? 30 * FX_M : 2 * FX_M;
+            md_mipmap(pass & 1 ? 4 : 0);
+            fr_clear(), dr_begin();
+            md_draw(body, &vw, 0, 0, at, (const int32_t (*)[3])b, 16, 0);
+            fr_finish(px);
+            if (!(pass & 1))
+                memcpy(plain, px, sizeof px);
+            else
+                for (k = 0; k < FR_W * FR_H; k++)
+                    if (fr_z[k]) {
+                        n2 += pass == 3;
+                        if (px[k] != plain[k])
+                            *(pass == 1 ? &far : &nearby) += 1;
+                    }
+            for (k = 0; k < FR_W * FR_H; k++)
+                seen = (seen ^ (fr_z[k] ? px[k] : 0xff000000u)) * 0x01000193u;
+        }
+        md_mipmap(0);
+        if (!far)
+            fail("mips, far off: the picture as it was");
+        if (!n2 || nearby * 50 > n2)
+            fail("mips, close: the picture not as it was");
     }
 
     if (fails)

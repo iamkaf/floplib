@@ -26,7 +26,7 @@ static int fails;
 /* a 4 x 4 image, each texel its own colour; texel (3, 0) clear */
 static const uint8_t tex[16] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
 static uint32_t pal[16];
-static struct dr_img img = { tex, pal, 2, 2, 128 };
+static struct dr_img img = { tex, pal, 2, 2, 128, 0, 0 };
 static struct view vw;
 
 static void fail(const char *what, int x, int y)

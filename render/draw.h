@@ -78,8 +78,28 @@ struct dr_img {
     const uint8_t *px;
     const uint32_t *pal;               /* 0xAARRGGBB */
     uint8_t wlog, hlog, cutoff;
+    uint8_t mips;                      /* how many smaller images it has in mip (below); 0 none */
+    const uint32_t *mip;               /* each half the last across and down, level 1 first, 0xAARRGGBB */
 };
 extern const struct dr_img *dr_img;
+
+/* Smaller images, so that a face far off is not noise. An image with mips
+   is drawn, where a texel of it is smaller than a pixel, from the level
+   whose texel is about a pixel (the larger of a pixel's steps across and
+   down, on the image), one level or the next by an ordered pattern fixed
+   to the picture between them, and the level's texel the nearest, as
+   level 0's is. Close, where a texel spans a pixel or more, it is level 0,
+   unfiltered, as ever. dr_img_lod caps the level for the polygon being
+   drawn, which its caller sets: an atlas's level past a patch's own size
+   mixes its neighbours in. An image without mips draws as it always has. */
+extern int dr_img_lod;
+
+/* The faces' word: while dr_nbuf is set, every pixel an image is drawn on
+   keeps dr_nrm, which the caller gives each polygon, in dr_nbuf beside its
+   colour (frame.h's fr_ic). A game that lights the picture itself after it
+   is drawn keeps each face's normal there (model.h's md_normals). */
+extern uint32_t dr_nrm;
+extern uint32_t *dr_nbuf;
 
 /* The shadows (shadow.h): dr_light also leaves in dr_sun the light's
    share of the level it gave, and while sh_on is set dr_poly writes it
