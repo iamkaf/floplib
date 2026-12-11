@@ -617,6 +617,17 @@ static void span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int xe, i
 #undef TEXEL
 }
 
+/* Keep the offset signed until the tap is inside the patch. The full
+   coordinate range means the texture repeats, so let that tap wrap. */
+static uint32_t tap(uint32_t at, int32_t offset, uint32_t lo, uint32_t hi)
+{
+    i64 x = (i64)at + offset;
+
+    if (!lo && hi == 0xffffffffu)
+        return (uint32_t)x;
+    return x < lo ? lo : x > hi ? hi : (uint32_t)x;
+}
+
 /* A row of an image on a face (dr_img): span()'s steps, a texel each
    pixel, its colour kept beside the word (frame.h's fr_ic), a cutout's
    clear texels passed over. dsy, dty and zqy are s's, t's and zq's steps a
@@ -689,9 +700,8 @@ static void img_span(const struct dr_img *im, uint32_t *g, int32_t *zb, int x, i
                 const uint32_t *m = L ? lv[L > lq >> 4] : 0;
                 uint32_t sr = 0, sg = 0, sb = 0;
                 for (int t = 0; t < nt; t++) {
-                    uint32_t tu = u + (uint32_t)ou[t], tv = v + (uint32_t)ov[t];
-                    tu = tu < dr_img_box[0] ? dr_img_box[0] : tu > dr_img_box[2] ? dr_img_box[2] : tu;
-                    tv = tv < dr_img_box[1] ? dr_img_box[1] : tv > dr_img_box[3] ? dr_img_box[3] : tv;
+                    uint32_t tu = tap(u, ou[t], dr_img_box[0], dr_img_box[2]);
+                    uint32_t tv = tap(v, ov[t], dr_img_box[1], dr_img_box[3]);
                     uint32_t q = L ? m[(tv >> (16 + L) & hm >> L) << (im->wlog - L) | (tu >> (16 + L) & wm >> L)]
                                    : im->pal[im->px[(tv >> 16 & hm) << im->wlog | (tu >> 16 & wm)]];
                     sr += q >> 16 & 255, sg += q >> 8 & 255, sb += q & 255;

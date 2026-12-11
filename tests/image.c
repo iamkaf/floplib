@@ -126,6 +126,28 @@ int main(void)
                 fail("the floor's texel not where its depth puts it", x, y);
         }
     }
+    /* An edge 1/16 pixel before the centre, the whole image 1.5
+       pixels across. Both taps belong to texel zero after clamping:
+       the first falls just below zero, the second just short of one. */
+    {
+        uint32_t mip[4] = { pal[0], pal[2], pal[8], pal[10] };
+        double left = 7.0 / 256, right = 31.0 / 256, z = VW_F / 16.0;
+        img.mips = 1, img.mip = mip;
+        dr_img_aniso = 2;
+        for (int axis = 0; axis < 2; axis++) {
+            d[0] = corner(left, 1, z, 0, 0), d[1] = corner(right, 1, z, 1 - axis, axis);
+            d[2] = corner(right, -1, z, 1 - axis, axis), d[3] = corner(left, -1, z, 0, 0);
+            dr_img_box[2] = dr_img_box[3] = (4 << 16) - 1;
+            frame(d, 0);
+            k = FR_H / 2 * FR_W + FR_W / 2;
+            if (!fr_z[k] || px[k] != (pal[0] & 0xffffff))
+                fail(axis ? "a tap wrapped above the image" : "a tap wrapped left of the image", FR_W / 2, FR_H / 2);
+            dr_img_box[2] = dr_img_box[3] = 0xffffffffu;  /* repeating: the first tap should wrap */
+            frame(d, 0);
+            if (!fr_z[k] || px[k] == (pal[0] & 0xffffff))
+                fail("a repeating image lost the tap across its edge", FR_W / 2, FR_H / 2);
+        }
+    }
     printf(fails ? "image: %d failed\n" : "image: all held\n", fails);
     return fails != 0;
 }
