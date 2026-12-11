@@ -48,8 +48,10 @@ jobs:
       - name: The renderer's image on a face
         run: |
           mkdir -p build
-          cc -O2 -I tests -I . -o build/image tests/image.c render/draw.c render/frame.c render/view.c render/tex.c base/fix.c -lm
-          build/image
+          for cc in gcc clang; do
+            "$cc" -O2 -I tests -I . -o build/image tests/image.c render/draw.c render/frame.c render/view.c render/tex.c base/fix.c -lm
+            build/image
+          done
       - name: The renderer's models
         run: tests/model
       - name: A body's own shadow

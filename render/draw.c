@@ -255,7 +255,8 @@ struct tp {
                                           far below any level where it stands */
     int32_t step;                      /* the finish: a step of its ramp, which a lighter stone stands above
                                           the paving (pave_step) */
-    uint32_t ou, ov;                   /* where its texture's coordinates start, a whole tile under its first
+    uint32_t ou, ov;                   /* an image's first corner in Q16 texels. Otherwise, where the
+                                          texture's coordinates start, a whole tile under its first
                                           corner: added back, a stone's name (span's piece) is the world's, mod
                                           2^32. Without, it was the corner's: a turn that took the corner, cut at
                                           the picture's edge, over a tile's edge renamed every stone of the face,
@@ -619,42 +620,60 @@ static uint32_t tap(uint32_t at, int32_t offset, uint32_t lo, uint32_t hi)
     return x < lo ? lo : x > hi ? hi : (uint32_t)x;
 }
 
+/* Recover a signed Q16 texel coordinate. Dividing by inverse depth
+   directly keeps exact texel boundaries exact. Multiplying by depth
+   rounded to Q12 could put even a whole repeat in the preceding texel.
+   Split off the whole part when scaling the numerator would overflow. */
+static i64 image_uv(i64 s, i64 zq)
+{
+    i64 z = zq >> 16, whole = 0;
+
+    z = z < 1 ? 1 : z > 0x7fffffff ? 0x7fffffff : z;
+    if (s >= ((i64)1 << 47) || s <= -((i64)1 << 47)) {
+        whole = (s / z) % ((i64)1 << 32);
+        s %= z;
+    }
+    s *= 65536;
+    return whole * 65536 + (s < 0 ? -1 - ((-1 - s) / z) : s / z);
+}
+
 /* A row of an image on a face (dr_img): span()'s steps, a texel each
    pixel, its colour kept beside the word (frame.h's fr_ic), a cutout's
    clear texels passed over. dsy, dty and zqy are s's, t's and zq's steps a
    row, which say how far a pixel's step down the picture goes on the image
    (its mips: draw.h). */
-static void img_span(const struct dr_img *im, uint32_t *g, int32_t *zb, int x, int xe, int y, uint32_t base,
+static void img_span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int xe, int y, uint32_t base,
                      uint32_t l, uint32_t f, i64 s, i64 t, uint32_t dl, uint32_t df, i64 ds, i64 dt, i64 zq, i64 zqx,
                      i64 dsy, i64 dty, i64 zqy)
 {
+    const struct dr_img *im = tp->img;
     uint64_t S = (uint64_t)s, T = (uint64_t)t;
     uint32_t wm = (1u << im->wlog) - 1, hm = (1u << im->hlog) - 1;
     uint32_t *ic = fr_ic + y * FR_W, *nb = dr_nbuf ? dr_nbuf + y * FR_W : 0, nrm = dr_nrm;
-    int32_t *iz = fr_iz + y * FR_W, z0 = zq >> 16 < 1 << 12 ? 1 << 12 : zq >> 16 > 0x7fffffff ? 0x7fffffff : (int32_t)(zq >> 16);
-    int32_t a = (int32_t)(FR_ZK / z0), any = 0, top = im->mips < dr_img_lod ? im->mips : dr_img_lod;
-    uint32_t u = (uint32_t)(S * (uint64_t)a >> 22), v = (uint32_t)(T * (uint64_t)a >> 22);   /* in 1/65536 texel */
+    int32_t *iz = fr_iz + y * FR_W;
+    int any = 0, top = im->mips < dr_img_lod ? im->mips : dr_img_lod;
+    i64 u0 = image_uv(s, zq), v0 = image_uv(t, zq);
     const uint8_t *by = bayer4 + (y & 3) * 4;
 
     top = top < 0 ? 0 : top;
     while (x < xe) {
         int n = xe - x < SPAN ? xe - x : SPAN, k;
         i64 zq1 = zq + zqx * n;
-        int32_t z1 = zq1 >> 16 < 1 << 12 ? 1 << 12 : zq1 >> 16 > 0x7fffffff ? 0x7fffffff : (int32_t)(zq1 >> 16);
-        int32_t a1 = (int32_t)(FR_ZK / z1), lq = 0;
-        uint32_t u1 = (uint32_t)((S + (uint64_t)ds * (uint64_t)n) * (uint64_t)a1 >> 22);
-        uint32_t v1 = (uint32_t)((T + (uint64_t)dt * (uint64_t)n) * (uint64_t)a1 >> 22);
-        int32_t du = (int32_t)(u1 - u) / n, dv = (int32_t)(v1 - v) / n, nt = 1, ou[4], ov[4];
+        /* A span can run through more than 32768 texels. Take the
+           difference before wrapping, then wrap only the samples. */
+        i64 u1 = image_uv((i64)(S + (uint64_t)ds * n), zq1);
+        i64 v1 = image_uv((i64)(T + (uint64_t)dt * n), zq1);
+        int32_t du = (int32_t)((u1 - u0) / n), dv = (int32_t)((v1 - v0) / n), nt = 1, ou[4], ov[4], lq = 0;
+        uint32_t u = tp->ou + (uint32_t)u0, v = tp->ov + (uint32_t)v0;
         const uint32_t *lv[2] = { 0, 0 };
         if (top) {
             /* the level whose texel is about a pixel, Q4: from the larger of a pixel's steps across and down, on
                the image, Q16 texels; a row down worked out at the span's start */
             i64 zd = zq + zqy;
-            int32_t zr = zd >> 16 < 1 << 12 ? 1 << 12 : zd >> 16 > 0x7fffffff ? 0x7fffffff : (int32_t)(zd >> 16);
-            int32_t ad = (int32_t)(FR_ZK / zr);
-            int32_t duy = (int32_t)((uint32_t)((S + (uint64_t)dsy) * (uint64_t)ad >> 22) - u);
-            int32_t dvy = (int32_t)((uint32_t)((T + (uint64_t)dty) * (uint64_t)ad >> 22) - v);
-            uint64_t rx = (uint64_t)((i64)du * du + (i64)dv * dv), ry = (uint64_t)((i64)duy * duy + (i64)dvy * dvy);
+            int32_t duy = (int32_t)(image_uv((i64)(S + (uint64_t)dsy), zd) - u0);
+            int32_t dvy = (int32_t)(image_uv((i64)(T + (uint64_t)dty), zd) - v0);
+            uint64_t rx = (uint64_t)((i64)du * du) + (uint64_t)((i64)dv * dv);
+            uint64_t ry = (uint64_t)((i64)duy * duy) + (uint64_t)((i64)dvy * dvy);
             uint64_t r = rx > ry ? rx : ry, rs = rx > ry ? ry : rx;
             if (dr_img_aniso > 1 && !im->cutoff && r >> 32) {   /* at a slant: taps along the longer step, each from a
                                                                   level as many times finer (draw.h) */
@@ -715,10 +734,10 @@ static void img_span(const struct dr_img *im, uint32_t *g, int32_t *zb, int x, i
                 nb[x] = nrm;
             any = 1;
         }
-        u = u1;
-        v = v1;
-        S += (uint64_t)ds * (uint64_t)n;
-        T += (uint64_t)dt * (uint64_t)n;
+        u0 = u1;
+        v0 = v1;
+        S += (uint64_t)ds * n;
+        T += (uint64_t)dt * n;
     }
     if (any) {
         fr_iy0 = y < fr_iy0 ? y : fr_iy0;
@@ -1086,7 +1105,7 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
             i64 t0 = a->t + (((hx[1] >> 4) * ex + (hy[1] >> 4) * ey) >> (SUB - 4));
             i64 zq = (i64)((kz + (uint64_t)zx * x) & 0xffffffffffffu);
             if (MORE && tp->img)
-                img_span(tp->img, fr_g + y * FR_W, fr_z + y * FR_W, x, xe, y, base, l, f, s0, t0, gx[0], gx[1], hx[0], hx[1], zq, zx,
+                img_span(tp, fr_g + y * FR_W, fr_z + y * FR_W, x, xe, y, base, l, f, s0, t0, gx[0], gx[1], hx[0], hx[1], zq, zx,
                          hy[0], hy[1], zy);
             else
                 span(tp, fr_g + y * FR_W, fr_z + y * FR_W, x, xe, y, base, l, f, s0, t0, gx[0], gx[1], hx[0], hx[1], zq, zx);
@@ -1517,12 +1536,19 @@ void dr_poly_any(const struct dv *in, int n, int ramp, int cull, int any)
             return;
     }
     tp.img = 0;
-    if (MORE && dr_img) {              /* an image's coordinates, in 1/256 texel, times the inverse depth over 256 */
+    if (MORE && dr_img) {
+        /* Interpolate offsets from one corner. Translating every UV by
+           whole repeats now leaves the planes unchanged, even on a slope.
+           Add the origin back in Q16 texels when taking each sample. */
+        i64 w = (i64)1 << dr_img->wlog, h = (i64)1 << dr_img->hlog;
+
         tp.img = dr_img;
+        tp.ou = (uint32_t)(v->u * w);
+        tp.ov = (uint32_t)(v->v * h);
         tx = &tp;
         for (i = 0; i < n; i++) {
-            s[i].s = ((i64)v[i].u << dr_img->wlog >> 8) * s[i].z >> 8;
-            s[i].t = ((i64)v[i].v << dr_img->hlog >> 8) * s[i].z >> 8;
+            s[i].s = ((((i64)v[i].u - v->u) * w) >> 8) * s[i].z >> 8;
+            s[i].t = ((((i64)v[i].v - v->v) * h) >> 8) * s[i].z >> 8;
         }
     } else
         tx = glow || (cull & DR_FLAT) || dr_decal || dr_lay ? 0 : texture(&tp, v, n, ramp, s);

@@ -114,6 +114,41 @@ static void edges(int w)
     }
 }
 
+static void repeat(void)
+{
+    struct dv d[] = { screen(100, 100, 960), screen(300, 100, 960), screen(100, 300, 960) };
+    int i = 120 * FR_W + 120;
+
+    /* The same texel on both sides of zero, at an exact boundary and
+       half a texel in, even thousands of repeats from the origin. */
+    for (int n = -4096; n <= 4096; n += 4096) {
+        for (int k = 0; k < 3; k++) {
+            d[k].u = n * 65536 + 16384;
+            d[k].v = -n * 65536 + 8192;
+        }
+        fr_clear();
+        dr_begin();
+        dr_poly(d, 3, 1, 0);
+        if (!fr_z[i] || fr_ic[i] != pal[1])
+            fail("wrong repeating texel", 120, 120);
+    }
+
+    /* 6001 texels per pixel. A seven-pixel span runs through 42007,
+       so its Q16 difference needs more than a signed word. */
+    d[0] = screen(100, 100, 81920);
+    d[1] = screen(108, 100, 81920);
+    d[2] = screen(100, 108, 81920);
+    d[1].u = 12002 * 65536;
+    fr_clear();
+    dr_begin();
+    dr_poly(d, 3, 1, 0);
+    for (int x = 0; x < 7; x++) {
+        i = 100 * FR_W + 100 + x;
+        if (!fr_z[i] || fr_ic[i] != pal[x & 3])
+            fail("wide repeating span", 100 + x, 100);
+    }
+}
+
 int main(void)
 {
     struct dv d[4];
@@ -182,6 +217,7 @@ int main(void)
     depth();
     edges(13);
     edges(300);
+    repeat();
     dr_img = 0;
 
     /* An edge 1/16 pixel before the centre, the whole image 1.5
