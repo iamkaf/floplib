@@ -43,7 +43,8 @@
    TAG its four letters, SIZE in decimal; KEY=VALUE how its stream differs
    from datafile.py's stream() (preset, dict_size, lc, lp, pb, mode,
    nice_len, mf, depth, as liblzma and Python's lzma number them), or
-   stored: kept whole, as CORE is; and under=N, N bytes after its own of
+   stored: kept whole, as CORE is, and only CORE (loadable(): what the
+   game's loader reads, as datafile.py says); and under=N, N bytes after its own of
    what it is made of, for FILE.parts: lines "BYTES LABEL", as the core's
    are. --from FILE: the sections from FILE (- standard input), one maker's
    output (datafile.py's --made writes it), in place of the makers.
@@ -285,7 +286,8 @@ static void lzma1(buf *out, const uint8_t *in, size_t n, uint32_t level, uint32_
 }
 
 /* datafile.py's stream(): LZMA1 at its strongest, but for nice_len 32,
-   then t's. */
+   then t's. Its window is preset 9's, 64 MiB, cut by Heddle's compress()
+   to the decoder's, HEDDLE_WINDOW_BITS, as datafile.py cuts it. */
 static void stream(buf *out, const uint8_t *in, size_t n, const tune *t)
 {
     lzma1(out, in, n, 9 | 0x80000000u, 32, t);
@@ -608,9 +610,34 @@ static void makers(const char *list, const char *out, const char *core_dir)
 
 /* ---- the file ---- */
 
+/* Stops unless x is a section the game's loader reads, as datafile.py's
+   loadable(), in its words: base/data.c and card.c give every section but
+   CORE, which the shells read whole, to Heddle's decoder, which reads
+   lc/lp/pb 3/0/2 and no match further back than its window. */
+static void loadable(const section *x)
+{
+    uint32_t v[3] = { 3, 0, 2 };
+    static const char *const lclppb[3] = { "lc", "lp", "pb" };
+    if (x->t.stored != !strcmp(x->tag, "CORE"))
+        stop("section %s: %s", x->tag, x->t.stored ? "only CORE is stored whole: the game's loader unpacks the rest"
+                                                   : "CORE is stored whole: the shells read it so");
+    for (int i = 0; i < x->t.n; i++) {
+        if (!strcmp(x->t.key[i], "dict_size") && x->t.value[i] > 1u << HEDDLE_WINDOW_BITS)
+            stop("section %s: dict_size %u is past the game's decoder's window, %u", x->tag, x->t.value[i],
+                 1u << HEDDLE_WINDOW_BITS);
+        for (int k = 0; k < 3; k++)
+            if (!strcmp(x->t.key[i], lclppb[k]))
+                v[k] = x->t.value[i];
+    }
+    if (v[0] != 3 || v[1] || v[2] != 2)
+        stop("section %s: lc/lp/pb %u/%u/%u, where the game's decoder reads 3/0/2", x->tag, v[0], v[1], v[2]);
+}
+
 static void pack_file(const char *out, int weigh)
 {
     buf head = { 0 }, body = { 0 }, data = { 0 };
+    for (int i = 0; i < nsecs; i++)
+        loadable(&secs[i]);
     for (int i = 0; i < nsecs; i++)
         if (secs[i].t.stored)
             put(&secs[i].packed, secs[i].raw.b, secs[i].raw.n);

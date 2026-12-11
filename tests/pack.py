@@ -8,15 +8,22 @@ pack.c, built by gcc and by clang with every warning an error, as it is
 and with liblzma (-DHEDDLE_LIBLZMA), and: the liblzma build's files the
 Python's byte for byte, whose LZMA is liblzma's too; the build as it is,
 whose streams the LZMA SDK's encoder makes, its files the Python's but for
-the streams' bytes, each stream read back to the same section. Of:
+the streams' bytes, each stream read back to the same section. Every data
+file and stream is read back by the game's own loader (base/data.c and
+Heddle's decoder, tests/pack/load.c), as a shell links it and as an image
+does, never by another decoder: one with a wider window took a stream the
+game refuses. Of:
 - the example's data file, its .parts and its .index, from its sections by
   each packer (look.c beside look.py), and by pack.c again with no Python
   on PATH;
 - sections of every kind of stream (each key a section's TUNE may set, a
-  preset of each kind, stored, and with parts), packed by datafile.py,
+  preset of each kind, CORE stored, and with parts), packed by datafile.py,
   which writes them for pack.c's --from (--made), and by pack.c from them;
   and by datafile.py handing them to pack.c (write(c=...)), its index's
-  extra keys too;
+  extra keys too; and the settings the game's loader could not read, which
+  both refuse in the same words;
+- a section of 9 MiB whose noise comes again 9 MiB on, which a window wider
+  than the decoder's 8 MiB packed into a file the game refused;
 - the example's core linked as an image (tests/pack/table.c), its CORE,
   core.img and CORE.parts by pack/image and by pack.c's image, and --blind
   too; and an image with an 8 KB stack frame (tests/pack/deep.c), which
@@ -91,32 +98,64 @@ def build():
             check(f"pack.c builds with {cc}{' and liblzma' if kind == 'xz' else ''}", not r.returncode,
                   r.stderr.strip())
             made.setdefault(kind, exe)
+    for kind, extra in (("shell", []), ("image", ["-DHEDDLE_CHECKED"])):
+        exe = LOAD[kind] = os.path.join(OUT, f"load-{kind}")
+        r = subprocess.run(["gcc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", *extra, "tests/pack/load.c",
+                            "base/data.c", "heddle/unpack.c", "heddle/unsplit.c", "-o", exe],
+                           cwd=ROOT, capture_output=True, text=True)
+        check(f"the game's loader builds as {'an image' if extra else 'a shell'} links it", not r.returncode,
+              r.stderr.strip())
     return made
 
 
-def unpacked(stream, tune):
-    """A section's stream read back whole, as base/data.c's decoder must:
-    its bytes, or None."""
-    tune = tune or {}
-    d = lzma.LZMADecompressor(lzma.FORMAT_RAW, filters=[{
-        "id": lzma.FILTER_LZMA1, "dict_size": 1 << 26, **{k: tune.get(k, v) for k, v in (("lc", 3), ("lp", 0), ("pb", 2))}}])
-    try:
-        out = d.decompress(stream)
-    except lzma.LZMAError:
+LOAD = {}   # the game's loader, tests/pack/load.c, by how it is built: shell, image
+
+
+def by_loader(what, args, stdin=None):
+    """What each build of the game's loader gives for args, the same from
+    both, or None if both refuse it."""
+    got = [subprocess.run([LOAD[k], *args], input=stdin, capture_output=True) for k in ("shell", "image")]
+    if got[0].returncode != got[1].returncode or got[0].returncode > 1 or got[0].stdout != got[1].stdout:
+        check(f"{what}: both builds of the game's loader read it alike", False,
+              " / ".join(g.stderr.decode().strip() or f"exit {g.returncode}" for g in got))
         return None
-    return out if d.eof and not d.unused_data else None
+    return None if got[0].returncode else got[0].stdout
 
 
-def alike(what, a, b, tunes=None):
+def loaded(path):
+    """The sections of the data file at path as the game loads them,
+    [(tag, bytes)] (CORE and CARD empty: the shells'), or None if refused."""
+    out = by_loader(path, [path])
+    if out is None:
+        return None
+    sections, at = [], 0
+    while at < len(out):
+        nl = out.index(b"\n", at)
+        tag, size = out[at:nl].split()
+        sections.append((tag.decode(), out[nl + 1:nl + 1 + int(size)]))
+        at = nl + 1 + int(size)
+    return sections
+
+
+def expected(sections):
+    """What loaded() gives of a file of sections, [(tag, raw bytes)]."""
+    return [(tag, b"" if tag in ("CORE", "CARD") else raw) for tag, raw in sections]
+
+
+def unpacked(what, stream, size):
+    """A raw stream of size bytes read back whole by the game's decoder,
+    as image.c reads the core's relocations: its bytes, or None."""
+    return by_loader(what, ["-", str(size)], stream)
+
+
+def alike(what, a, b):
     """a, a file of the build as it is, is b's, the Python's, but for its
-    streams' bytes: the same sections, each stream read back to b's, and
-    the same stored bytes."""
+    streams' bytes: the same sections, the game's loader reading each
+    stream of a back to b's, and the same stored bytes."""
     x, y = datafile.read(a), datafile.read(b)
-    ok = len(x) == len(y)
-    for (tag, raw, s), (tag2, raw2, s2) in zip(x, y):
-        tune = (tunes or {}).get(tag, {})
-        ok = ok and tag == tag2 and raw == raw2 and (s == s2 if tune is None else
-                                                     unpacked(s, tune) == unpacked(s2, tune) is not None)
+    ok = len(x) == len(y) and all(tag == tag2 and raw == raw2 and (s == s2 or tag != "CORE")
+                                  for (tag, raw, s), (tag2, raw2, s2) in zip(x, y))
+    ok = ok and loaded(a) == loaded(b) is not None
     check(what, ok, f"{a}'s sections are not {b}'s")
 
 
@@ -132,6 +171,8 @@ def example(c):
     for n in names:
         same(f"the example's {n[11:] or 'data file'}, by each packer", os.path.join(into, n + ".py"),
              os.path.join(into, n))
+    check("the example's data file, read by the game's loader", loaded(os.path.join(into, "EXAMPLE.DAT.py")),
+          "it refuses it")
     run(c["sdk"], "--into", into, cwd=ex)
     alike("the example's data file, by the SDK's encoder", os.path.join(into, "EXAMPLE.DAT"),
           os.path.join(into, "EXAMPLE.DAT.py"))
@@ -162,16 +203,16 @@ def streams(c):
         return b" ".join(rng.choice(words) for _ in range(n))
     sections = [("ZERO", b""), ("TEXT", prose(3000)), ("RAND", rng.randbytes(5000)),
                 ("NICE", prose(2000)), ("DEEP", prose(2000)), ("DICT", prose(4000)), ("LCPB", prose(2000)),
-                ("MFHC", prose(2000)), ("FAST", prose(2000)), ("PRE6", prose(2000)), ("KEPT", rng.randbytes(300)),
+                ("MFHC", prose(2000)), ("FAST", prose(2000)), ("PRE6", prose(2000)), ("CORE", rng.randbytes(300)),
                 ("PRE0", prose(2000)), ("PRE3", prose(2000)), ("PRE4", prose(2000)), ("PR3E", prose(2000)),
-                ("PR5E", prose(2000)), ("TEXT", prose(100))]
+                ("PR5E", prose(2000)), ("WIDE", prose(2000)), ("TEXT", prose(100))]
     extreme = lzma.PRESET_EXTREME
     tunes = {"NICE": {"nice_len": 27}, "DEEP": {"nice_len": 12, "depth": 6}, "DICT": {"dict_size": 1 << 16},
-             "LCPB": {"lc": 0, "lp": 2, "pb": 0}, "MFHC": {"mf": lzma.MF_HC4},
+             "LCPB": {"lc": 3, "lp": 0, "pb": 2}, "MFHC": {"mf": lzma.MF_HC4},
              "FAST": {"mode": lzma.MODE_FAST, "mf": lzma.MF_HC3, "nice_len": 16}, "PRE6": {"preset": 6},
-             "KEPT": None, "PRE0": {"preset": 0}, "PRE3": {"preset": 3}, "PRE4": {"preset": 4},
-             "PR3E": {"preset": 3 | extreme}, "PR5E": {"preset": 5 | extreme}}
-    under = {"KEPT": [("100", "first.c\n"), ("200", " the second one.c ")]}
+             "CORE": None, "PRE0": {"preset": 0}, "PRE3": {"preset": 3}, "PRE4": {"preset": 4},
+             "PR3E": {"preset": 3 | extreme}, "PR5E": {"preset": 5 | extreme}, "WIDE": {"dict_size": 1 << 23}}
+    under = {"CORE": [("100", "first.c\n"), ("200", " the second one.c ")]}
     out = os.path.join(OUT, "streams", "S.DAT")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     datafile.write(out, sections, under, tunes=tunes)
@@ -181,8 +222,10 @@ def streams(c):
     run(c["xz"], "-o", out, "--from", out + ".made")
     for n in ("", ".parts", ".index"):
         same(f"every kind of stream: the file{n}", out + n + ".py", out + n)
+    check("every kind of stream, read by the game's loader", loaded(out + ".py") == expected(sections),
+          "not the sections packed")
     run(c["sdk"], "-o", out, "--from", out + ".made")
-    alike("every kind of stream, by the SDK's encoder", out, out + ".py", tunes)
+    alike("every kind of stream, by the SDK's encoder", out, out + ".py")
     extra = {"lines": ["ab", "cd"]}
     py = datafile.write(out, sections, under, True, tunes, extra)
     for n in ("", ".parts", ".index"):
@@ -191,6 +234,46 @@ def streams(c):
     for n in ("", ".parts", ".index"):
         same(f"every kind of stream, handed to pack.c: the file{n}", out + n + ".py", out + n)
     check("every kind of stream, handed to pack.c: the report", py[1] == cc[1], f"{py[1]} against {cc[1]}")
+
+
+def far(c):
+    """The input a window wider than the decoder's packed into a file the
+    game refused: 4 KiB of noise, 9 MiB of zeros and the noise again, whose
+    match is 9 MiB back. Each packer's file, read back whole by the game's
+    loader."""
+    noise = random.Random(5).randbytes(4096)
+    sections = [("AWAY", noise + bytes(9 << 20) + noise)]
+    out = os.path.join(OUT, "far", "F.DAT")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    datafile.write(out, sections)
+    datafile.write_made(out + ".made", sections, {})
+    os.replace(out, out + ".py")
+    run(c["xz"], "-o", out, "--from", out + ".made")
+    same("a match 9 MiB back: the file, by each packer", out + ".py", out)
+    run(c["sdk"], "-o", out + ".sdk", "--from", out + ".made")
+    for who, f in (("the Python", out + ".py"), ("the SDK's encoder", out + ".sdk")):
+        check(f"a match 9 MiB back, by {who} ({os.path.getsize(f)} bytes), read by the game's loader",
+              loaded(f) == expected(sections), "it refuses it")
+
+
+def refused(c):
+    """What the game's loader could not read: refused by datafile.py and by
+    pack.c, in the same words."""
+    out = os.path.join(OUT, "refused", "R.DAT")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    for tag, tune in (("TEXT", {"dict_size": (1 << 23) + 1}), ("TEXT", {"lc": 0}), ("TEXT", {"lc": 2, "lp": 1}),
+                      ("TEXT", {"pb": 0}), ("KEPT", None), ("CORE", {})):
+        sections, tunes = [(tag, b"bytes the game would not read")], {tag: tune}
+        try:
+            datafile.write(out, sections, tunes=tunes)
+            py = "it took it"
+        except SystemExit as e:
+            py = str(e)
+        datafile.write_made(out + ".made", sections, tunes)
+        r = subprocess.run([c["sdk"], "-o", out, "--from", out + ".made"], capture_output=True, text=True)
+        check(f"section {tag} {'stored' if tune is None else tune or 'not stored'}: refused alike by each packer",
+              r.returncode == 1 and py.startswith("floplib pack: section") and r.stderr.strip() == py,
+              f"{py!r} against {r.stderr.strip()!r}")
 
 
 def bulk(d):
@@ -249,11 +332,12 @@ def image(c):
             same(f"the example's core{' ' + blind[0] if blind else ''} by the SDK's encoder: {n}",
                  os.path.join(py, n), os.path.join(sdk, n))
         a, b = read(os.path.join(sdk, "CORE")), read(os.path.join(py, "CORE"))
-        rel = struct.unpack_from("<I", a, 20)[0]
+        nrel, rel = struct.unpack_from("<II", a, 16)
         sys.path.insert(0, os.path.join(ROOT, "heddle"))
         import heddle  # noqa: E402  ../heddle/heddle.py, the reader
         check(f"the example's core{' ' + blind[0] if blind else ''} by the SDK's encoder: CORE read back",
-              a[:20] == b[:20] and unpacked(a[24:24 + rel], {}) == unpacked(b[24:24 + struct.unpack_from("<I", b, 20)[0]], {})
+              a[:20] == b[:20] and unpacked("the SDK's relocations", a[24:24 + rel], 4 * nrel)
+              == unpacked("the Python's relocations", b[24:24 + struct.unpack_from("<I", b, 20)[0]], 4 * nrel) is not None
               and heddle.unpack(a[24 + rel:]) == read(os.path.join(py, "core.img")), "other sections")
     core = read(os.path.join(d, "c", "CORE"))
     check("the example's core has relocations and a grouped member",
@@ -463,6 +547,8 @@ def main():
     else:
         example(c)
         streams(c)
+        far(c)
+        refused(c)
         image(c)
         shells(c)
         cards()

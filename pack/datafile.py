@@ -16,6 +16,14 @@ The file, all little-endian:
             raw LZMA1, lc=3 lp=0 pb=2, except a section a module stores
             whole (CORE, pack/core.py)
 
+Every stream is one the game's own loader reads: base/data.c and card.c
+give it to Heddle's decoder (../heddle/unpack.c), which takes lc/lp/pb
+3/0/2 and a match no further back than its window, 8 MiB (heddle.WINDOW,
+read from heddle.h, where the decoder reads it). So a stream's window is
+cut to that, whatever its preset's, and the packers refuse what the loader
+could not read (loadable()): another lc/lp/pb, a dict_size past the
+window, a section other than CORE stored whole, or CORE not.
+
 One stream per section: one stream per kind of data packs better than one
 of them all, and a section can be dropped or added alone. SEED is the
 format's version: a file of another version fails the checksum.
@@ -66,7 +74,7 @@ tag, for a size report, and FILE.index, the sha256 of the file and a hash
 of each section's bytes, by which a build store can keep what used only
 some of them.
 
-Standard library only."""
+Standard library only, and ../heddle's heddle.py for the decoder's window."""
 import argparse
 import hashlib
 import importlib.util
@@ -80,6 +88,8 @@ import sys
 sys.dont_write_bytecode = True  # no __pycache__ beside the modules
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "heddle"))
+import heddle  # noqa: E402  ../heddle/heddle.py: WINDOW and liblzma's PRESET_DICT
 SEED = 0x1d30373c       # the format's version: also base/data.c's, image.c's and card.c's
 MAX_SECTIONS = 32
 LINE = re.compile(r'#define\s+GAME_([A-Z]+)\s+"([^"\\]*)"')
@@ -100,11 +110,29 @@ def manifest(path):
 def stream(raw, **tune):
     """A section's stream: LZMA1 at its strongest, but for nice_len 32,
     not the preset's 273: the encoder looks for shorter matches, the
-    decoder is the same, and the file is smaller. tune: the module's TUNE
-    for the section's tag."""
+    decoder is the same, and the file is smaller; and for the window, the
+    preset's but no wider than the decoder's (heddle.WINDOW), where
+    preset 9's is 64 MiB. tune: the module's TUNE for the section's tag."""
+    preset = tune.get("preset", 9 | lzma.PRESET_EXTREME)
     return lzma.compress(raw, format=lzma.FORMAT_RAW, filters=[{
-        "id": lzma.FILTER_LZMA1, "preset": 9 | lzma.PRESET_EXTREME,
+        "id": lzma.FILTER_LZMA1, "preset": preset, "dict_size": min(heddle.PRESET_DICT[preset & 0x1F], heddle.WINDOW),
         "lc": 3, "lp": 0, "pb": 2, "nice_len": 32, **tune}])
+
+
+def loadable(tag, tune):
+    """Exits unless a section of tag, packed by tune (its TUNE, None when
+    stored), is one the game's loader reads (the format, above); pack.c
+    refuses the same, in the same words."""
+    if (tune is None) != (tag == "CORE"):
+        sys.exit(f"floplib pack: section {tag}: " + ("only CORE is stored whole: the game's loader unpacks the rest"
+                                                     if tune is None else "CORE is stored whole: the shells read it so"))
+    tune = tune or {}
+    if tune.get("dict_size", 0) > heddle.WINDOW:
+        sys.exit(f"floplib pack: section {tag}: dict_size {tune['dict_size']} is past the game's decoder's "
+                 f"window, {heddle.WINDOW}")
+    if (tune.get("lc", 3), tune.get("lp", 0), tune.get("pb", 2)) != (3, 0, 2):
+        sys.exit(f"floplib pack: section {tag}: lc/lp/pb {tune.get('lc', 3)}/{tune.get('lp', 0)}/{tune.get('pb', 2)}, "
+                 f"where the game's decoder reads 3/0/2")
 
 
 def read(path):
@@ -286,6 +314,8 @@ def write(out, sections, under=None, weigh=False, tunes=None, extra=None, c=None
     if len(sections) > MAX_SECTIONS:
         sys.exit(f"floplib pack: more than {MAX_SECTIONS} sections")
     under, tunes = under or {}, tunes or {}
+    for tag, _ in sections:
+        loadable(tag, tunes.get(tag, {}))
     if c:
         return write_c(c, out, sections, under, weigh, tunes, extra)
 
