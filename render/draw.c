@@ -637,6 +637,12 @@ static i64 image_uv(i64 s, i64 zq)
     return whole * 65536 + (s < 0 ? -1 - ((-1 - s) / z) : s / z);
 }
 
+static void image_row(int y)
+{
+    fr_iy0 = y < fr_iy0 ? y : fr_iy0;
+    fr_iy1 = y + 1 > fr_iy1 ? y + 1 : fr_iy1;
+}
+
 /* A row of an image on a face (dr_img): span()'s steps, a texel each
    pixel, its colour kept beside the word (frame.h's fr_ic), a cutout's
    clear texels passed over. dsy, dty and zqy are s's, t's and zq's steps a
@@ -739,10 +745,8 @@ static void img_span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int x
         S += (uint64_t)ds * n;
         T += (uint64_t)dt * n;
     }
-    if (any) {
-        fr_iy0 = y < fr_iy0 ? y : fr_iy0;
-        fr_iy1 = y + 1 > fr_iy1 ? y + 1 : fr_iy1;
-    }
+    if (any)
+        image_row(y);
 }
 
 /* An untextured row of FILL4 pixels or more, x .. xe - 1: each nearer
@@ -928,6 +932,7 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
     uint64_t kz;
     int32_t gx[2], gy[2];
     int y, mid, end;
+    const struct dr_img *solid = MORE && tp && tp->img && !tp->img->wlog && !tp->img->hlog ? tp->img : 0;
 
     if (b->y < a->y) { t = a; a = b; b = t; }
     if (c->y < b->y) { t = b; b = c; c = t; }
@@ -967,7 +972,7 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
     GRAD(0, l);
     GRAD(1, f);
 #undef GRAD
-    if (tp) {
+    if (tp && !solid) {
         hx[0] = per_px((b->s - a->s) * dy2 - (c->s - a->s) * dy1, area);
         hy[0] = per_px((c->s - a->s) * dx1 - (b->s - a->s) * dx2, area);
         hx[1] = per_px((b->t - a->t) * dy2 - (c->t - a->t) * dy1, area);
@@ -1111,6 +1116,29 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
         ey = y * ONE + HALF - a->y;
         l = (uint32_t)a->l + (uint32_t)((gx[0] * ex + gy[0] * ey) >> SUB);
         f = (uint32_t)a->f + (uint32_t)((gx[1] * ex + gy[1] * ey) >> SUB);
+        /* A material without a texture is an image of one texel. It
+           still has its own colour, depth and normal, but no coordinates
+           to interpolate and divide by inverse depth. */
+        if (solid) {
+            uint32_t col = solid->pal[solid->px[0]];
+            uint64_t z = kz + (uint64_t)zx * x;
+            int i = y * FR_W + x, any = 0;
+
+            if (col >> 24 < solid->cutoff)
+                continue;
+            for (; x < xe; x++, i++, z += (uint64_t)zx, l += gx[0], f += gx[1])
+                if (ZI(z) > fr_z[i]) {
+                    fr_z[i] = fr_iz[i] = ZI(z);
+                    fr_g[i] = base | (l >> 16 & 255) << 8 | (f & 0xff0000);
+                    fr_ic[i] = col;
+                    if (dr_nbuf)
+                        dr_nbuf[i] = dr_nrm;
+                    any = 1;
+                }
+            if (any)
+                image_row(y);
+            continue;
+        }
         /* s and t's gradients four bits short: near the eye a face's
            coordinates carry its inverse depth, and times SUB-bit lengths
            they passed 64 bits */
