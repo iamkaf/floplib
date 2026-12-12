@@ -246,6 +246,24 @@ static void clipped(void)
     dr_img_lod = lod;
 }
 
+/* 1024 repeats across a face filling the picture, at a = 640 and 1280:
+   at (0, 0), half a pixel in, column 0.5 * 1024 * 256 / 640. Near, a
+   coordinate's difference times a height passed 64 bits. */
+static void near_face(void)
+{
+    int lod = dr_img_lod;
+
+    make_columns();
+    dr_img_lod = 0;
+    for (int a = 640; a <= 1280; a *= 2) {
+        struct dv d[] = { screen(0, 0, a), screen(640, 0, a), screen(0, 360, a) };
+        d[1].u = 1024 << 16;
+        if ((texel_at(&col, d, 0, 0) & 255) != 204)
+            fail(a == 640 ? "a near face's coordinates overflowed" : "a face's coordinates", 0, 0);
+    }
+    dr_img_lod = lod;
+}
+
 int main(void)
 {
     struct dv d[4];
@@ -347,6 +365,7 @@ int main(void)
     /* after the pictures the digest holds */
     single_texel();
     clipped();
+    near_face();
     printf(fails ? "image: %d failed\n" : "image: all held\n", fails);
     return fails != 0;
 }

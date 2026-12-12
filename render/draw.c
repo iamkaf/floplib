@@ -936,6 +936,24 @@ static inline __attribute__((always_inline)) i64 per_px(i64 num, i64 area)
     return q * ONE + (num - q * area) * ONE / area;
 }
 
+/* A texture coordinate's step a pixel, (p d - q e) / area, per_px's: p and
+   q its differences along two edges, d and e lengths across them. Near
+   the eye p and q carry the inverse depth, and on a face that repeats its
+   image many times their products with the lengths pass 64 bits. Then p
+   and q are taken k bits short, so each product stays under 2^62, and the
+   step is k bits up: k bits of a coordinate that large are far below a
+   texel. Every other face's step is as before. */
+static i64 uv_grad(i64 p, i64 d, i64 q, i64 e, i64 area)
+{
+    uint64_t m = (uint64_t)(p < 0 ? -p : p) | (uint64_t)(q < 0 ? -q : q);
+    uint64_t n = (uint64_t)(d < 0 ? -d : d) | (uint64_t)(e < 0 ? -e : e);
+    int k = m && n ? 66 - __builtin_clzll(m) - __builtin_clzll(n) : 0;
+
+    if (k <= 0)
+        return per_px(p * d - q * e, area);
+    return per_px((p >> k) * d - (q >> k) * e, area) * ((i64)1 << k);
+}
+
 /* One triangle, a row at a time. The attributes are planes over the
    picture, so only the two edges are walked; a pixel is in when its centre
    is, which makes edges shared by two triangles exact. */
@@ -989,10 +1007,10 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
     GRAD(1, f);
 #undef GRAD
     if (tp && !solid) {
-        hx[0] = per_px((b->s - a->s) * dy2 - (c->s - a->s) * dy1, area);
-        hy[0] = per_px((c->s - a->s) * dx1 - (b->s - a->s) * dx2, area);
-        hx[1] = per_px((b->t - a->t) * dy2 - (c->t - a->t) * dy1, area);
-        hy[1] = per_px((c->t - a->t) * dx1 - (b->t - a->t) * dx2, area);
+        hx[0] = uv_grad(b->s - a->s, dy2, c->s - a->s, dy1, area);
+        hy[0] = uv_grad(c->s - a->s, dx1, b->s - a->s, dx2, area);
+        hx[1] = uv_grad(b->t - a->t, dy2, c->t - a->t, dy1, area);
+        hy[1] = uv_grad(c->t - a->t, dx1, b->t - a->t, dx2, area);
     }
 
     edge(&L, a, c, y);
