@@ -637,6 +637,14 @@ static i64 image_uv(i64 s, i64 zq)
     return whole * 65536 + (s < 0 ? -1 - ((-1 - s) / z) : s / z);
 }
 
+/* A step held to 32 bits, as a level is chosen from it: 32768 texels a
+   pixel is past every level, and the squares of two such steps fit 64
+   bits. Within the range, the step as it is. */
+static i64 clamp32(i64 d)
+{
+    return d > INT32_MAX ? INT32_MAX : d < INT32_MIN ? INT32_MIN : d;
+}
+
 static void image_row(int y)
 {
     fr_iy0 = y < fr_iy0 ? y : fr_iy0;
@@ -670,7 +678,11 @@ static void img_span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int x
            difference before wrapping, then wrap only the samples. */
         i64 u1 = image_uv((i64)(S + (uint64_t)ds * n), zq1);
         i64 v1 = image_uv((i64)(T + (uint64_t)dt * n), zq1);
-        int32_t du = (int32_t)((u1 - u0) / n), dv = (int32_t)((v1 - v0) / n), ou[4], ov[4];
+        /* The steps a pixel, Q16 texels. The samples step in 32 bits,
+           which drops only whole repeats; the level is chosen from the
+           whole step, held to 32 bits (clamp32()), past every level's. */
+        i64 du = (u1 - u0) / n, dv = (v1 - v0) / n;
+        int32_t ou[4], ov[4];
         int nt = 1, shift = 0, lq = 0;
         uint32_t u = tp->ou + (uint32_t)u0, v = tp->ov + (uint32_t)v0;
         const uint32_t *lv[2] = { 0, 0 };
@@ -678,15 +690,16 @@ static void img_span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int x
             /* the level whose texel is about a pixel, Q4: from the larger of a pixel's steps across and down, on
                the image, Q16 texels; a row down worked out at the span's start */
             i64 zd = zq + zqy;
-            int32_t duy = (int32_t)(image_uv((i64)(S + (uint64_t)dsy), zd) - u0);
-            int32_t dvy = (int32_t)(image_uv((i64)(T + (uint64_t)dty), zd) - v0);
-            uint64_t rx = (uint64_t)((i64)du * du) + (uint64_t)((i64)dv * dv);
-            uint64_t ry = (uint64_t)((i64)duy * duy) + (uint64_t)((i64)dvy * dvy);
+            i64 dux = clamp32(du), dvx = clamp32(dv);
+            i64 duy = clamp32(image_uv((i64)(S + (uint64_t)dsy), zd) - u0);
+            i64 dvy = clamp32(image_uv((i64)(T + (uint64_t)dty), zd) - v0);
+            uint64_t rx = (uint64_t)(dux * dux) + (uint64_t)(dvx * dvx);
+            uint64_t ry = (uint64_t)(duy * duy) + (uint64_t)(dvy * dvy);
             uint64_t r = rx > ry ? rx : ry, rs = rx > ry ? ry : rx;
             if (dr_img_aniso > 1 && !im->cutoff && r >> 34 && r >> 2 >= rs) {
                 /* Two or four taps along the longer step. Each is
                    centred on its share of the step, in quarters or eighths. */
-                i64 au = rx > ry ? du : duy, av = rx > ry ? dv : dvy;
+                i64 au = rx > ry ? dux : duy, av = rx > ry ? dvx : dvy;
                 shift = dr_img_aniso > 2 && r >> 36 && r >> 4 >= rs ? 2 : 1;
                 nt = 1 << shift;
                 r >>= 2 * shift;       /* the squared step at the finer level */

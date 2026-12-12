@@ -264,6 +264,34 @@ static void near_face(void)
     dr_img_lod = lod;
 }
 
+/* Black and white squares whose eight mips are all grey, drawn 65536
+   texels a pixel one way and a texel the other: the coarsest level. The
+   step had been cut to 32 bits, which made it 0 and chose level 0. */
+static void long_step(void)
+{
+    static uint8_t squares[256 * 256];
+    static uint32_t grey[21845];
+    static const uint32_t black_white[2] = { 0xff000000u, 0xffffffffu };
+    const struct dr_img sq = { squares, black_white, 8, 8, 0, 8, grey };
+    int lod = dr_img_lod, aniso = dr_img_aniso;
+
+    for (int i = 0; i < 256 * 256; i++)
+        squares[i] = (uint8_t)((i ^ i >> 8) & 1);
+    for (int i = 0; i < 21845; i++)
+        grey[i] = 0xff808080u;
+    dr_img_lod = 8;
+    for (dr_img_aniso = 1; dr_img_aniso <= 4; dr_img_aniso += 3)
+        for (int axis = 0; axis < 2; axis++) {
+            struct dv d[] = { screen(100, 100, 81920), screen(102, 100, 81920), screen(100, 102, 81920) };
+            d[1].u = axis ? 512 : 512 << 16;
+            d[2].v = axis ? 512 << 16 : 512;
+            if ((texel_at(&sq, d, 100, 100) & 0xffffff) != 0x808080)
+                fail(axis ? "a long step down missed the coarsest level" : "a long step across missed the coarsest level",
+                     100, 100);
+        }
+    dr_img_lod = lod, dr_img_aniso = aniso;
+}
+
 int main(void)
 {
     struct dv d[4];
@@ -366,6 +394,7 @@ int main(void)
     single_texel();
     clipped();
     near_face();
+    long_step();
     printf(fails ? "image: %d failed\n" : "image: all held\n", fails);
     return fails != 0;
 }
