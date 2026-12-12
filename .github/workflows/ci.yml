@@ -71,19 +71,9 @@ jobs:
       - run: example/build
       - run: example/check/check
       # The DualSense reports held to ds5-native's Rust crate, at the commit
-      # ds5/ds5.sha256 pins.
-      - name: Find ds5-native's pinned commit
-        id: ds5
-        run: echo "commit=$(sed -n '1s/.*ds5-native commit \([0-9a-f]*\).*/\1/p' ds5/ds5.sha256)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
-        with:
-          repository: iamkaf/ds5-native
-          ref: ${{ steps.ds5.outputs.commit }}
-          path: build/ds5-native
+      # ds5/ds5.sha256 pins, which the check fetches.
       - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
-      # The check builds offline, so ds5-native's crates are fetched first.
-      - run: cargo fetch --locked --manifest-path build/ds5-native/Cargo.toml
-      - run: DS5_NATIVE=build/ds5-native example/feel/check
+      - run: example/feel/check
 
   sink:
     name: Haptics into a stand-in sound card (Linux)

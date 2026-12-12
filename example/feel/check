@@ -4,12 +4,26 @@
 # sound card open the frames they give it, at its own rate and at another,
 # held byte for byte
 # against what ds5-native's Rust crate sends for the same effects
-# (harness.c, reference.rs). Needs cc, and cargo with ds5-native checked out
-# beside floplib ($DS5_NATIVE to say where else); touches no device.
+# (harness.c, reference.rs). Needs cc, git and cargo; touches no device.
+# ds5-native is fetched from GitHub at the commit ds5/ds5.sha256 pins, into
+# build/ds5-native, with its crates; $DS5_NATIVE names a checkout to use
+# instead, its crates already fetched.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
-ds5=$(cd "${DS5_NATIVE:-$root/../ds5-native}" && pwd)
+if [ -n "${DS5_NATIVE:-}" ]; then
+    ds5=$(cd "$DS5_NATIVE" && pwd)
+else
+    ds5=$root/build/ds5-native
+    commit=$(sed -n '1s/.*ds5-native commit \([0-9a-f]*\).*/\1/p' "$root/ds5/ds5.sha256")
+    if [ "$(git -C "$ds5" rev-parse HEAD 2>/dev/null)" != "$commit" ]; then
+        rm -rf "$ds5"
+        git init -q "$ds5"
+        git -C "$ds5" fetch -q --depth 1 https://github.com/iamkaf/ds5-native.git "$commit"
+        git -C "$ds5" -c advice.detachedHead=false checkout -q FETCH_HEAD
+    fi
+    cargo fetch -q --locked --manifest-path "$ds5/Cargo.toml"
+fi
 o=$root/build/feel
 mkdir -p "$o"
 cc -std=c11 -O2 -DHEDDLE_CHECKED -Wall -Wextra -Werror -include "$root/example/manifest.h" -o "$o/harness" \

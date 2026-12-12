@@ -1,19 +1,30 @@
 #!/bin/sh
-# yapper/pin [YAPPER]: floplib's copy of Yapper (~/code/yapper,
-# iamkaf/yapper), made again from its last commit: the voice (yapper.h,
-# yapper.c), which a core compiles in to speak; the phrase compiler
-# (cli.c, compile.c, pitch.c), which a game's build runs to make a phrase
-# table and which never ships; the table's format (FORMAT.md), the MIT
-# licence, and yapper/yapper.sha256, which names the commit and each
-# file's hash. Change it in its own repo, commit there, then run this
-# from floplib's root.
+# yapper/pin [REV | DIR]: floplib's copy of Yapper (iamkaf/yapper), made
+# again from one commit: the voice (yapper.h, yapper.c), which a core
+# compiles in to speak; the phrase compiler (cli.c, compile.c, pitch.c),
+# which a game's build runs to make a phrase table and which never ships;
+# the table's format (FORMAT.md), the MIT licence, and yapper/yapper.sha256,
+# which names the commit and each file's hash. REV is a branch, a tag or a
+# whole commit hash, fetched from GitHub (main when none is given); DIR, a
+# checkout, gives its last commit instead, to try a change before it is
+# pushed. Change it in its own repo, commit there, then run this from
+# floplib's root.
 set -eu
-src=${1:-$HOME/code/yapper}
 files="yapper.h yapper.c cli.c compile.c pitch.c FORMAT.md"
-# shellcheck disable=SC2086
-git -C "$src" diff --quiet HEAD -- $files LICENSE || { echo "yapper/pin: $src has changes not committed" >&2; exit 1; }
-commit=$(git -C "$src" rev-parse HEAD)
-for f in $files LICENSE; do git -C "$src" show "HEAD:$f" > "yapper/$f"; done
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+if [ -d "${1:-}" ]; then
+    src=$1
+    # shellcheck disable=SC2086
+    git -C "$src" diff --quiet HEAD -- $files LICENSE || { echo "yapper/pin: $src has changes not committed" >&2; exit 1; }
+    commit=$(git -C "$src" rev-parse HEAD)
+else
+    src=$tmp
+    git init -q "$src"
+    git -C "$src" fetch -q --depth 1 https://github.com/iamkaf/yapper.git "${1:-main}"
+    commit=$(git -C "$src" rev-parse FETCH_HEAD)
+fi
+for f in $files LICENSE; do git -C "$src" show "$commit:$f" > "yapper/$f"; done
 {
     echo "# Copied from yapper commit $commit (MIT, copyright 2026 Kaf; LICENSE beside these, yapper/pin): the voice, which a core compiles in (yapper.c), and the phrase compiler a game's build runs (cli.c, compile.c, pitch.c), which never ships."
     # shellcheck disable=SC2086
