@@ -660,6 +660,7 @@ static void img_span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int x
     int any = 0, top = im->mips < dr_img_lod ? im->mips : dr_img_lod;
     i64 u0 = image_uv(s, zq), v0 = image_uv(t, zq);
     const uint8_t *by = bayer4 + (y & 3) * 4;
+    int repeat = !dr_img_box[0] && !dr_img_box[1] && dr_img_box[2] == 0xffffffffu && dr_img_box[3] == 0xffffffffu;
 
     top = top < 0 ? 0 : top;
     while (x < xe) {
@@ -669,7 +670,8 @@ static void img_span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int x
            difference before wrapping, then wrap only the samples. */
         i64 u1 = image_uv((i64)(S + (uint64_t)ds * n), zq1);
         i64 v1 = image_uv((i64)(T + (uint64_t)dt * n), zq1);
-        int32_t du = (int32_t)((u1 - u0) / n), dv = (int32_t)((v1 - v0) / n), nt = 1, ou[4], ov[4], lq = 0;
+        int32_t du = (int32_t)((u1 - u0) / n), dv = (int32_t)((v1 - v0) / n), ou[4], ov[4];
+        int nt = 1, shift = 0, lq = 0;
         uint32_t u = tp->ou + (uint32_t)u0, v = tp->ov + (uint32_t)v0;
         const uint32_t *lv[2] = { 0, 0 };
         if (top) {
@@ -681,14 +683,16 @@ static void img_span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int x
             uint64_t rx = (uint64_t)((i64)du * du) + (uint64_t)((i64)dv * dv);
             uint64_t ry = (uint64_t)((i64)duy * duy) + (uint64_t)((i64)dvy * dvy);
             uint64_t r = rx > ry ? rx : ry, rs = rx > ry ? ry : rx;
-            if (dr_img_aniso > 1 && !im->cutoff && r >> 32) {   /* at a slant: taps along the longer step, each from a
-                                                                  level as many times finer (draw.h) */
-                int32_t au = rx > ry ? du : duy, av = rx > ry ? dv : dvy;
-                while (nt < dr_img_aniso && r >> 2 >= rs && r >> 34)
-                    nt <<= 1, r >>= 2;
-                for (int t = 0; t < nt; t++) {   /* the taps' places: the middles of nt equal parts of the step */
-                    int32_t o = (2 * t + 1 - nt) * 32768 / nt;   /* Q16 */
-                    ou[t] = (int32_t)((i64)au * o >> 16), ov[t] = (int32_t)((i64)av * o >> 16);
+            if (dr_img_aniso > 1 && !im->cutoff && r >> 34 && r >> 2 >= rs) {
+                /* Two or four taps along the longer step. Each is
+                   centred on its share of the step, in quarters or eighths. */
+                i64 au = rx > ry ? du : duy, av = rx > ry ? dv : dvy;
+                shift = dr_img_aniso > 2 && r >> 36 && r >> 4 >= rs ? 2 : 1;
+                nt = 1 << shift;
+                r >>= 2 * shift;       /* the squared step at the finer level */
+                for (int t = 0; t < nt; t++) {
+                    int o = 2 * t + 1 - nt;
+                    ou[t] = (int32_t)(au * o >> (shift + 1)), ov[t] = (int32_t)(av * o >> (shift + 1));
                 }
             }
             if (r >> 32) {             /* a texel smaller than a pixel: log2 of the step, Q4, less level 0's */
@@ -712,18 +716,29 @@ static void img_span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int x
                 continue;
             L = lq > 0 ? (lq + by[x & 3]) >> 4 : 0;   /* one level or the next, by the pattern */
             L = L > top ? top : L;
-            if (nt > 1) {              /* at a slant: the taps' mean, each channel, an opaque image's */
+            if (shift) {               /* an opaque image at a slant: the taps' mean */
                 const uint32_t *m = L ? lv[L > lq >> 4] : 0;
-                uint32_t sr = 0, sg = 0, sb = 0;
-                for (int t = 0; t < nt; t++) {
-                    uint32_t tu = tap(u, ou[t], dr_img_box[0], dr_img_box[2]);
-                    uint32_t tv = tap(v, ov[t], dr_img_box[1], dr_img_box[3]);
-                    uint32_t q = L ? m[(tv >> (16 + L) & hm >> L) << (im->wlog - L) | (tu >> (16 + L) & wm >> L)]
-                                   : im->pal[im->px[(tv >> 16 & hm) << im->wlog | (tu >> 16 & wm)]];
-                    sr += q >> 16 & 255, sg += q >> 8 & 255, sb += q & 255;
+                /* Two or four taps need ten bits a channel. Add red
+                   and blue together, with space for the rounding bit. */
+                uint32_t rb = 0x10001u << (shift - 1), green = 0x100u << (shift - 1);
+                /* On a repeating mip the masks alone wrap each tap.
+                   Keep the signed clamps for atlas patches. */
+                if (repeat && L) {
+                    for (int t = 0; t < nt; t++) {
+                        uint32_t tu = u + (uint32_t)ou[t], tv = v + (uint32_t)ov[t];
+                        uint32_t q = m[((tv >> 16 & hm) >> L) << (im->wlog - L) | ((tu >> 16 & wm) >> L)];
+                        rb += q & 0xff00ff, green += q & 0xff00;
+                    }
+                } else {
+                    for (int t = 0; t < nt; t++) {
+                        uint32_t tu = tap(u, ou[t], dr_img_box[0], dr_img_box[2]);
+                        uint32_t tv = tap(v, ov[t], dr_img_box[1], dr_img_box[3]);
+                        uint32_t q = L ? m[(tv >> (16 + L) & hm >> L) << (im->wlog - L) | (tu >> (16 + L) & wm >> L)]
+                                       : im->pal[im->px[(tv >> 16 & hm) << im->wlog | (tu >> 16 & wm)]];
+                        rb += q & 0xff00ff, green += q & 0xff00;
+                    }
                 }
-                sr += (uint32_t)nt >> 1, sg += (uint32_t)nt >> 1, sb += (uint32_t)nt >> 1;
-                c = 0xff000000u | (nt == 2 ? sr >> 1 << 16 | sg >> 1 << 8 | sb >> 1 : sr >> 2 << 16 | sg >> 2 << 8 | sb >> 2);
+                c = 0xff000000u | (rb >> shift & 0xff00ff) | (green >> shift & 0xff00);
             } else if (!L)
                 c = im->pal[im->px[(v >> 16 & hm) << im->wlog | (u >> 16 & wm)]];
             else {
