@@ -479,25 +479,31 @@ static void flat_look(const struct look *l)
         hz[i] = pull((uint32_t)i * 3);
 }
 
+static inline uint32_t lit_texel(uint32_t v, uint32_t c)
+{
+    uint32_t k = img_k[v >> 8 & 255];
+    return ((c & 0xff00ff) * k >> 8 & 0xff00ff) | ((c & 0xff00) * k >> 8 & 0xff00);
+}
+
 /* An image's pixel: its texel c lit by its word v's level, from img_dark
    / 256 of it at level 0 to all of it at 255, and fogged as every pixel
    is: the overlay where its amount beats the pattern's threshold t, or on
    the flat finish paled towards the haze. */
 static uint32_t img_px(uint32_t v, uint32_t c, uint32_t t)
 {
-    uint32_t amt = v >> 16 & 255, k = img_k[v >> 8 & 255], o, sh, w;
+    uint32_t amt = v >> 16 & 255, o, sh, w;
 
 #if RD_CLEAN
     (void)t;
     if (!flat)
-        return fogged(((c & 0xff00ff) * k >> 8 & 0xff00ff) | ((c & 0xff00) * k >> 8 & 0xff00), v);
+        return fogged(lit_texel(v, c), v);
 #else
     if (!flat && amt > t) {
         o = v >> 4 & 15;
         return col[o][((v >> 24) * span[o] + t) >> 8];
     }
 #endif
-    o = ((c & 0xff00ff) * k >> 8 & 0xff00ff) | ((c & 0xff00) * k >> 8 & 0xff00);   /* red and blue at once, then green */
+    o = lit_texel(v, c);
     if (!flat || !(w = ((hz[amt] + t) >> 8) * hazemax / 3))
         return o;
     for (c = o, o = 0, sh = 0; sh < 24; sh += 8) {
@@ -519,8 +525,15 @@ static void images(uint32_t *pixels)
             int32_t i = y * FR_W + x;
             if (!fr_iz[i])
                 continue;
-            if (fr_iz[i] == fr_z[i])
-                pixels[i] = img_px(fr_g[i], fr_ic[i], row[x & 3]);
+            if (fr_iz[i] == fr_z[i]) {
+                uint32_t v = fr_g[i], t = row[x & 3];
+                if (flat || RD_CLEAN)
+                    pixels[i] = img_px(v, fr_ic[i], t);
+                else if ((v >> 16 & 255) <= t)
+                    pixels[i] = lit_texel(v, fr_ic[i]);
+                /* Otherwise the overlay won the dither. The finish
+                   underneath drew it already, even on a figure. */
+            }
             fr_iz[i] = 0;
         }
     }
