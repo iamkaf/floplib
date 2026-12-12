@@ -205,6 +205,47 @@ static void single_texel(void)
         fail("a one-texel image read its texel once a row", 101, 100);
 }
 
+/* A 256 x 256 image whose texel's blue is its column */
+static uint8_t columns[256 * 256];
+static uint32_t blue[256];
+static const struct dr_img col = { columns, blue, 8, 8, 0, 0, 0 };
+
+static void make_columns(void)
+{
+    for (int i = 0; i < 256 * 256; i++)
+        columns[i] = (uint8_t)(i & 255);
+    for (int i = 0; i < 256; i++)
+        blue[i] = 0xff000000u | (uint32_t)i;
+}
+
+/* fr_ic at (x, y) after drawing triangle d with image im */
+static uint32_t texel_at(const struct dr_img *im, const struct dv *d, int x, int y)
+{
+    fr_clear();
+    dr_begin();
+    dr_img = im;
+    dr_poly(d, 3, 1, 0);
+    dr_img = 0;
+    fr_finish(px);
+    return fr_z[y * FR_W + x] ? fr_ic[y * FR_W + x] : 0;
+}
+
+/* Clipped at the right edge, halfway along the top, where u is 0: the
+   corners' -20000 and 20000 repeats are 2^31 apart in Q16. At (0, 0) u is
+   -20000 + 0.5 * 40000 / 1280 repeats, column 160. */
+static void clipped(void)
+{
+    struct dv d[] = { screen(0, 0, 81920), screen(1280, 0, 81920), screen(0, 360, 81920) };
+    int lod = dr_img_lod;
+
+    make_columns();
+    dr_img_lod = 0;
+    d[0].u = d[2].u = -20000 * 65536, d[1].u = 20000 * 65536;
+    if ((texel_at(&col, d, 0, 0) & 255) != 160)
+        fail("clipping overflowed the coordinates", 0, 0);
+    dr_img_lod = lod;
+}
+
 int main(void)
 {
     struct dv d[4];
@@ -305,6 +346,7 @@ int main(void)
     fails += changed(0xa084dfabu);
     /* after the pictures the digest holds */
     single_texel();
+    clipped();
     printf(fails ? "image: %d failed\n" : "image: all held\n", fails);
     return fails != 0;
 }

@@ -1271,9 +1271,12 @@ static i64 inside(struct cam c, int k)
     }
 }
 
+/* p to q by t, Q16 of the way. Image coordinates can lie more than 2^31
+   apart, so the difference is taken in 64 bits; the result, between p and
+   q, fits. */
 static int32_t mix(int32_t p, int32_t q, i64 t)
 {
-    return p + (int32_t)((q - p) * t >> 16);
+    return (int32_t)(p + (((i64)q - p) * t >> 16));
 }
 
 /* The normal, in the world and turned to the eye, of the face being drawn
