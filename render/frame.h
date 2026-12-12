@@ -27,7 +27,9 @@
    - fr_look takes a palette and its ramps; the frame keeps its own copy.
      Call it once before the first frame, and again whenever the look
      changes (a new world, the time of day).
-   - fr_finish writes every one of FR_W * FR_H pixels as 0x00RRGGBB.
+   - fr_finish writes every one of FR_W * FR_H pixels as 0x00RRGGBB, into
+     a buffer of the caller's own: never fr_g, fr_z, fr_ic or fr_iz, which
+     it still reads after it has written pixels.
    - Ramp 0 .. FR_RAMPS - 1 with 1 .. 8 entries each; an entry is 0 .. 15.
      place.h names the ramps. Level 0 is a ramp's first entry, 255 its
      last; between two entries the pattern mixes them.
