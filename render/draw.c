@@ -714,8 +714,9 @@ static void img_span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int x
             int L;
             if (ZI(zq) <= zb[x])
                 continue;
-            L = lq > 0 ? (lq + by[x & 3]) >> 4 : 0;   /* one level or the next, by the pattern */
-            L = L > top ? top : L;
+            /* lq is capped at 16 * top. Even the largest threshold,
+               15, cannot carry an integral level into the next. */
+            L = (lq + by[x & 3]) >> 4;
             if (shift) {               /* an opaque image at a slant: the taps' mean */
                 const uint32_t *m = L ? lv[L > lq >> 4] : 0;
                 /* Two or four taps need ten bits a channel. Add red
@@ -743,7 +744,7 @@ static void img_span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int x
                 c = im->pal[im->px[(v >> 16 & hm) << im->wlog | (u >> 16 & wm)]];
             else {
                 const uint32_t *m = lv[L > lq >> 4];   /* the level above the one below, or that one */
-                c = m[(v >> (16 + L) & hm >> L) << (im->wlog - L) | (u >> (16 + L) & wm >> L)];
+                c = m[((v >> 16 & hm) >> L) << (im->wlog - L) | ((u >> 16 & wm) >> L)];
             }
             if (c >> 24 < im->cutoff)
                 continue;
