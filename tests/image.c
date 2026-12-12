@@ -182,6 +182,29 @@ static void repeat(void)
     }
 }
 
+/* A one-texel image reads its texel at each pixel it draws, as a larger
+   image does, even where drawing changes it. Here the texel is the low
+   byte of the first pixel's own fr_ic: the second pixel shows the colour
+   that the first one's write names. */
+static void single_texel(void)
+{
+    static const uint32_t two[2] = { 0xff000001u, 0xff0000ffu };
+    static const union { uint32_t w; uint8_t b[4]; } order = { 1 };
+    int i = 100 * FR_W + 100;
+    struct dr_img one = { (const uint8_t *)&fr_ic[i] + (order.b[0] ? 0 : 3), two, 0, 0, 0, 0, 0 };
+    struct dv d[] = { screen(100, 100, 960), screen(200, 100, 960), screen(100, 200, 960) };
+
+    fr_ic[i] = 0;
+    fr_clear();
+    dr_begin();
+    dr_img = &one;
+    dr_poly(d, 3, 1, 0);
+    dr_img = 0;
+    fr_finish(px);
+    if (fr_ic[i] != two[0] || fr_ic[i + 1] != two[1])
+        fail("a one-texel image read its texel once a row", 101, 100);
+}
+
 int main(void)
 {
     struct dv d[4];
@@ -280,6 +303,8 @@ int main(void)
         }
     }
     fails += changed(0xa084dfabu);
+    /* after the pictures the digest holds */
+    single_texel();
     printf(fails ? "image: %d failed\n" : "image: all held\n", fails);
     return fails != 0;
 }

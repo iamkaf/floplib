@@ -1136,14 +1136,16 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
            still has its own colour, depth and normal, but no coordinates
            to interpolate and divide by inverse depth. */
         if (solid) {
-            uint32_t col = solid->pal[solid->px[0]];
             uint64_t z = kz + (uint64_t)zx * x;
             int i = y * FR_W + x, any = 0;
 
-            if (col >> 24 < solid->cutoff)
-                continue;
             for (; x < xe; x++, i++, z += (uint64_t)zx, l += gx[0], f += gx[1])
                 if (ZI(z) > fr_z[i]) {
+                    /* The texel at each pixel drawn, as img_span() reads
+                       it: the same picture even if what is drawn changes it. */
+                    uint32_t col = solid->pal[solid->px[0]];
+                    if (col >> 24 < solid->cutoff)
+                        continue;
                     fr_z[i] = fr_iz[i] = ZI(z);
                     fr_g[i] = base | (l >> 16 & 255) << 8 | (f & 0xff0000);
                     fr_ic[i] = col;
