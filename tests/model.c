@@ -29,7 +29,9 @@
 #include <string.h>
 #include "render/draw.h"
 #include "render/frame.h"
+#include "picture.h"
 #include "render/place.h"
+#include "kit.h"
 #include "../render/model.c"  /* check the baked triangles and their images */
 
 struct rd_place pl;
@@ -41,48 +43,12 @@ static int cast_n;
 void cs_fill(int32_t (*w)[3], int n) { (void)w, (void)n, cast_n++; }
 
 static uint32_t px[FR_W * FR_H], first[FR_W * FR_H];
-static uint8_t blob[1 << 20];
 static int fails;
-static uint32_t seen = 0x811c9dc5u;
 
 static void fail(const char *what)
 {
     fails++;
     printf("FAIL %s\n", what);
-}
-
-static uint32_t take(const char *path, uint8_t *to, uint32_t room)
-{
-    FILE *f = fopen(path, "rb");
-    size_t n;
-
-    if (!f) { perror(path); exit(1); }
-    n = fread(to, 1, room, f);
-    fclose(f);
-    return (uint32_t)n;
-}
-
-static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8), p[2] = (uint8_t)(v >> 16), p[3] = (uint8_t)(v >> 24); }
-
-/* the blob: the atlas, "body", "wheel", "car" */
-static uint32_t make(char **paths)
-{
-    static uint8_t file[4][1 << 18];
-    static const char *const names[4] = { "atlas", "body", "wheel", "car" };
-    uint32_t size[4], n = 4, k;
-
-    for (k = 0; k < 4; k++)
-        size[k] = take(paths[k], file[k], sizeof file[k]);
-    put32(blob, 4);
-    for (k = 0; k < 4; k++) {
-        put32(blob + n, size[k]);
-        n += 4;
-        memcpy(blob + n, names[k], strlen(names[k]) + 1);
-        n += (uint32_t)strlen(names[k]) + 1;
-    }
-    for (k = 0; k < 4; k++)
-        memcpy(blob + n, file[k], size[k]), n += size[k];
-    return n;
 }
 
 /* model k at 6 m ahead of the eye, turned by yaw; the triangles drawn */
@@ -99,8 +65,7 @@ static int draw(int k, uint32_t yaw, int mirror)
     dr_begin();
     n = md_draw(k, &vw, 0, 0, 6 * FX_M, (const int32_t (*)[3])b, 16, mirror);
     fr_finish(px);
-    for (int i = 0; i < FR_W * FR_H; i++)
-        seen = (seen ^ (fr_z[i] ? px[i] : 0xff000000u)) * 0x01000193u;
+    remember(px);
     return n;
 }
 
@@ -375,6 +340,7 @@ int main(int argc, char **argv)
         if (md_draw_posed(body, &vw, 0, 0, 6 * FX_M, (const int32_t (*)[3])b, 16, 0, (const int32_t (*)[12])world, 0) <= 0)
             fail("posed at rest, it drew nothing");
         fr_finish(px);
+        remember(px);
         for (k = 0; k < FR_W * FR_H; k++)
             if (fr_z[k])
                 cov++, same += px[k] == first[k];
@@ -390,13 +356,12 @@ int main(int argc, char **argv)
         dr_begin();
         md_draw_posed(body, &vw, 0, 0, 6 * FX_M, (const int32_t (*)[3])b, 16, 0, (const int32_t (*)[12])world, 0);
         fr_finish(px);
+        remember(px);
         for (k = 0; k < FR_W * FR_H; k++)
             if (fr_z[k])
                 moved += k % FR_W >= FR_W / 2 ? 1 : -1;
         if (moved <= 0)
             fail("every part moved aside, the picture did not move");
-        for (k = 0; k < FR_W * FR_H; k++)
-            seen = (seen ^ (fr_z[k] ? px[k] : 0xff000000u)) * 0x01000193u;
     }
 #endif
 
@@ -414,10 +379,12 @@ int main(int argc, char **argv)
         fr_clear(), dr_begin();
         if (md_draw(body, &vw, 0, 0, 6 * FX_M, (const int32_t (*)[3])b, 16, 0))
             fail("narrower than md_far, it was drawn");
+        remember(NULL);
         md_far = w - 2;
         fr_clear(), dr_begin();
         if (md_draw(body, &vw, 0, 0, 6 * FX_M, (const int32_t (*)[3])b, 16, 0) <= 0)
             fail("wider than md_far, it was not drawn");
+        remember(NULL);
         md_far = 0;
 
         /* cast to the sun: some triangles, fewer than all of them */
@@ -491,6 +458,7 @@ int main(int argc, char **argv)
             fr_clear(), dr_begin();
             md_draw(body, &vw, 0, 0, at, (const int32_t (*)[3])b, 16, 0);
             fr_finish(px);
+            remember(px);
             if (!(pass & 1))
                 memcpy(plain, px, sizeof px);
             else
@@ -500,8 +468,6 @@ int main(int argc, char **argv)
                         if (px[k] != plain[k])
                             *(pass == 1 ? &far : &nearby) += 1;
                     }
-            for (k = 0; k < FR_W * FR_H; k++)
-                seen = (seen ^ (fr_z[k] ? px[k] : 0xff000000u)) * 0x01000193u;
         }
         md_mipmap(0);
         if (!far)
@@ -525,6 +491,7 @@ int main(int argc, char **argv)
             fr_clear(), dr_begin();
             md_draw(body, &vw, 0, 0, at, (const int32_t (*)[3])b, 16, 0);
             fr_finish(px);
+            remember(px);
             if (!(pass & 1))
                 memcpy(one, px, sizeof px);
             else
@@ -534,8 +501,6 @@ int main(int argc, char **argv)
                         if (px[k] != one[k])
                             *(pass == 1 ? &far : &nearby) += 1;
                     }
-            for (k = 0; k < FR_W * FR_H; k++)
-                seen = (seen ^ (fr_z[k] ? px[k] : 0xff000000u)) * 0x01000193u;
         }
         dr_img_aniso = 1;
         md_mipmap(0);
@@ -546,9 +511,10 @@ int main(int argc, char **argv)
         printf("at a slant: %d pixels far off drawn otherwise, %d of %d close\n", far, nearby, n2);
     }
 
+    fails += changed(MD_POSED ? 0x354cd938u : 0xd1132fd0u);
     if (fails)
-        printf("model: %d failed, hash %08x\n", fails, seen);
+        printf("model: %d failed, hash %08x\n", fails, pictures);
     else
-        printf("model: all held, hash %08x\n", seen);
+        printf("model: all held, hash %08x\n", pictures);
     return fails != 0;
 }

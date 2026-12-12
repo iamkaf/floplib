@@ -23,6 +23,7 @@
 #include <string.h>
 #include "render/draw.h"
 #include "render/frame.h"
+#include "picture.h"
 #include "render/place.h"
 #include "render/particle.h"
 
@@ -50,7 +51,6 @@ static struct pt_bit bits[N];
 static struct pt_pool pool;
 static uint32_t px[FR_W * FR_H];
 static int fails;
-static uint32_t seen = 0x811c9dc5u;
 
 static void check(int ok, const char *what)
 {
@@ -73,10 +73,9 @@ static int drawn(double far)
     dr_begin();
     pt_draw(&pool, &vw, (int32_t)(far * FX_M));
     fr_finish(px);
-    for (int i = 0; i < FR_W * FR_H; i++) {
+    remember(px);
+    for (int i = 0; i < FR_W * FR_H; i++)
         n += fr_z[i] != 0;
-        seen = (seen ^ (fr_z[i] ? px[i] : 0xff000000u)) * 0x01000193u;
-    }
     return n;
 }
 
@@ -221,9 +220,10 @@ int main(void)
     ticks(1000);
     check(pt_live(&pool) == 0, "a particle outlived its life");
 
-    printf("%08x pictures\n", seen);
+    fails += changed(0xaeb73f87u);
+    printf("%08x pictures\n", pictures);
     if (fails)
         return 1;
-    printf("particle: all held, %08x\n", pt_digest(&pool, seen));
+    printf("particle: all held, %08x\n", pt_digest(&pool, pictures));
     return 0;
 }

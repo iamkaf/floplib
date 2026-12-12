@@ -17,6 +17,7 @@
 #include "render/cast.h"
 #include "render/draw.h"
 #include "render/frame.h"
+#include "picture.h"
 #include "render/place.h"
 #include "render/shadow.h"
 
@@ -107,6 +108,9 @@ static void cast(int halves, double *worst, int *counted)
         cs_fill(w, 4);
     cs_end(&vw);
     fr_finish(px);
+    remember(px);
+    for (int i = 0; i < FR_W * FR_H; i++)
+        pictures = flop_fnv(pictures, dark[i], 1);
     for (y = FR_H / 2 + 1; y < FR_H; y++) {
         double z = VW_F / (y + 0.5 - FR_H / 2.0);
         for (x = 0; x < FR_W; x++) {
@@ -153,6 +157,7 @@ int main(void)
         fail("too few pixels of the floor near the shadow", counted, 0);
     printf("cast: the edge strayed at most %.3f m (%.2f of a cell on the floor)%s\n", worst, worst / FOOT,
            RD_CLEAN ? ", in the clean picture" : "");
+    fails += changed(RD_CLEAN ? 0x5dbd203du : 0x093a348du);
     printf(fails ? "cast: %d failed\n" : "cast: all held\n", fails);
     return fails != 0;
 }

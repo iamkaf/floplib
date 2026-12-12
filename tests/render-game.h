@@ -11,4 +11,13 @@ extern const struct rd_place *place;
 int32_t wd_height(int32_t x, int32_t z);
 enum { RP_CROWN = RP_RING + 1, RP_UNION, RP_CLOTH, RP_COUNT };
 
+#ifdef BENCH_CARDS
+#include "render/shadow.h"
+#define RD_CARDS grove
+#define RD_NCARDS 128
+#define RD_CARD_PIC trees
+extern struct card_at grove[RD_NCARDS];
+extern const struct card trees[];
+#endif
+
 #endif

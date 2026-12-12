@@ -1,0 +1,10 @@
+#!/bin/sh
+# tests/bench [frames]: headless at the renderer's resolution. CC selects
+# the compiler. The executable can be run again without rebuilding.
+set -eu
+out=build/bench
+tests/kit "$out"
+"${CC:-cc}" -std=c11 -Os -Wall -Wextra -Werror -DBENCH_CARDS -I tests -I . -o "$out/bench" \
+    tests/bench.c render/draw.c render/frame.c render/view.c render/tex.c render/model.c \
+    render/cast.c render/shadow.c base/fix.c model/flm.c -lm
+exec "$out/bench" "$out/atlas.flm" "$out/body.flm" "$out/wheel.flm" "$out/car.flm" "$@"

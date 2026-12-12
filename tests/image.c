@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include "render/draw.h"
 #include "render/frame.h"
+#include "picture.h"
 #include "render/place.h"
 
 struct rd_place pl;
@@ -53,6 +54,7 @@ static void frame(const struct dv *d, int cull)
     dr_poly(d, 4, 1, cull);
     dr_img = 0;
     fr_finish(px);
+    remember(px);
 }
 
 /* the texel under (x, y), or -1 near a texel's edge, where rounding may go either way */
@@ -85,6 +87,7 @@ static void depth(void)
         dr_begin();
         dr_poly(order ? slope : wall, 3, order ? 1 : 2, 0);
         dr_poly(order ? wall : slope, 3, order ? 2 : 1, 0);
+        remember(NULL);
         if (fr_z[i] != 650849 || (fr_g[i] & 15) != 1)
             fail("farther triangle won", 480, 110);
     }
@@ -106,11 +109,13 @@ static void coplanar(void)
     dr_begin();
     dr_poly(trim, 3, 1, 0);
     dr_poly(wall, 3, 2, 0);
+    remember(NULL);
     if ((fr_g[i] & 15) != 1 || !fr_z[i])
         fail("coplanar trim lost its colour", 130, 181);
     for (int k = 0; k < 3; k++)
         wall[k].c.a -= 8;
     dr_poly(wall, 3, 2, 0);
+    remember(NULL);
     if ((fr_g[i] & 15) != 2)
         fail("trim in front of a nearer wall", 130, 181);
 }
@@ -128,6 +133,7 @@ static void edges(int w)
         fr_clear();
         dr_begin();
         dr_poly(side ? right : left, 3, 1, 0);
+        remember(NULL);
         for (int y = 0; y < 300; y++)
             for (int x = 0; x < w; x++) {
                 int on_right = (2 * x + 1) * 300 >= (2 * y + 1) * w;
@@ -154,6 +160,7 @@ static void repeat(void)
         fr_clear();
         dr_begin();
         dr_poly(d, 3, 1, 0);
+        remember(NULL);
         if (!fr_z[i] || fr_ic[i] != pal[1])
             fail("wrong repeating texel", 120, 120);
     }
@@ -167,6 +174,7 @@ static void repeat(void)
     fr_clear();
     dr_begin();
     dr_poly(d, 3, 1, 0);
+    remember(NULL);
     for (int x = 0; x < 7; x++) {
         i = 100 * FR_W + 100 + x;
         if (!fr_z[i] || fr_ic[i] != pal[x & 3])
@@ -271,6 +279,7 @@ int main(void)
                 fail("a repeating image lost the tap across its edge", FR_W / 2, FR_H / 2);
         }
     }
+    fails += changed(0xa084dfabu);
     printf(fails ? "image: %d failed\n" : "image: all held\n", fails);
     return fails != 0;
 }

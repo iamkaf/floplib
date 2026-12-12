@@ -1,0 +1,10 @@
+#!/bin/sh
+# Import the shared atlas and models for tests/model and tests/bench.
+set -eu
+out=$1
+mkdir -p "$out"
+"${CC:-cc}" -O2 -o "$out/glb" tools/glb/glb.c -lm
+rm -f "$out/atlas.flm"
+"$out/glb" -q -t "$out/atlas.flm" tests/models/kit-body.glb "$out/body.flm"
+"$out/glb" -q -t "$out/atlas.flm" tests/models/kit-wheel.glb "$out/wheel.flm"
+"$out/glb" -q -t "$out/atlas.flm" tests/models/car.glb "$out/car.flm"
