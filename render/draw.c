@@ -887,6 +887,15 @@ static inline uint32_t lerp2(uint32_t a, uint32_t b, uint32_t k)   /* k of 256 o
    texels' steps; where it spans one, the mix is bilinear's. */
 static inline uint32_t contour(uint32_t c00, uint32_t c10, uint32_t c01, uint32_t c11, uint32_t fx, uint32_t fy, i64 k)
 {
+    /* A straight edge: the two weights sum to 65536 and the smaller
+       is exactly the distance along one axis, in 256ths. Keep the
+       same choice of the heavier colour before rounding. */
+    if ((c00 == c10 && c01 == c11) || (c00 == c01 && c10 == c11)) {
+        i64 t = c00 == c10 ? fy : fx;
+        int flip = t > 128;
+        t = (((flip ? 256 - t : t) - 128) * k >> 8) + 128;
+        return lerp2(flip ? c11 : c00, flip ? c00 : c11, (uint32_t)(t < 0 ? 0 : t));
+    }
     uint32_t c[4] = { c00, c10, c01, c11 }, w[4], at[4];
     w[0] = (256 - fx) * (256 - fy), w[1] = fx * (256 - fy), w[2] = (256 - fx) * fy, w[3] = fx * fy;
     for (int i = 0; i < 4; i++) {
@@ -950,7 +959,8 @@ static void img_smooth(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int
     uint32_t *ic = fr_ic + y * FR_W;
     int32_t *iz = fr_iz + y * FR_W;
     int any = 0, top = im->mips < M_LOD ? im->mips : M_LOD;
-    i64 u0 = image_uv(s, zq), v0 = image_uv(t, zq);
+    i64 u0 = 0, v0 = 0;
+    int behind = 1;
     int repeat = !M_BOX[0] && !M_BOX[1] && M_BOX[2] == 0xffffffffu && M_BOX[3] == 0xffffffffu;
     const uint32_t *lev[16];           /* where each level starts in mip */
 
@@ -961,6 +971,28 @@ static void img_smooth(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int
         lev[i] = i == 1 ? im->mip : lev[i - 1] + ((wm + 1) >> (i - 1)) * ((hm + 1) >> (i - 1));
     while (x < xe) {
         int n = xe - x < SPAN ? xe - x : SPAN, k;
+        /* Hidden spans need neither perspective divides nor mip
+           selection. Restart at exactly the same span boundary. */
+        for (k = 0; k < n && ZI(zq + zqx * k) <= zb[x + k]; k++)
+            ;
+        if (k == n) {
+            x += n;
+            l += dl * n;
+            f += df * n;
+#if RD_TINT
+            tint += step * n;
+#endif
+            S += (uint64_t)ds * n;
+            T += (uint64_t)dt * n;
+            zq += zqx * n;
+            behind = 1;
+            continue;
+        }
+        if (behind) {
+            u0 = image_uv((i64)S, zq);
+            v0 = image_uv((i64)T, zq);
+            behind = 0;
+        }
         i64 zq1 = zq + zqx * n;
         i64 u1 = image_uv((i64)(S + (uint64_t)ds * n), zq1);
         i64 v1 = image_uv((i64)(T + (uint64_t)dt * n), zq1);

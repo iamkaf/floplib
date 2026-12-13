@@ -766,6 +766,8 @@ static int colour_light(struct dv *d, const struct tri *q, int v0, int32_t share
             d[j].bg = rgb[2] + (int)(md_fill & 255) - g;
             sum += k;
         }
+        if (md_level < 256)
+            share = md_level > 0 ? share * md_level >> 8 : 0;
         dr_s = sh_on ? share * sum / (3 * 255) : -1;
         return DR_TINT;
     }
@@ -802,6 +804,7 @@ int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const 
             int32_t scale, int mirror)
 {
     static struct cam cam[MD_VERTS];
+    static uint8_t outside[MD_VERTS];
     static int32_t light[MD_VERTS], fog[MD_VERTS];
     const struct md_model *o;
     int i, j, drawn = 0;
@@ -809,26 +812,39 @@ int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const 
     if (k < 0 || k >= md_n || far_off(md + k, v, x, y, z, scale))
         return 0;
     o = md + k;
-    place_at(o, x, y, z, basis, scale, mirror);
+    const int32_t (*points)[3] = wp;
+    /* A static mesh exported in world coordinates needs no transform. */
+    if (!x && !y && !z && !mirror && scale == 16 &&
+        basis[0][0] == 16384 && basis[1][1] == 16384 && basis[2][2] == 16384 &&
+        !(basis[0][1] | basis[0][2] | basis[1][0] | basis[1][2] | basis[2][0] | basis[2][1]))
+        points = mv + o->v0;
+    else
+        place_at(o, x, y, z, basis, scale, mirror);
     for (i = 0; i < o->nv; i++) {
         const int8_t *n = mn[o->v0 + i];
         i64 nx = mirror ? -n[0] : n[0], w[3];
-        cam[i] = vw_cam(v, wp[i][0], wp[i][1], wp[i][2]);
+        cam[i] = vw_cam(v, points[i][0], points[i][1], points[i][2]);
+        outside[i] = (uint8_t)dr_out(cam[i]);
         fog[i] = dr_fog(cam[i]);
+        if (!(n[0] | n[1] | n[2])) {
+            light[i] = -1;
+            continue;
+        }
         for (j = 0; j < 3; j++)
             w[j] = (nx * basis[j][0] + (i64)n[1] * basis[j][1] + (i64)n[2] * basis[j][2]) >> 7;
-        light[i] = n[0] | n[1] | n[2] ? dr_light(w[0], w[1], w[2]) : -1;
+        light[i] = dr_light(w[0], w[1], w[2]);
     }
     for (i = 0; i < o->nt; i++) {
         const struct tri *q = mt + o->t0 + i;
         i64 n[3], s;
         struct dv d[3];
         int32_t nx = mirror ? -q->n[0] : q->n[0], flat = -1, fsun = dr_sun;
-        if (dr_out(cam[q->v[0]]) & dr_out(cam[q->v[1]]) & dr_out(cam[q->v[2]]))
+        int a = outside[q->v[0]], b = outside[q->v[1]], c = outside[q->v[2]];
+        if (a & b & c)
             continue;
         for (j = 0; j < 3; j++)
             n[j] = ((i64)nx * basis[j][0] + (i64)q->n[1] * basis[j][1] + (i64)q->n[2] * basis[j][2]) >> 14;
-        s = n[0] * (v->x - wp[q->v[0]][0]) + n[1] * (v->y - wp[q->v[0]][1]) + n[2] * (v->z - wp[q->v[0]][2]);
+        s = n[0] * (v->x - points[q->v[0]][0]) + n[1] * (v->y - points[q->v[0]][1]) + n[2] * (v->z - points[q->v[0]][2]);
         if (s <= 0 && !q->two)
             continue;
         for (j = 0; j < 3; j++) {
@@ -855,7 +871,7 @@ int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const 
         dr_img = &img[q->img];
         dr_img_lod = q->lod;
         img_box(d, &img[q->img]);
-        dr_poly(d, 3, q->glow && glow_ramp >= 0 ? glow_ramp : 0, flags);
+        dr_poly_any(d, 3, q->glow && glow_ramp >= 0 ? glow_ramp : 0, flags, a | b | c);
         drawn++;
     }
     dr_img = 0;
