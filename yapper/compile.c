@@ -12,7 +12,9 @@
    ship with the runtime: flite says the whole line in its slt voice, and
    gives each word's sounds as its lexicon says them in context, and each
    sound's length; espeak-ng says which syllable of each word is stressed.
-   pitch.c reads each vowel's pitch off flite's recording.
+   pitch.c reads each vowel's pitch off flite's recording. flite is given
+   LEXICON, so it says a few words its own lexicon has wrong as they are
+   said.
 
    compile.py is the reference, and test.py holds this file to it byte for
    byte, so a change to one is a change to both. Where Python decides a
@@ -75,6 +77,24 @@ static const char *const FUNCTION[] = {
     "her", "us", "them", "my", "your", "his", "its", "our", "their", "that", "this", "these", "those",
     "there", "not", "no", "so", "if", "than", "then", "up", "out", 0,
 };
+/* Words flite's lexicon says wrong, as flite is told to say them (-add_lex):
+   its n't words but a few drop the vowel before the n, "isn't" and "hasn't"
+   say s for z, and "haven't" says ey for ae. flite looks a word up without
+   its apostrophe, and says ah as aa. ("mightn't" and "oughtn't" it spells
+   out before it looks them up, so a lexicon can't mend them.) */
+static const char LEXICON[] =
+    "couldnt : k uh1 d ax0 n t\n"
+    "didnt : d ih1 d ax0 n t\n"
+    "doesnt : d aa1 z ax0 n t\n"
+    "hadnt : hh ae1 d ax0 n t\n"
+    "hasnt : hh ae1 z ax0 n t\n"
+    "havent : hh ae1 v ax0 n t\n"
+    "isnt : ih1 z ax0 n t\n"
+    "mustnt : m aa1 s ax0 n t\n"
+    "neednt : n iy1 d ax0 n t\n"
+    "shouldnt : sh uh1 d ax0 n t\n"
+    "wasnt : w aa1 z ax0 n t\n"
+    "wouldnt : w uh1 d ax0 n t\n";
 /* The IPA vowels, as code points. */
 static const uint32_t IPA_V[] = {
     0x61, 0x65, 0x69, 0x6f, 0x75, 0x79, 0xe6, 0x251, 0x252, 0x254, 0x259, 0x25a, 0x25b, 0x25c,
@@ -377,6 +397,8 @@ static void cleanup(void)
         return;
     temp_path(path, sizeof path, "words.txt");
     remove(path);
+    temp_path(path, sizeof path, "lex.txt");
+    remove(path);
     for (int i = 0; i < BATCH; i++) {
         snprintf(name, sizeof name, "l%d.wav", i);
         temp_path(path, sizeof path, name);
@@ -409,6 +431,8 @@ static void installed(void)
 
 static void make_tmpdir(void)
 {
+    char path[4200];
+    FILE *f;
 #ifdef _WIN32
     char *name = _tempnam(0, "yapper-");
     if (!name || _mkdir(name))
@@ -424,6 +448,20 @@ static void make_tmpdir(void)
     }
 #endif
     atexit(cleanup);
+    temp_path(path, sizeof path, "lex.txt");
+    if (!(f = fopen(path, "wb")) || fputs(LEXICON, f) < 0 || fclose(f))
+        die("cannot write %s", path);
+}
+
+/* The start of a command that runs flite with LEXICON, which make_tmpdir
+   wrote. */
+static void flite(buf *cmd)
+{
+    char path[4200];
+    temp_path(path, sizeof path, "lex.txt");
+    puts_(cmd, "flite -add_lex ");
+    quote(cmd, path, 1);
+    putc_(cmd, ' ');
 }
 
 /* ---------------------------------------------------------------- each word alone */
@@ -562,7 +600,8 @@ static void alone(word *words, int n)
     char path[4200];
     FILE *f;
     for (int i = 0; i < n; i++) {
-        puts_(&cmds[i], "flite -ps -t ");
+        flite(&cmds[i]);
+        puts_(&cmds[i], "-ps -t ");
         quote(&cmds[i], words[i].word, 0);
         puts_(&cmds[i], " -o none");
     }
@@ -1035,7 +1074,8 @@ int compile_command(int argc, char **argv)
             char wav[4200];
             said_text(lines[todo[i]], page);
             slot(wav, sizeof wav, i);
-            puts_(&cmds[i], "flite -voice slt -psdur -t ");
+            flite(&cmds[i]);
+            puts_(&cmds[i], "-voice slt -psdur -t ");
             quote(&cmds[i], (const char *)page, 0);
             puts_(&cmds[i], " -o ");
             quote(&cmds[i], wav, 1);
@@ -1162,7 +1202,8 @@ char *cline_flite(cline *c, const char *voice, const char *wav)
     static unsigned char page[TEXT + 4];
     buf cmd = { 0 }, out = { 0 };
     said_text(c->line, page);
-    puts_(&cmd, "flite -voice ");
+    flite(&cmd);
+    puts_(&cmd, "-voice ");
     quote(&cmd, voice, 0);
     puts_(&cmd, " -psdur -t ");
     quote(&cmd, (const char *)page, 0);

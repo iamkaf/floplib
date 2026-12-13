@@ -27,7 +27,7 @@
 
 #include <stdint.h>
 
-#define YAP_VERSION 20000       /* 2.0.0: major * 10000 + minor * 100 + patch */
+#define YAP_VERSION 20001       /* 2.0.1: major * 10000 + minor * 100 + patch */
 #define YAP_SIZE    "drop"
 
 /* Built with -DYAP_PREFIX=drop_ (any prefix), every name below that links

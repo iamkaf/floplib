@@ -157,5 +157,5 @@ floplib is under the MIT license, in [LICENSE](LICENSE).
 
 - `heddle/` is [Heddle](https://github.com/iamkaf/heddle), under the MIT license ([heddle/LICENSE](heddle/LICENSE)). Its `lzma/` is from the LZMA SDK 9.20 by Igor Pavlov, in the public domain ([heddle/lzma/LICENSE](heddle/lzma/LICENSE)).
 - `ds5/` is from [ds5-native](https://github.com/iamkaf/ds5-native), under the MIT license ([ds5/LICENSE](ds5/LICENSE)).
-- `yapper/` is [Yapper](https://github.com/tyrannyme/yapper) 2.0.0's two smallest sizes, drop and puddle, and its phrase compiler, under the MIT license ([yapper/LICENSE](yapper/LICENSE)).
+- `yapper/` is [Yapper](https://github.com/tyrannyme/yapper) 2.0.1's two smallest sizes, drop and puddle, and its phrase compiler, under the MIT license ([yapper/LICENSE](yapper/LICENSE)).
 - `tools/glb/stb_image.h` is [stb_image](https://github.com/nothings/stb) v2.34 by Sean Barrett, in the public domain or under the MIT license, as its own text says.
