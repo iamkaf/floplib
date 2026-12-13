@@ -758,9 +758,12 @@ static HANDLE   go, last;
 
 static void bands_take(uint32_t stage)
 {
-    for (;;) {
-        uint32_t t = __atomic_fetch_add(&ticket, 1, __ATOMIC_ACQ_REL), b = t & 0xffff;
+    uint32_t t = __atomic_load_n(&ticket, __ATOMIC_ACQUIRE);
+    for (;;) {                    /* a ticket taken only while it is this stage's: a late thread spends none of the next's */
+        uint32_t b = t & 0xffff;
         if (t >> 16 != (stage & 0xffff) || b >= nbands) return;
+        if (!__atomic_compare_exchange_n(&ticket, &t, t + 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) continue;
+        t++;
         flop_band(pixels, b, band_stage);
         if (__atomic_add_fetch(&finished, 1, __ATOMIC_ACQ_REL) == nbands) SetEvent(last);
     }

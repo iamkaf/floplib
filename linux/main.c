@@ -282,7 +282,8 @@ static u32 ld(const u8 *p)
    CPUs it may run on, to 32, the main one among them. Each band of a
    stage is taken from one counter, the ticket, whose top half is the
    stage's number: a thread takes bands of the stage it was woken to and
-   no other, however late it is. The ticket is set before the workers are
+   no other, however late it is, and takes a ticket only while it is that
+   stage's, so a late one never spends a band of the next. The ticket is set before the workers are
    woken, so a thread woken to a stage finds its tickets; the main thread
    waits, on a futex, for the stage's last band to be done. */
 #define THREADS 32
@@ -300,9 +301,12 @@ static void futex(u32 *a, i64 op, u32 v)   /* FUTEX_WAIT_PRIVATE 128, FUTEX_WAKE
 
 static void bands_take(u32 stage)
 {
-    for (;;) {
-        u32 t = __atomic_fetch_add(&ticket, 1, __ATOMIC_ACQ_REL), b = t & 0xffff;
+    u32 t = __atomic_load_n(&ticket, __ATOMIC_ACQUIRE);
+    for (;;) {                    /* a ticket taken only while it is this stage's: a late thread spends none of the next's */
+        u32 b = t & 0xffff;
         if (t >> 16 != (stage & 0xffff) || b >= nbands) return;
+        if (!__atomic_compare_exchange_n(&ticket, &t, t + 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) continue;
+        t++;
         flop_band(band_px, b, band_stage);
         if (__atomic_add_fetch(&finished, 1, __ATOMIC_ACQ_REL) == nbands) futex(&finished, 129, 1);
     }
