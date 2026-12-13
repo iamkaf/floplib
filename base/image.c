@@ -144,3 +144,7 @@ const void *flop_icon(uint32_t side) { return F(8, const void *, (uint32_t))(sid
 uint32_t flop_pointer(uint32_t *px) { return F(9, uint32_t, (uint32_t *))(px); }
 uint32_t flop_hash(void) { return F(10, uint32_t, (void))(); }
 void flop_feel(uint32_t pad, struct flop_feel *f) { F(11, void, (uint32_t, struct flop_feel *))(pad, f); }
+#if FLOP_SIZED
+void flop_size(uint32_t w, uint32_t h) { F(12, void, (uint32_t, uint32_t))(w, h); }
+void flop_band(uint32_t *pixels, uint32_t band, uint32_t stage) { F(13, void, (uint32_t *, uint32_t, uint32_t))(pixels, band, stage); }
+#endif

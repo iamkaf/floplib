@@ -220,7 +220,11 @@ int32_t dr_fog(struct cam c);               /* fog at a point */
    asked of every corner drawn */
 static inline __attribute__((always_inline)) int dr_out(struct cam c)
 {
+#if RD_BANDS                            /* twice over: a sized picture may be an odd number across */
+    i64 x = 2 * (i64)c.r * VW_F, y = 2 * (i64)c.u * VW_F, w = (i64)c.a * FR_W, h = (i64)c.a * FR_H;
+#else
     i64 x = (i64)c.r * VW_F, y = (i64)c.u * VW_F, w = (i64)c.a * (FR_W / 2), h = (i64)c.a * (FR_H / 2);
+#endif
 
     return (c.a < VW_NEAR) | (w + x < 0) << 1 | (w - x < 0) << 2 | (h - y < 0) << 3 | (h + y < 0) << 4;
 }

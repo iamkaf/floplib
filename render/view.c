@@ -4,6 +4,10 @@
 #include "view.h"
 #include "frame.h"
 
+#ifdef GAME_MAX_W
+int vw_f = 320;                        /* view.h: frame.h's fr_size sets it */
+#endif
+
 #ifdef FLOP_DEV
 struct view vw_seen;
 int vw_seen_own;

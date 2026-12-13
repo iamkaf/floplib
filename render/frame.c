@@ -4,18 +4,20 @@
 #include "frame.h"
 #include "../base/fix.h"
 
-uint32_t fr_g[FR_W * FR_H];
-int32_t  fr_z[FR_W * FR_H];
+uint32_t fr_g[FR_MAX_W * FR_MAX_H];
+int32_t  fr_z[FR_MAX_W * FR_MAX_H];
 
 /* Each ramp as palette colours, and n - 1, which turns a level into a
    place along it. The pattern is Bayer's 4 x 4, each threshold centred in
    its step: 8, 24 .. 248. */
 static uint32_t col[FR_RAMPS][8];
 static uint32_t span[FR_RAMPS];
+#if !RD_BANDS
 static const uint8_t bayer[16] = { 8, 136, 40, 168, 200, 72, 232, 104, 56, 184, 24, 152, 248, 120, 216, 88 };
+#endif
 
-#if RD_CLEAN
-/* The clean finish (game.h's RD_CLEAN): no pattern. Each ramp's 256
+#if RD_CLEAN || RD_BANDS
+/* The clean finish (game.h's RD_CLEAN, and every sized picture's): no pattern. Each ramp's 256
    levels as colours, each its two nearest entries mixed by how far it
    lies between them, level 255 the last entry; the overlay mixed over it
    by its amount. What the pattern showed as a mix of pixels, one pixel
@@ -78,9 +80,13 @@ static uint16_t pull(uint32_t p)
 
 /* Images on faces (draw.h's dr_img): each pixel's texel, 0xAARRGGBB, and
    the depth it was drawn at, 0 none; the rows drawn in this frame. */
-uint32_t fr_ic[FR_W * FR_H];
-int32_t fr_iz[FR_W * FR_H];
+uint32_t fr_ic[FR_MAX_W * FR_MAX_H];
+int32_t fr_iz[FR_MAX_W * FR_MAX_H];
+#if RD_BANDS
+int fr_iy0, fr_iy1;
+#else
 int fr_iy0 = FR_H, fr_iy1;
+#endif
 static uint32_t img_dark = 96;
 static uint16_t img_k[256];            /* each level's share of the texel, of 256 */
 
@@ -98,13 +104,16 @@ void fr_img_dark(int dark)
    each its depth when drawn (0 not one), in a box. */
 static uint32_t ocol[FR_RAMPS][8], ospan[FR_RAMPS], ohcol[4][FR_RAMPS][8];
 static uint32_t owned, hazergb, hazemax;
+#if !RD_BANDS
 static int32_t ownz[FR_W * FR_H];
 static uint8_t ownr[FR_W * FR_H];      /* a figure's colours (fr_fig_ramp), 0 none */
+#endif
 static uint32_t fcol[FR_FIGS][4], fhcol[4][FR_FIGS][4];   /* a figure's colours, and paled by the haze */
 /* The boxes drawn so this frame, each a figure's: the finish looks in
    each, not in one box round all of them, which a street's crowd makes the
    whole picture. Past OBOXES, the last grows to hold the rest. */
 #define OBOXES 64
+#if !RD_BANDS
 static int32_t obox[OBOXES][4], nobox;
 
 static void add_box(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
@@ -126,6 +135,7 @@ static void add_box(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
     b[3] = y1 > b[3] ? y1 : b[3];
 }
 static int32_t bx0, by0, bx1, by1;                    /* this one's box */
+#endif
 
 static void own_haze(int r)
 {
@@ -182,6 +192,7 @@ void fr_own_ramp(int r, const uint32_t *rgb, int n)
 /* The box as tiles (fr_own_lazy): which of the picture's TILE x TILE tiles
    this box has taken so far, by the box's number, and those of the frame,
    each the part of its tile inside its box, for the finish. */
+#if !RD_BANDS                          /* a sized picture has no colours of its own (frame.h's bands) */
 #define TILE  16
 #define TW    ((FR_W + TILE - 1) / TILE)
 #define TH    ((FR_H + TILE - 1) / TILE)
@@ -410,12 +421,14 @@ int fr_own_boxing(void)
 {
     return bx1 > bx0 && by1 > by0;
 }
+#endif
 
 int fr_own(int r)
 {
     return owned >> (r & (FR_RAMPS - 1)) & 1;
 }
 
+#if !RD_BANDS
 static void after(int32_t bx0, int32_t by0, int32_t bx1, int32_t by1);
 
 void fr_own_end(void)
@@ -460,6 +473,7 @@ static void after(int32_t bx0, int32_t by0, int32_t bx1, int32_t by1)
             }                          /* else a figure's own before the box, still as drawn: kept */
         }
 }
+#endif
 
 static void flat_look(const struct look *l)
 {
@@ -513,6 +527,7 @@ static uint32_t img_px(uint32_t v, uint32_t c, uint32_t t)
     return o;
 }
 
+#if !RD_BANDS
 /* the images' pixels still in front, over the finished picture; their
    rows left clear for the next frame */
 static void images(uint32_t *pixels)
@@ -540,6 +555,7 @@ static void images(uint32_t *pixels)
     fr_iy0 = FR_H;
     fr_iy1 = 0;
 }
+#endif
 
 static struct look given;               /* the last look given, as given: fr_relook's */
 
@@ -566,7 +582,7 @@ void fr_look(const struct look *g)
         for (i = 0; i < 8; i++)
             col[r][i] = l->pal[l->ramp[r].e[i < n ? i : n - 1] & 15];
     }
-#if RD_CLEAN
+#if RD_CLEAN || RD_BANDS
     for (r = 0; r < FR_RAMPS; r++)
         for (i = 0; i < 256; i++) {
             uint32_t p = ((uint32_t)i * span[r] * 256 + 127) / 255, e = p >> 8;
@@ -586,10 +602,18 @@ void fr_look(const struct look *g)
     fr_img_dark((int)img_dark);
 }
 
+#if !RD_BANDS
 void fr_clear(void)
 {
     __builtin_memset(fr_z, 0, sizeof fr_z);
 }
+
+void fr_near(int32_t z)
+{
+    for (int i = 0; i < FR_W * FR_H; i++)
+        fr_z[i] = fr_z[i] > z ? z : fr_z[i];
+}
+#endif
 
 /* The view's roll (fr_roll; the lean alone, chosen by eye): the
    picture leaned about its middle, by fr_roll in 1/65536 turn, +
@@ -600,6 +624,7 @@ void fr_clear(void)
    only while it leans. */
 int32_t fr_roll;
 
+#if !RD_BANDS
 static void finish_rolled(uint32_t *pixels, int32_t a)
 {
     int32_t c = fx_cos((uint32_t)a & 0xffff), s = fx_sin((uint32_t)a & 0xffff);   /* Q14 */
@@ -786,3 +811,274 @@ void fr_finish(uint32_t *pixels)
     ntrect = 0;
     images(pixels);
 }
+#endif
+
+#if RD_BANDS
+/* ---- the bands (frame.h): a sized picture, drawn a band at a time ---- */
+
+#include "view.h"
+#include "../floplib.h"
+_Static_assert(FR_BAND == FLOP_BAND, "the renderer's bands are floplib's");
+
+int fr_w = GAME_W, fr_h = GAME_H;
+uint32_t fr_dropped;
+uint8_t fr_irow[FR_MAX_H];             /* a row holds an image's pixel this frame (draw.c sets it) */
+
+/* The jobs: each a span of rows and where its function and arg are kept,
+   in order, and where each stage begins. 256 K jobs and 24 MB of args
+   hold a frame of 60 thousand polygons with room to spare. */
+#define JOBS (1 << 18)
+#define ROOM (3 << 20)                 /* in 8-byte words */
+static struct { uint16_t lo, hi; uint32_t at; } job[JOBS];
+static uint64_t room[ROOM];
+static uint32_t njob, used, staged[FLOP_STAGES];
+static int stage_now;
+
+void fr_size(int w, int h)
+{
+    w = w < 16 ? 16 : w > FR_MAX_W ? FR_MAX_W : w;
+    h = h < 16 ? 16 : h > FR_MAX_H ? FR_MAX_H : h;
+    fr_w = w;
+    fr_h = h;
+    /* 90 degrees across at 16 by 9 (320 at 640 x 360), and never less
+       either way: wider shows more across, taller more down */
+    vw_f = w / 2 < h * 8 / 9 ? w / 2 : h * 8 / 9;
+    njob = used = 0;
+    stage_now = 0;
+}
+
+void *fr_defer(fr_job *fn, int lo, int hi, uint32_t size)
+{
+    uint32_t need = 1 + (size + 7) / 8, at = used;
+
+    lo = lo < 0 ? 0 : lo;
+    hi = hi > fr_h ? fr_h : hi;
+    if (lo >= hi)
+        return 0;
+    if (njob == JOBS || need > ROOM - used || size > 65535) {
+        fr_dropped++;
+        return 0;
+    }
+    job[njob].lo = (uint16_t)lo;
+    job[njob].hi = (uint16_t)hi;
+    job[njob++].at = at;
+    __builtin_memcpy(room + at, &fn, sizeof fn);
+    used += need;
+    return room + at + 1;
+}
+
+void fr_stage(void)
+{
+    if (stage_now + 1 < FLOP_STAGES)
+        staged[++stage_now] = njob;
+}
+
+void fr_band(uint32_t *px, int band, int stage)
+{
+    int y0 = band * FR_BAND, y1 = y0 + FR_BAND > fr_h ? fr_h : y0 + FR_BAND;
+    uint32_t a, b, i;
+
+    if (stage > stage_now || y0 >= y1)
+        return;
+    a = staged[stage];
+    b = stage < stage_now ? staged[stage + 1] : njob;
+    for (i = a; i < b; i++)
+        if (job[i].lo < y1 && job[i].hi > y0) {
+            fr_job *fn;
+            __builtin_memcpy(&fn, room + job[i].at, sizeof fn);
+            fn(room + job[i].at + 1, px, job[i].lo > y0 ? job[i].lo : y0, job[i].hi < y1 ? job[i].hi : y1);
+        }
+}
+
+static void clear_job(const void *arg, uint32_t *px, int y0, int y1)
+{
+    (void)arg, (void)px;
+    __builtin_memset(fr_z + y0 * fr_w, 0, (uint32_t)((y1 - y0) * fr_w) * sizeof *fr_z);
+}
+
+void fr_clear(void)
+{
+    fr_defer(clear_job, 0, fr_h, 0);
+}
+
+static void near_job(const void *arg, uint32_t *px, int y0, int y1)
+{
+    int32_t z = *(const int32_t *)arg, *p = fr_z + y0 * fr_w, *e = fr_z + y1 * fr_w;
+    (void)px;
+    for (; p < e; p++)
+        *p = *p > z ? z : *p;
+}
+
+void fr_near(int32_t z)
+{
+    int32_t *a = fr_defer(near_job, 0, fr_h, sizeof z);
+    if (a)
+        *a = z;
+}
+
+/* The finished picture, before its edges are smoothed, and each pixel's
+   lightness (FXAA's luma), for stage 1. */
+static uint32_t out[FR_MAX_W * FR_MAX_H];
+static uint8_t lu[FR_MAX_W * FR_MAX_H];
+
+/* A word's colour, with no pattern: the flat finish's own (each level its
+   nearest entry, the haze in quarters: it has no pattern to take away),
+   or the clean one's. */
+static inline uint32_t word_rgb(uint32_t v)
+{
+    uint32_t r = v & 15;
+    if (flat)
+        return hcol[(hz[v >> 16 & 255] + 128) >> 8][r][(pos[r][v >> 8 & 255] + 128) >> 8];
+    return clean(v);
+}
+
+static inline uint32_t image_rgb(uint32_t v, uint32_t c)
+{
+    return flat ? img_px(v, c, 128) : fogged(lit_texel(v, c), v);
+}
+
+static void finish_job(const void *arg, uint32_t *px, int y0, int y1)
+{
+    (void)arg, (void)px;
+    for (int y = y0; y < y1; y++) {
+        int i = y * fr_w, e = i + fr_w, imgs = fr_irow[y];
+        uint32_t last = ~fr_g[i], c = 0;
+        fr_irow[y] = 0;
+        for (; i < e; i++) {
+            uint32_t v = fr_g[i];
+            if (imgs && fr_iz[i]) {
+                c = fr_iz[i] == fr_z[i] ? image_rgb(v, fr_ic[i]) : word_rgb(v);
+                fr_iz[i] = 0;
+                last = ~v;             /* this colour is not the word's */
+            } else if (v != last)
+                c = word_rgb(v), last = v;
+            out[i] = c;
+            lu[i] = (uint8_t)(((c >> 16 & 255) * 77 + (c >> 8 & 255) * 150 + (c & 255) * 29) >> 8);
+        }
+    }
+}
+
+/* FXAA's quality pass (Lottes, 2011), in whole numbers: a pixel on an
+   edge, found by its lightness against its four neighbours', is blended
+   with its neighbour across the edge by how far it lies from the middle
+   of the edge's step, which a search along the edge finds, each way, to
+   where the edge's lightness ends; a pixel alone (a stair's corner, a
+   thin line) by how far it stands out. Lightness is a byte; offsets are
+   Q8 of a pixel. */
+static const uint8_t reach[] = { 1, 1, 2, 2, 2, 2, 4, 8 };   /* the search's steps */
+
+static inline int L(int x, int y)
+{
+    x = x < 0 ? 0 : x >= fr_w ? fr_w - 1 : x;
+    y = y < 0 ? 0 : y >= fr_h ? fr_h - 1 : y;
+    return lu[y * fr_w + x];
+}
+
+static inline int iabs(int a) { return a < 0 ? -a : a; }
+
+/* An edge's pixel (x, y), whose four neighbours' lightness are n, s, we
+   and e, and the range they span with it: its colour, blended. Away from
+   the frame's sides (by more than the search reaches) the lightness is
+   read directly; near them through L(), held to the frame. */
+#define REACH 24                       /* past the search's 22 pixels and the side it reads */
+static uint32_t edge_px(int x, int y, int m, int n, int s, int we, int e, int range)
+{
+    int w = fr_w, h = fr_h, i = y * w + x;
+    int inside = x >= REACH && x < w - REACH && y >= REACH && y < h - REACH;
+    const uint8_t *c = lu + i;
+    int nw, ne, sw, se;
+    if (inside)
+        nw = c[-w - 1], ne = c[-w + 1], sw = c[w - 1], se = c[w + 1];
+    else
+        nw = L(x - 1, y - 1), ne = L(x + 1, y - 1), sw = L(x - 1, y + 1), se = L(x + 1, y + 1);
+    /* a pixel alone: how far it stands from its neighbours' mean, eased */
+    int sub = iabs(2 * (n + s + we + e) + nw + ne + sw + se - 12 * m) * 256 / (12 * range);
+    sub = sub > 256 ? 256 : sub;
+    sub = (768 - 2 * sub) * (sub * sub >> 8) >> 8;
+    sub = (sub * sub >> 8) * 3 / 4;
+    /* which way the edge runs: across the rows (horizontal) or down them */
+    int eh = iabs(nw + sw - 2 * we) + 2 * iabs(n + s - 2 * m) + iabs(ne + se - 2 * e);
+    int ev = iabs(nw + ne - 2 * n) + 2 * iabs(we + e - 2 * m) + iabs(sw + se - 2 * s);
+    int horz = eh >= ev;
+    int ln = horz ? n : we, ls = horz ? s : e;
+    int gn = iabs(ln - m), gs = iabs(ls - m), pairn = gn >= gs, grad = pairn ? gn : gs;
+    int sign = pairn ? -1 : 1, pair = (pairn ? ln : ls) + m;   /* the two sides' sum, at twice lightness */
+    int below = 2 * m < pair;          /* the middle darker than the edge's mean */
+    /* along the edge, half a pixel towards the other side: two pixels' sum */
+    int ax = horz ? 1 : 0, ay = horz ? 0 : 1, ox = horz ? 0 : sign, oy = horz ? sign : 0;
+    int along = horz ? 1 : w, across = horz ? sign * w : sign;
+    int kn = 0, kp = 0, en = 0, ep = 0, dn = 0, dp = 0;
+    for (unsigned j = 0; j < sizeof reach && !(dn && dp); j++) {
+        if (!dn) {
+            kn += reach[j];
+            en = inside ? c[-along * kn] + c[-along * kn + across] - pair
+                        : L(x - ax * kn, y - ay * kn) + L(x - ax * kn + ox, y - ay * kn + oy) - pair;
+            dn = 2 * iabs(en) >= grad || (horz ? x - kn <= 0 : y - kn <= 0);
+        }
+        if (!dp) {
+            kp += reach[j];
+            ep = inside ? c[along * kp] + c[along * kp + across] - pair
+                        : L(x + ax * kp, y + ay * kp) + L(x + ax * kp + ox, y + ay * kp + oy) - pair;
+            dp = 2 * iabs(ep) >= grad || (horz ? x + kp >= w - 1 : y + kp >= h - 1);
+        }
+    }
+    int dst = kn < kp ? kn : kp, good = kn < kp ? (en < 0) != below : (ep < 0) != below;
+    int off = good ? 128 - dst * 256 / (kn + kp) : 0;
+    off = off > sub ? off : sub;
+    int qx = x + ox, qy = y + oy;
+    qx = qx < 0 ? 0 : qx >= w ? w - 1 : qx;
+    qy = qy < 0 ? 0 : qy >= h ? h - 1 : qy;
+    return mixc(out[i], out[qy * w + qx], (uint32_t)off);
+}
+
+typedef uint8_t bytes __attribute__((vector_size(16)));
+static inline bytes vmax(bytes a, bytes b) { return a ^ ((a ^ b) & (bytes)(a < b)); }
+static inline bytes vmin(bytes a, bytes b) { return a ^ ((a ^ b) & (bytes)(b < a)); }
+
+static void edges_job(const void *arg, uint32_t *px, int y0, int y1)
+{
+    int w = fr_w, h = fr_h;
+    (void)arg;
+    for (int y = y0; y < y1; y++) {
+        const uint8_t *r = lu + y * w, *up = y ? r - w : r, *dn = y + 1 < h ? r + w : r;
+        const uint32_t *o = out + y * w;
+        uint32_t *d = px + y * w;
+        for (int x = 0; x < w; x++) {
+            /* sixteen at a time where none is an edge, away from the sides */
+            while (x > 0 && x + 17 <= w) {
+                bytes m, n, s, we, e, hi, lo, range;
+                __builtin_memcpy(&m, r + x, 16), __builtin_memcpy(&n, up + x, 16), __builtin_memcpy(&s, dn + x, 16);
+                __builtin_memcpy(&we, r + x - 1, 16), __builtin_memcpy(&e, r + x + 1, 16);
+                hi = vmax(vmax(vmax(m, n), vmax(s, we)), e);
+                lo = vmin(vmin(vmin(m, n), vmin(s, we)), e);
+                range = hi - lo;
+                /* range * 8 < hi, in a byte: range < (hi + 7) / 8 */
+                bytes edge = (bytes)(range >= 8) & (bytes)(range >= (hi >> 3) + ((bytes)((hi & 7) != 0) & 1));
+                uint64_t two[2];
+                __builtin_memcpy(two, &edge, 16);
+                if (two[0] | two[1])
+                    break;
+                __builtin_memcpy(d + x, o + x, 16 * sizeof *d);
+                x += 16;
+            }
+            if (x >= w)
+                break;
+            int m = r[x], n = up[x], s = dn[x];
+            int we = x ? r[x - 1] : m, e = x + 1 < w ? r[x + 1] : m;
+            int hi = m > n ? m : n, lo = m < n ? m : n;
+            hi = hi > s ? hi : s, hi = hi > we ? hi : we, hi = hi > e ? hi : e;
+            lo = lo < s ? lo : s, lo = lo < we ? lo : we, lo = lo < e ? lo : e;
+            /* no edge: 1/32 at least, and an eighth of the brightest */
+            d[x] = hi - lo < 8 || (hi - lo) * 8 < hi ? o[x] : edge_px(x, y, m, n, s, we, e, hi - lo);
+        }
+    }
+}
+
+void fr_finish(uint32_t *pixels)
+{
+    (void)pixels;
+    fr_defer(finish_job, 0, fr_h, 0);
+    fr_stage();
+    fr_defer(edges_job, 0, fr_h, 0);
+}
+#endif

@@ -62,6 +62,9 @@
 #include "game.h"
 #include "draw.h"
 #include "frame.h"
+#if RD_BANDS
+#error "terrain.c draws on the whole picture at once: a sized game (frame.h's bands) has no terrain"
+#endif
 #include "place.h"
 #include "scene.h"
 

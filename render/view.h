@@ -66,7 +66,12 @@
 #define VW_ROLL 0
 #endif
 
+#ifdef GAME_MAX_W
+extern int vw_f;                       /* a sized picture's: frame.h's fr_size sets it */
+#define VW_F    vw_f
+#else
 #define VW_F    320                    /* focal length, pixels: FR_W / 2 */
+#endif
 #define VW_NEAR (FX_M / 10)            /* 10 cm */
 
 struct view {

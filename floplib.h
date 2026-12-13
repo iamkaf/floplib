@@ -21,6 +21,10 @@
      GAME_HAPTICS        1: the core plays a haptic waveform (flop_feel's
                          haptic); unset or 0, no pad offers one, and the
                          shells carry none of the code that plays it
+     GAME_MAX_W, _H      set: the picture is the window's own size, up to
+                         these, drawn a band at a time on the shell's
+                         threads (flop_size and flop_band, below); GAME_W
+                         and GAME_H are then its least and first size
 
    and, as strings, the names the shells use: GAME_NAME (the window's
    title, the messages, the folder a save falls back to on Windows),
@@ -46,6 +50,8 @@
      is ever NULL.
    - pixels: 0x00RRGGBB, row 0 at the top, rows packed with no padding. The
      shell scales the picture to its window, by whole numbers, centred.
+     A game with GAME_MAX_W draws at the window's size instead, a band at
+     a time (flop_band, below): its flop_tick writes no pixel.
    - audio: signed 16-bit samples at FLOP_RATE, FLOP_CHANNELS of them a frame,
      interleaved left then right. The shell queues them to its device.
    - flop_tick returns non-zero when the core wants to quit. The shell also
@@ -92,10 +98,24 @@
 #else
 #define FLOP_HAPTICS 0
 #endif
+#ifdef GAME_MAX_W
+#define FLOP_SIZED 1
+#define FLOP_MAX_W GAME_MAX_W
+#define FLOP_MAX_H GAME_MAX_H
+#else
+#define FLOP_SIZED 0
+#define FLOP_MAX_W FLOP_W
+#define FLOP_MAX_H FLOP_H
+#endif
+#define FLOP_BAND   16         /* rows in a band of a sized picture (flop_band) */
+#define FLOP_STAGES 2          /* and its stages */
+#define FLOP_BANDS(h) (((h) + FLOP_BAND - 1) / FLOP_BAND)
 
 _Static_assert(FLOP_RATE % FLOP_HZ == 0, "a tick must hold a whole number of sample frames");
 _Static_assert(FLOP_CHANNELS == 1 || FLOP_CHANNELS == 2, "the sound is mono or stereo");
 _Static_assert(FLOP_POINTER_W <= 32 && FLOP_POINTER_H <= 32, "the pointer is 32 by 32 at most");
+_Static_assert(FLOP_MAX_W >= FLOP_W && FLOP_MAX_H >= FLOP_H && FLOP_MAX_W <= 8192 && FLOP_MAX_H <= 8192,
+               "a sized picture's most is at least its least, and 8192 at most each way");
 
 /* ---- input: the devices as they are ---- */
 
@@ -338,6 +358,28 @@ _Static_assert(sizeof(struct flop_trigger) == 12 && __builtin_offsetof(struct fl
      folder, as the disk refused it (write-protected, full); -1 nowhere.
      The core should say so, on the picture. */
 
+/* A sized picture (GAME_MAX_W and GAME_MAX_H in the manifest): the
+   picture is as large as the window, so that no pixel of it is ever
+   scaled up, and it is drawn on as many threads as the shell has.
+   - flop_size, before each tick: the size, w by h, the tick draws at,
+     from FLOP_W by FLOP_H to FLOP_MAX_W by FLOP_MAX_H. A window larger
+     than the most is drawn at the largest size of its shape within it,
+     and scaled up by the shell.
+   - flop_tick then does the game's tick and works out what the picture
+     holds, and writes no pixel; the shell then calls flop_band(pixels,
+     band, stage) for every band, rows band * FLOP_BAND to the next band's
+     or h, of stage 0, then of stage 1, up to FLOP_STAGES: on any of its
+     threads, at once, in any order, each band of a stage once, and
+     every band of a stage returned before any of the next begins.
+     pixels holds w by h, rows packed, and a band writes its own rows
+     of it and no other.
+   - The picture is the same however its bands are shared out: the same
+     tick at the same size draws the same pixels on one thread or many.
+     A harness draws at FLOP_W by FLOP_H, so that its pictures compare.
+   A game without them has neither function, and the shells call none. */
+void        flop_size(uint32_t w, uint32_t h);
+void        flop_band(uint32_t *pixels, uint32_t band, uint32_t stage);
+
 int         flop_load(const void *data, uint32_t size);   /* 0, or non-zero if the data is damaged */
 int         flop_keep(const void *file, uint32_t size);   /* 1 taken, -1 refused, 0 neither */
 int         flop_save(void *p, int quitting);
@@ -357,9 +399,10 @@ void        flop_feel(uint32_t pad, struct flop_feel *f);
    for both shells, in its section CORE, and base/image.c, linked in its
    place, loads it on the first flop_load and calls each function above
    through the table at the image's first byte, in the order declared
-   above, the System V convention on both systems (so Windows runs the
-   very instructions gcc made for Linux). A game may put more entries after
-   these twelve, for its own harnesses. The shell gives image.c memory and
+   above (flop_load first), the System V convention on both systems (so
+   Windows runs the very instructions gcc made for Linux), and then a
+   sized game's flop_size and flop_band. A game may put more entries after
+   these, for its own harnesses. The shell gives image.c memory and
    the end: */
 void *flop_core_alloc(uint32_t size);              /* size bytes of zeros, read and write, page-aligned; 0 if none */
 int   flop_core_protect(void *p, uint32_t size);   /* read and execute only; 0 when done */
@@ -367,7 +410,7 @@ __attribute__((noreturn)) void flop_nocore(void);  /* no core to run: say so, an
 /* For a harness: the image from a data file of its own, before flop_load:
    its table, or 0; *n, its entries. */
 void *const *flop_core_image(const void *file, uint32_t size, uint32_t *n);
-#define FLOP_CORE_ENTRIES 12
+#define FLOP_CORE_ENTRIES (12 + 2 * FLOP_SIZED)
 
 /* ---- the dev build (FLOP_DEV) ---- */
 

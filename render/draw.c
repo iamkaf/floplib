@@ -49,8 +49,8 @@ uint8_t *dr_mark;
 uint8_t dr_markv = 1;
 int32_t dr_box[4];
 const int32_t *dr_hide;
-uint16_t dr_dirty[(FR_W / 8) * (FR_H / 8)];
-uint8_t dr_seen[(FR_W / 8) * (FR_H / 8)];
+uint16_t dr_dirty[(FR_MAX_W / 8) * (FR_MAX_H / 8)];
+uint8_t dr_seen[(FR_MAX_W / 8) * (FR_MAX_H / 8)];
 int dr_ndirty;
 int32_t (*dr_lamp)(int32_t x, int32_t y, int32_t z, int32_t l);
 int32_t dr_nw[3];
@@ -268,6 +268,38 @@ struct tp {
                                           tex_motion); 0 without */
     int grid;                          /* spans on the picture's grid: tex_motion is set */
 };
+
+/* What a polygon is drawn with besides its corners, read where its
+   pixels are written. A sized picture draws a polygon later, a band at a
+   time (frame.h's bands), so it keeps its own copy of each with the
+   polygon, and the band's rows, by0 .. by1 - 1; every other picture
+   reads the globals as they are. Marks, the hiding tiles and the faces'
+   word (dr_mark, dr_hide, dr_nbuf) are not kept: a sized picture has
+   none. */
+#if RD_BANDS
+struct mode { int decal, soft, lod, aniso; uint32_t box[4]; };
+#define MODE_ARG , const struct mode *md, int by0, int by1
+#define MODE_PASS , md, by0, by1
+#define M_DECAL (md->decal)
+#define M_SOFT  (md->soft)
+#define M_LOD   (md->lod)
+#define M_ANISO (md->aniso)
+#define M_BOX   (md->box)
+#define M_MARK  ((uint8_t *)0)
+#define M_HIDE  ((const int32_t *)0)
+#define M_NBUF  ((uint32_t *)0)
+#else
+#define MODE_ARG
+#define MODE_PASS
+#define M_DECAL dr_decal
+#define M_SOFT  dr_soft
+#define M_LOD   dr_img_lod
+#define M_ANISO dr_img_aniso
+#define M_BOX   dr_img_box
+#define M_MARK  dr_mark
+#define M_HIDE  dr_hide
+#define M_NBUF  dr_nbuf
+#endif
 
 /* log2, in Q2, of x, from its top three bits. Below 4 it has fewer, and
    is still answered (0 as 1 is): a span asks it of a depth that has
@@ -645,30 +677,42 @@ static i64 clamp32(i64 d)
     return d > INT32_MAX ? INT32_MAX : d < INT32_MIN ? INT32_MIN : d;
 }
 
+#if RD_BANDS
+extern uint8_t fr_irow[];              /* frame.c's: each row's own, so that each band keeps its own */
+static void image_row(int y)
+{
+    fr_irow[y] = 1;
+}
+#else
 static void image_row(int y)
 {
     fr_iy0 = y < fr_iy0 ? y : fr_iy0;
     fr_iy1 = y + 1 > fr_iy1 ? y + 1 : fr_iy1;
 }
+#endif
 
 /* A row of an image on a face (dr_img): span()'s steps, a texel each
    pixel, its colour kept beside the word (frame.h's fr_ic), a cutout's
    clear texels passed over. dsy, dty and zqy are s's, t's and zq's steps a
    row, which say how far a pixel's step down the picture goes on the image
    (its mips: draw.h). */
+#if !RD_BANDS
 static void img_span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int xe, int y, uint32_t base,
                      uint32_t l, uint32_t f, i64 s, i64 t, uint32_t dl, uint32_t df, i64 ds, i64 dt, i64 zq, i64 zqx,
-                     i64 dsy, i64 dty, i64 zqy)
+                     i64 dsy, i64 dty, i64 zqy MODE_ARG)
 {
+#if RD_BANDS
+    (void)by0, (void)by1;
+#endif
     const struct dr_img *im = tp->img;
     uint64_t S = (uint64_t)s, T = (uint64_t)t;
     uint32_t wm = (1u << im->wlog) - 1, hm = (1u << im->hlog) - 1;
-    uint32_t *ic = fr_ic + y * FR_W, *nb = dr_nbuf ? dr_nbuf + y * FR_W : 0, nrm = dr_nrm;
+    uint32_t *ic = fr_ic + y * FR_W, *nb = M_NBUF ? M_NBUF + y * FR_W : 0, nrm = dr_nrm;
     int32_t *iz = fr_iz + y * FR_W;
-    int any = 0, top = im->mips < dr_img_lod ? im->mips : dr_img_lod;
+    int any = 0, top = im->mips < M_LOD ? im->mips : M_LOD;
     i64 u0 = image_uv(s, zq), v0 = image_uv(t, zq);
     const uint8_t *by = bayer4 + (y & 3) * 4;
-    int repeat = !dr_img_box[0] && !dr_img_box[1] && dr_img_box[2] == 0xffffffffu && dr_img_box[3] == 0xffffffffu;
+    int repeat = !M_BOX[0] && !M_BOX[1] && M_BOX[2] == 0xffffffffu && M_BOX[3] == 0xffffffffu;
 
     top = top < 0 ? 0 : top;
     while (x < xe) {
@@ -696,11 +740,11 @@ static void img_span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int x
             uint64_t rx = (uint64_t)(dux * dux) + (uint64_t)(dvx * dvx);
             uint64_t ry = (uint64_t)(duy * duy) + (uint64_t)(dvy * dvy);
             uint64_t r = rx > ry ? rx : ry, rs = rx > ry ? ry : rx;
-            if (dr_img_aniso > 1 && !im->cutoff && r >> 34 && r >> 2 >= rs) {
+            if (M_ANISO > 1 && !im->cutoff && r >> 34 && r >> 2 >= rs) {
                 /* Two or four taps along the longer step. Each is
                    centred on its share of the step, in quarters or eighths. */
                 i64 au = rx > ry ? dux : duy, av = rx > ry ? dvx : dvy;
-                shift = dr_img_aniso > 2 && r >> 36 && r >> 4 >= rs ? 2 : 1;
+                shift = M_ANISO > 2 && r >> 36 && r >> 4 >= rs ? 2 : 1;
                 nt = 1 << shift;
                 r >>= 2 * shift;       /* the squared step at the finer level */
                 for (int t = 0; t < nt; t++) {
@@ -745,8 +789,8 @@ static void img_span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int x
                     }
                 } else {
                     for (int t = 0; t < nt; t++) {
-                        uint32_t tu = tap(u, ou[t], dr_img_box[0], dr_img_box[2]);
-                        uint32_t tv = tap(v, ov[t], dr_img_box[1], dr_img_box[3]);
+                        uint32_t tu = tap(u, ou[t], M_BOX[0], M_BOX[2]);
+                        uint32_t tv = tap(v, ov[t], M_BOX[1], M_BOX[3]);
                         uint32_t q = L ? m[(tv >> (16 + L) & hm >> L) << (im->wlog - L) | (tu >> (16 + L) & wm >> L)]
                                        : im->pal[im->px[(tv >> 16 & hm) << im->wlog | (tu >> 16 & wm)]];
                         rb += q & 0xff00ff, green += q & 0xff00;
@@ -777,6 +821,169 @@ static void img_span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int x
     if (any)
         image_row(y);
 }
+
+#endif
+
+#if RD_BANDS
+/* A sized picture's image on a face (frame.h's bands): img_span()'s
+   steps and levels, each texel filtered. A texel is the four nearest at
+   its level, mixed by where the pixel's centre falls between them; and
+   where a texel is smaller than a pixel, the two levels it lies between,
+   each so, mixed by where between them it lies (trilinear), so a face far
+   off neither shimmers nor changes level in a pattern. Where a texel is
+   larger than a pixel the mix is held to the pixel nearest each texel's
+   edge, each way (u and v) by the pixels a texel spans that way: flat
+   art stays flat and its edges sharp, as the art was drawn, and smooth,
+   never steps (sharp bilinear). Seen at a slant, two or four such taps
+   along the longer step, as img_span() takes them. The taps keep to the
+   polygon's patch (dr_img_box) as img_span()'s do, or repeat. */
+static inline uint32_t lerp2(uint32_t a, uint32_t b, uint32_t k)   /* k of 256 of b, all four bytes */
+{
+    return (((a & 0xff00ffu) * (256 - k) + (b & 0xff00ffu) * k) >> 8 & 0xff00ffu)
+           | ((((a >> 8) & 0xff00ffu) * (256 - k) + ((b >> 8) & 0xff00ffu) * k) & 0xff00ff00u);
+}
+
+/* How far towards the next texel, of 256, from f, where the pixel's
+   centre falls between the two (of 256), k Q8 the pixels a texel spans:
+   all of the change within the pixel at the edge. */
+static inline uint32_t sharpen(uint32_t f, i64 k)
+{
+    i64 t = (((i64)f - 128) * k >> 8) + 128;
+    return (uint32_t)(t < 0 ? 0 : t > 256 ? 256 : t);
+}
+
+/* One level's texel at (u, v), Q16 texels of level 0, its four nearest
+   mixed; ku and kv the pixels a level 0 texel spans across and down, Q8. */
+static uint32_t bilinear(const struct dr_img *im, const uint32_t *m, int L, uint32_t u, uint32_t v, int repeat,
+                         const uint32_t *box, int32_t ku, int32_t kv)
+{
+    int wl = im->wlog - L;
+    uint32_t wm = ((1u << im->wlog) - 1) >> L, hm = ((1u << im->hlog) - 1) >> L, x0, x1, y0, y1;
+    i64 uu = (i64)(u >> L) - 32768, vv = (i64)(v >> L) - 32768;   /* the texels' centres at half */
+    uint32_t fx = sharpen((uint32_t)(uu >> 8) & 255, (i64)ku << L), fy = sharpen((uint32_t)(vv >> 8) & 255, (i64)kv << L);
+    if (repeat) {
+        x0 = (uint32_t)(uu >> 16) & wm, x1 = (x0 + 1) & wm;
+        y0 = (uint32_t)(vv >> 16) & hm, y1 = (y0 + 1) & hm;
+    } else {                           /* held to the patch at this level */
+        i64 lx = box[0] >> (16 + L), hx = box[2] >> (16 + L), ly = box[1] >> (16 + L), hy = box[3] >> (16 + L);
+        i64 a = uu >> 16, b = vv >> 16;
+        x0 = (uint32_t)(a < lx ? lx : a > hx ? hx : a) & wm;
+        x1 = (uint32_t)(a + 1 < lx ? lx : a + 1 > hx ? hx : a + 1) & wm;
+        y0 = (uint32_t)(b < ly ? ly : b > hy ? hy : b) & hm;
+        y1 = (uint32_t)(b + 1 < ly ? ly : b + 1 > hy ? hy : b + 1) & hm;
+    }
+    uint32_t c00, c10, c01, c11;
+    if (!L) {
+        const uint8_t *p = im->px;
+        c00 = im->pal[p[y0 << wl | x0]], c10 = im->pal[p[y0 << wl | x1]];
+        c01 = im->pal[p[y1 << wl | x0]], c11 = im->pal[p[y1 << wl | x1]];
+    } else {
+        c00 = m[y0 << wl | x0], c10 = m[y0 << wl | x1], c01 = m[y1 << wl | x0], c11 = m[y1 << wl | x1];
+    }
+    return lerp2(lerp2(c00, c10, fx), lerp2(c01, c11, fx), fy);
+}
+
+static void img_smooth(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int xe, int y, uint32_t base,
+                       uint32_t l, uint32_t f, i64 s, i64 t, uint32_t dl, uint32_t df, i64 ds, i64 dt, i64 zq, i64 zqx,
+                       i64 dsy, i64 dty, i64 zqy MODE_ARG)
+{
+    const struct dr_img *im = tp->img;
+    uint64_t S = (uint64_t)s, T = (uint64_t)t;
+    uint32_t wm = (1u << im->wlog) - 1, hm = (1u << im->hlog) - 1;
+    uint32_t *ic = fr_ic + y * FR_W;
+    int32_t *iz = fr_iz + y * FR_W;
+    int any = 0, top = im->mips < M_LOD ? im->mips : M_LOD;
+    i64 u0 = image_uv(s, zq), v0 = image_uv(t, zq);
+    int repeat = !M_BOX[0] && !M_BOX[1] && M_BOX[2] == 0xffffffffu && M_BOX[3] == 0xffffffffu;
+    const uint32_t *lev[16];           /* where each level starts in mip */
+
+    (void)by0, (void)by1;
+    top = top < 0 ? 0 : top > 15 ? 15 : top;
+    lev[0] = 0;
+    for (int i = 1; i <= top; i++)
+        lev[i] = i == 1 ? im->mip : lev[i - 1] + ((wm + 1) >> (i - 1)) * ((hm + 1) >> (i - 1));
+    while (x < xe) {
+        int n = xe - x < SPAN ? xe - x : SPAN, k;
+        i64 zq1 = zq + zqx * n;
+        i64 u1 = image_uv((i64)(S + (uint64_t)ds * n), zq1);
+        i64 v1 = image_uv((i64)(T + (uint64_t)dt * n), zq1);
+        i64 du = (u1 - u0) / n, dv = (v1 - v0) / n;
+        int32_t ou[4] = { 0 }, ov[4] = { 0 };
+        int nt = 1, shift = 0, lq = 0, L, fr;
+        uint32_t u = tp->ou + (uint32_t)u0, v = tp->ov + (uint32_t)v0;
+        i64 zd = zq + zqy;
+        i64 dux = clamp32(du), dvx = clamp32(dv);
+        i64 duy = clamp32(image_uv((i64)(S + (uint64_t)dsy), zd) - u0);
+        i64 dvy = clamp32(image_uv((i64)(T + (uint64_t)dty), zd) - v0);
+        /* the pixels a texel spans across (u) and down (v), Q8: by the larger of a pixel's steps along each */
+        i64 au = dux < 0 ? -dux : dux, bu = duy < 0 ? -duy : duy, av = dvx < 0 ? -dvx : dvx, bv = dvy < 0 ? -dvy : dvy;
+        i64 su = au > bu ? au : bu, sv = av > bv ? av : bv;
+        int32_t ku = su < 256 ? 1 << 16 : (int32_t)(((i64)1 << 24) / su);
+        int32_t kv = sv < 256 ? 1 << 16 : (int32_t)(((i64)1 << 24) / sv);
+        ku = ku < 256 ? 256 : ku, kv = kv < 256 ? 256 : kv;
+        if (top) {
+            uint64_t rx = (uint64_t)(dux * dux) + (uint64_t)(dvx * dvx);
+            uint64_t ry = (uint64_t)(duy * duy) + (uint64_t)(dvy * dvy);
+            uint64_t r = rx > ry ? rx : ry, rs = rx > ry ? ry : rx;
+            if (M_ANISO > 1 && !im->cutoff && r >> 34 && r >> 2 >= rs) {
+                i64 au = rx > ry ? dux : duy, av = rx > ry ? dvx : dvy;
+                shift = M_ANISO > 2 && r >> 36 && r >> 4 >= rs ? 2 : 1;
+                nt = 1 << shift;
+                r >>= 2 * shift;
+                for (int q = 0; q < nt; q++) {
+                    int o = 2 * q + 1 - nt;
+                    ou[q] = (int32_t)(au * o >> (shift + 1)), ov[q] = (int32_t)(av * o >> (shift + 1));
+                }
+            }
+            if (r >> 32) {
+                int e = 63 - __builtin_clzll(r);
+                lq = ((e << 4 | (int32_t)(r >> (e - 4) & 15)) >> 1) - (16 << 4);
+                lq = lq < 0 ? 0 : lq > top << 4 ? top << 4 : lq;
+            }
+        }
+        L = lq >> 4, fr = (lq & 15) << 4;   /* the level below, and how far towards the next, of 256 */
+        if (L >= top)
+            fr = 0;
+        for (k = 0; k < n; k++, x++, zq += zqx, l += dl, f += df, u += (uint32_t)du, v += (uint32_t)dv) {
+            uint32_t c;
+            if (ZI(zq) <= zb[x])
+                continue;
+            if (nt == 1) {
+                c = bilinear(im, lev[L], L, u, v, repeat, M_BOX, ku, kv);
+                if (fr)
+                    c = lerp2(c, bilinear(im, lev[L + 1], L + 1, u, v, repeat, M_BOX, ku, kv), (uint32_t)fr);
+            } else {                   /* at a slant: the taps' mean, each as above */
+                uint32_t rb = 0x10001u << (shift - 1), green = 0x100u << (shift - 1);
+                for (int q = 0; q < nt; q++) {
+                    uint32_t tu = repeat ? u + (uint32_t)ou[q] : tap(u, ou[q], M_BOX[0], M_BOX[2]);
+                    uint32_t tv = repeat ? v + (uint32_t)ov[q] : tap(v, ov[q], M_BOX[1], M_BOX[3]);
+                    uint32_t qc = bilinear(im, lev[L], L, tu, tv, repeat, M_BOX, ku, kv);
+                    if (fr)
+                        qc = lerp2(qc, bilinear(im, lev[L + 1], L + 1, tu, tv, repeat, M_BOX, ku, kv), (uint32_t)fr);
+                    rb += qc & 0xff00ff, green += qc & 0xff00;
+                }
+                c = 0xff000000u | (rb >> shift & 0xff00ff) | (green >> shift & 0xff00);
+            }
+            if (c >> 24 < im->cutoff)
+                continue;
+            zb[x] = ZI(zq);
+            g[x] = base | (l >> 16 & 255) << 8 | (f >> 16 & 255) << 16;
+            ic[x] = c;
+            iz[x] = ZI(zq);
+            any = 1;
+        }
+        u0 = u1;
+        v0 = v1;
+        S += (uint64_t)ds * n;
+        T += (uint64_t)dt * n;
+    }
+    if (any)
+        image_row(y);
+}
+#define IMG_SPAN img_smooth
+#else
+#define IMG_SPAN img_span
+#endif
 
 /* An untextured row of FILL4 pixels or more, x .. xe - 1: each nearer
    than what is there written, its word base | light << 8 | fog << 16.
@@ -971,7 +1178,7 @@ static i64 uv_grad(i64 p, i64 d, i64 q, i64 e, i64 area)
    picture, so only the two edges are walked; a pixel is in when its centre
    is, which makes edges shared by two triangles exact. */
 static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint32_t base,
-                const struct tp *tp)
+                const struct tp *tp MODE_ARG)
 {
     const struct sv *t;
     struct edge L, S = { 0, 0 };
@@ -996,17 +1203,23 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
     mid = (b->y + HALF - 1) >> SUB;
     end = (c->y + HALF - 1) >> SUB;
     y = y < 0 ? 0 : y;
+#if RD_BANDS
+    y = y < by0 ? by0 : y;             /* the band's rows: every row's sums are worked out at it, never walked to it */
+    end = end > by1 ? by1 : end;
+#endif
     mid = mid < y ? y : mid > FR_H ? FR_H : mid;
     end = end > FR_H ? FR_H : end;
     if (y >= end)
         return;
+#if !RD_BANDS
     if (fr_own_boxing()) {             /* its own colours' box, taken where this is drawn (frame.h's fr_own_lazy) */
         int32_t x0 = a->x, x1 = a->x;
         x0 = b->x < x0 ? b->x : x0; x0 = c->x < x0 ? c->x : x0;
         x1 = b->x > x1 ? b->x : x1; x1 = c->x > x1 ? c->x : x1;
         fr_own_touch(x0 >> SUB, y, (x1 >> SUB) + 2, end);
     }
-    if (dr_hide && hidden(a, b, c))
+#endif
+    if (M_HIDE && hidden(a, b, c))
         return;
     zx = fine_grad(((i64)(b->z - a->z) * dy2 - (i64)(c->z - a->z) * dy1) * ONE, area);
     zy = fine_grad(((i64)(c->z - a->z) * dx1 - (i64)(b->z - a->z) * dx2) * ONE, area);
@@ -1042,8 +1255,8 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
         uint32_t sl = (uint32_t)gy[0], sf = (uint32_t)gy[1];
         uint32_t *g = fr_g + y * FR_W;
         int32_t *zb = fr_z + y * FR_W;
-        uint8_t *mark = dr_mark;
-        int list = dr_hide != 0, soft = dr_soft;
+        uint8_t *mark = M_MARK;
+        int list = M_HIDE != 0, soft = M_SOFT;
         int32_t tie = 0;
 
         /* The flat finish puts trim in the plane of a wall. Its smaller
@@ -1080,9 +1293,9 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
             z = kz + dz * (uint32_t)x;
             l = kl + dl * (uint32_t)x;
             f = kf + df * (uint32_t)x;
-            if (dr_decal) {            /* a shadow laid on what is drawn there (shadow.h's sh_decal) */
+            if (M_DECAL) {             /* a shadow laid on what is drawn there (shadow.h's sh_decal) */
                 for (; x < xe; x++, z += dz) {
-                    int32_t d = ZI(z) - zb[x], t = zb[x] >> dr_decal;
+                    int32_t d = ZI(z) - zb[x], t = zb[x] >> M_DECAL;
                     if (zb[x] && d < t && d > -t)
                         sh_dark(g + x);
                 }
@@ -1157,7 +1370,7 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
         xe = xe > FR_W ? FR_W : xe;
         if (x >= xe)
             continue;
-        if (dr_hide && (y & 7) == 4)
+        if (M_HIDE && (y & 7) == 4)
             dirty(y, x, xe);
         ex = x * ONE + HALF - a->x;
         ey = y * ONE + HALF - a->y;
@@ -1180,8 +1393,8 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
                     fr_z[i] = fr_iz[i] = ZI(z);
                     fr_g[i] = base | (l >> 16 & 255) << 8 | (f & 0xff0000);
                     fr_ic[i] = col;
-                    if (dr_nbuf)
-                        dr_nbuf[i] = dr_nrm;
+                    if (M_NBUF)
+                        M_NBUF[i] = dr_nrm;
                     any = 1;
                 }
             if (any)
@@ -1196,8 +1409,8 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
             i64 t0 = a->t + (((hx[1] >> 4) * ex + (hy[1] >> 4) * ey) >> (SUB - 4));
             i64 zq = (i64)((kz + (uint64_t)zx * x) & 0xffffffffffffu);
             if (MORE && tp->img)
-                img_span(tp, fr_g + y * FR_W, fr_z + y * FR_W, x, xe, y, base, l, f, s0, t0, gx[0], gx[1], hx[0], hx[1], zq, zx,
-                         hy[0], hy[1], zy);
+                IMG_SPAN(tp, fr_g + y * FR_W, fr_z + y * FR_W, x, xe, y, base, l, f, s0, t0, gx[0], gx[1], hx[0], hx[1], zq, zx,
+                         hy[0], hy[1], zy MODE_PASS);
             else
                 span(tp, fr_g + y * FR_W, fr_z + y * FR_W, x, xe, y, base, l, f, s0, t0, gx[0], gx[1], hx[0], hx[1], zq, zx);
         }
@@ -1208,12 +1421,12 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
    picture holds a surface within tol of its depth, which it steps in Q16,
    and within LAY_REACH of its outline (reach()). Kept apart from tri(),
    which every other triangle takes as it was. */
-static void lay_tri(const struct sv *a, const struct sv *b, const struct sv *c, uint32_t base)
+static void lay_tri(const struct sv *a, const struct sv *b, const struct sv *c, uint32_t base MODE_ARG)
 {
     const struct sv *t;
     i64 area, dx1, dy1, dx2, dy2, zx, zy, tol;
     int32_t gx[2], gy[2], zm;
-    int y, end, left, soft = dr_soft;
+    int y, end, left, soft = M_SOFT;
 
     if (b->y < a->y) { t = a; a = b; b = t; }
     if (c->y < b->y) { t = b; b = c; c = t; }
@@ -1228,14 +1441,20 @@ static void lay_tri(const struct sv *a, const struct sv *b, const struct sv *c, 
     end = (c->y + LAY_REACH + HALF) >> SUB;
     y = y < 0 ? 0 : y;
     end = end > FR_H ? FR_H : end;
+#if RD_BANDS
+    y = y < by0 ? by0 : y;
+    end = end > by1 ? by1 : end;
+#endif
     if (y >= end)
         return;
+#if !RD_BANDS
     if (fr_own_boxing()) {
         int32_t x0 = a->x, x1 = a->x;
         x0 = b->x < x0 ? b->x : x0; x0 = c->x < x0 ? c->x : x0;
         x1 = b->x > x1 ? b->x : x1; x1 = c->x > x1 ? c->x : x1;
         fr_own_touch((x0 - LAY_REACH) >> SUB, y, ((x1 + LAY_REACH) >> SUB) + 2, end);
     }
+#endif
     zx = fine_grad(((i64)(b->z - a->z) * dy2 - (i64)(c->z - a->z) * dy1) * ONE, area);
     zy = fine_grad(((i64)(c->z - a->z) * dx1 - (i64)(b->z - a->z) * dx2) * ONE, area);
     /* Bound extrapolation beyond the outline of a nearly edge-on face
@@ -1276,7 +1495,7 @@ static void lay_tri(const struct sv *a, const struct sv *b, const struct sv *c, 
             xe = xe > FR_W ? FR_W : xe;
             if (x >= xe)
                 continue;
-            if (dr_hide && (y & 7) == 4)
+            if (M_HIDE && (y & 7) == 4)
                 dirty(y, x, xe);
             l = kl + dl * (uint32_t)x;
             f = kf + df * (uint32_t)x;
@@ -1295,10 +1514,17 @@ static i64 inside(struct cam c, int k)
 {
     switch (k) {
     case 0:  return c.a - VW_NEAR;
+#if RD_BANDS                            /* twice over: a sized picture may be an odd number across */
+    case 1:  return (i64)c.a * FR_W + 2 * (i64)c.r * VW_F;
+    case 2:  return (i64)c.a * FR_W - 2 * (i64)c.r * VW_F;
+    case 3:  return (i64)c.a * FR_H - 2 * (i64)c.u * VW_F;
+    default: return (i64)c.a * FR_H + 2 * (i64)c.u * VW_F;
+#else
     case 1:  return (i64)c.a * (FR_W / 2) + (i64)c.r * VW_F;
     case 2:  return (i64)c.a * (FR_W / 2) - (i64)c.r * VW_F;
     case 3:  return (i64)c.a * (FR_H / 2) - (i64)c.u * VW_F;
     default: return (i64)c.a * (FR_H / 2) + (i64)c.u * VW_F;
+#endif
     }
 }
 
@@ -1518,6 +1744,30 @@ static const struct tp *texture(struct tp *tp, const struct dv *v, int n, int ra
 int dr_none;
 #endif
 
+#if RD_BANDS
+/* A polygon kept for the bands: what it is drawn with, its corners, and
+   its texture's tile after them if it has one. */
+struct pjob {
+    struct mode md;
+    uint32_t base;
+    int16_t n;
+    uint8_t lay, tp;
+    struct sv s[];
+};
+
+static void poly_job(const void *arg, uint32_t *px, int y0, int y1)
+{
+    const struct pjob *p = arg;
+    const struct tp *tp = p->tp ? (const struct tp *)(p->s + p->n) : 0;
+    (void)px;
+    for (int i = 1; i + 1 < p->n; i++)
+        if (p->lay)
+            lay_tri(p->s, p->s + i, p->s + i + 1, p->base, &p->md, y0, y1);
+        else
+            tri(p->s, p->s + i, p->s + i + 1, p->base, tp, &p->md, y0, y1);
+}
+#endif
+
 void dr_poly_any(const struct dv *in, int n, int ramp, int cull, int any)
 {
     struct dv buf[2][DR_MAXN + 5];
@@ -1650,11 +1900,31 @@ void dr_poly_any(const struct dv *in, int n, int ramp, int cull, int any)
         /* the light's share, for the shadows (shadow.h): the caller's, or
            while they are on, what dr_light last gave, unless it glows */
         uint32_t sp = (uint32_t)(dr_s >= 0 ? dr_s : sh_on && !glow ? dr_sun : 0);
+#if RD_BANDS
+        /* kept, with all it is drawn with, and drawn a band at a time */
+        int32_t lo = s[0].y, hi = s[0].y;
+        for (i = 1; i < n; i++)
+            lo = s[i].y < lo ? s[i].y : lo, hi = s[i].y > hi ? s[i].y : hi;
+        struct pjob *p = fr_defer(poly_job, (lo - LAY_REACH) >> SUB, ((hi + LAY_REACH) >> SUB) + 2,
+                                  (uint32_t)(sizeof *p + n * sizeof *s + (tx ? sizeof *tx : 0)));
+        if (p) {
+            p->md = (struct mode){ dr_decal, dr_soft, dr_img_lod, dr_img_aniso,
+                                   { dr_img_box[0], dr_img_box[1], dr_img_box[2], dr_img_box[3] } };
+            p->base = FR_WORD(ramp, 0, RP_SKY, 0) | sp << 24;
+            p->n = n;
+            p->lay = dr_lay && !tx && !(MORE && dr_img);
+            p->tp = tx != 0;
+            __builtin_memcpy(p->s, s, n * sizeof *s);
+            if (tx)
+                __builtin_memcpy(p->s + n, tx, sizeof *tx);
+        }
+#else
         for (i = 1; i + 1 < n; i++)
             if (dr_lay && !tx && !(MORE && dr_img))
                 lay_tri(s, s + i, s + i + 1, FR_WORD(ramp, 0, RP_SKY, 0) | sp << 24);
             else
                 tri(s, s + i, s + i + 1, FR_WORD(ramp, 0, RP_SKY, 0) | sp << 24, tx);
+#endif
     }
     dr_sun = DR_SOME;
 }

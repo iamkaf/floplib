@@ -14,7 +14,8 @@
    mixed in full colour, and the overlay mixed over it by its amount.
 
    The rules:
-   - The picture is FR_W x FR_H, row 0 at the top, rows packed.
+   - The picture is FR_W x FR_H, row 0 at the top, rows packed: 640 x 360,
+     or for a sized picture, as large as the window (the bands, below).
    - fr_g and fr_z are the whole frame: one word and one depth per pixel.
      Make words with FR_WORD; bits 24 to 31 are the overlay's level, which
      FR_WORD leaves 0 and the sky fills in (scene.h).
@@ -45,8 +46,25 @@
 
 #include <stdint.h>
 
+#ifdef GAME_MAX_W
+/* A sized picture (floplib.h's GAME_MAX_W): the picture is the window's
+   own size, fr_w by fr_h, up to FR_MAX_W by FR_MAX_H, and what the game
+   draws is kept and drawn a band at a time on the shell's threads (the
+   bands, below). Every buffer below is the most's size; a frame uses its
+   first fr_w * fr_h, rows packed. */
+#define RD_BANDS  1
+#define FR_MAX_W  GAME_MAX_W
+#define FR_MAX_H  GAME_MAX_H
+extern int fr_w, fr_h;
+#define FR_W      fr_w
+#define FR_H      fr_h
+#else
+#define RD_BANDS  0
 #define FR_W      640
 #define FR_H      360
+#define FR_MAX_W  FR_W
+#define FR_MAX_H  FR_H
+#endif
 #define FR_RAMPS  16
 #define FR_ZK     ((int64_t)1 << 38)   /* fr_z = FR_ZK / ahead */
 
@@ -65,9 +83,9 @@ struct look {
     uint32_t haze;                     /* this, 0x00RRGGBB, as the nearest palette entry */
 };
 
-extern uint32_t fr_g[FR_W * FR_H];
+extern uint32_t fr_g[FR_MAX_W * FR_MAX_H];
 extern int32_t fr_roll;                /* the view's lean for fr_finish, 1/65536 turn, + clockwise; 0 level */
-extern int32_t  fr_z[FR_W * FR_H];
+extern int32_t  fr_z[FR_MAX_W * FR_MAX_H];
 
 void fr_look(const struct look *l);
 void fr_relook(void);                  /* the last look again: the game's dim (game.h's RD_DIM) has changed */
@@ -124,9 +142,52 @@ void fr_fig_ramp(int id, const uint32_t *rgb);                    /* 1 if ramp r
    fogged as every pixel is; its word's ramp is not used. A frame with no
    image costs nothing. The lean (fr_roll) moves them as it moves the
    rest. */
-extern uint32_t fr_ic[FR_W * FR_H];
-extern int32_t fr_iz[FR_W * FR_H];
+extern uint32_t fr_ic[FR_MAX_W * FR_MAX_H];
+extern int32_t fr_iz[FR_MAX_W * FR_MAX_H];
 extern int fr_iy0, fr_iy1;
 void fr_img_dark(int dark);
+
+/* Every depth nearer than z made z (fr_z's measure): what is drawn next
+   lies over everything nearer than that (a gun in hand, over the wall
+   it is held against). */
+void fr_near(int32_t z);
+
+#if RD_BANDS
+/* The bands (a sized picture's). Nothing the game draws touches a pixel
+   while it draws: each polygon, each pass (fr_clear, the sky, a body's
+   shadow, the finish) is kept, in order, as a job, and flop_band does
+   the jobs a band at a time, FR_BAND rows, on as many threads as the
+   shell has. A job writes only its band's rows and reads no other row
+   of what is still being drawn, so the picture is the same however the
+   bands are shared out. The rules:
+   - fr_size, before anything is drawn, sets the frame's size, which
+     makes VW_F (view.h): the view spans at least 90 degrees across and
+     59 down, more across a window wider than 16 by 9, more down a
+     taller one.
+   - fr_defer keeps a job: fn(arg, px, y0, y1), for the rows y0 .. y1 - 1
+     of each band that meets lo .. hi - 1, px the shell's picture. The
+     arg is copied (size bytes, 0 to 65535); the copy is returned, or 0
+     when the frame has no room left, and the job is then not done.
+   - fr_stage: every job kept after it waits for every band of every job
+     before it (floplib.h's stages). fr_finish ends stage 0: the picture
+     is finished into a buffer of the frame's own, and stage 1 smooths
+     its edges into px (an edge's steps blended along it, FXAA's way, in
+     whole numbers); what the game lays over the picture after that (its
+     HUD, ink.h) is not smoothed.
+   - fr_band(px, band, stage) is flop_band's: it does that band's jobs
+     of the stage. fr_size starts a frame: it forgets the last one's
+     jobs.
+   What reads the picture back while the game draws has no band to read:
+   marks (dr_mark), the hiding tiles (dr_hide), colours of their own
+   (fr_own_*), the levels' shadows (shadow.c's pass), the roll (fr_roll),
+   the stars, the sun and moon and the arch are not drawn. */
+#define FR_BAND 16
+typedef void fr_job(const void *arg, uint32_t *px, int y0, int y1);
+void  fr_size(int w, int h);
+void *fr_defer(fr_job *fn, int lo, int hi, uint32_t size);
+void  fr_stage(void);
+void  fr_band(uint32_t *px, int band, int stage);
+extern uint32_t fr_dropped;            /* jobs a frame had no room for, since the start: a harness's */
+#endif
 
 #endif

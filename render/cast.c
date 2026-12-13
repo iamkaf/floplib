@@ -188,41 +188,48 @@ static int box(const struct view *v, int *bx, int *by, int *ex, int *ey)
 /* Whether pixel (i, j) is in the shadow: back into the world by its
    depth, held by the mask, and with the body between it and the sun.
    2 it is; 1 it is not, but it is near the outline's box of cells; 0 it
-   is nowhere near. */
-static const i64 *R0, *RX, *RY;
-static const i64 *EYE;
+   is nowhere near. Everything it asks of the body is in a struct cast,
+   so that a sized picture can keep it for its bands (frame.h). */
+struct cast {
+    i64 r0[3], rx[3], ry[3];           /* each pixel's ray in the mask's measure and towards the sun */
+    i64 e[3];                          /* the eye, likewise */
+    int32_t csh, reach, mu0, mu1, mw0, mw1;
+    int32_t bx, by, ex, ey;            /* box() */
+    int32_t cu, cw, cn, ch;            /* the mask's cells kept: from (cu, cw), cn across and ch up */
+    const uint8_t *mask;               /* its rows, each cn; or the whole mask, MW a row */
+};
 
-static int shaded(int i, int j)
+static int shaded(const struct cast *c, int i, int j)
 {
-    int32_t zz = fr_z[j * FR_W + i], u, w, fu, fw;
+    int32_t zz = fr_z[j * FR_W + i], u, w, fu, fw, sh = c->csh, cl = 1 << sh;
     i64 a, s1, s2, t;
     const uint8_t *m0, *m1;
 
     if (!zz)
         return 0;
     a = FR_ZK / zz;
-    /* the ray's ahead is 2 VW_F * 64 = 40960 */
-    s1 = EYE[0] + (a * (R0[0] + RY[0] * j + RX[0] * i)) / (40960 << VW_FINE) + (MW / 2 << CSH) - CELL / 2;
-    u = (int32_t)(s1 >> CSH);
-    if (u < mu0 - 3 || u > mu1 + 3)
+    /* the ray's ahead is 2 VW_F * 64 (vw_rays) */
+    s1 = c->e[0] + (a * (c->r0[0] + c->ry[0] * j + c->rx[0] * i)) / ((i64)2 * VW_F * 64 << VW_FINE) + (MW / 2 << sh) - cl / 2;
+    u = (int32_t)(s1 >> sh);
+    if (u < c->mu0 - 3 || u > c->mu1 + 3)
         return 0;
-    s2 = EYE[1] + (a * (R0[1] + RY[1] * j + RX[1] * i)) / (40960 << VW_FINE) + (MH / 2 << CSH) - CELL / 2;
-    w = (int32_t)(s2 >> CSH);
-    if (w < mw0 - 3 || w > mw1 + 3)
+    s2 = c->e[1] + (a * (c->r0[1] + c->ry[1] * j + c->rx[1] * i)) / ((i64)2 * VW_F * 64 << VW_FINE) + (MH / 2 << sh) - cl / 2;
+    w = (int32_t)(s2 >> sh);
+    if (w < c->mw0 - 3 || w > c->mw1 + 3)
         return 0;
-    t = EYE[2] + (a * (R0[2] + RY[2] * j + RX[2] * i)) / (40960 << VW_FINE);
-    if (t > FX_M || t < -reach - FX_M)
+    t = c->e[2] + (a * (c->r0[2] + c->ry[2] * j + c->rx[2] * i)) / ((i64)2 * VW_F * 64 << VW_FINE);
+    if (t > FX_M || t < -c->reach - FX_M)
         return 0;
-    if (t > FX_M / 4 || t < -reach || (uint32_t)u >= MW - 1 || (uint32_t)w >= MH - 1)
+    if (t > FX_M / 4 || t < -c->reach || (uint32_t)u >= MW - 1 || (uint32_t)w >= MH - 1)
         return 1;                      /* on the sun's side of the body, or past it */
     /* the four cells round it, weighed: its edge is smooth, not a cell's
        steps, however near the eye */
-    fu = (int32_t)(s1 & (CELL - 1));
-    fw = (int32_t)(s2 & (CELL - 1));
-    m0 = mask[w] + u;
-    m1 = mask[w + 1] + u;
-    return 1 + ((m0[0] * (CELL - fu) + m0[1] * fu) * (CELL - fw) + (m1[0] * (CELL - fu) + m1[1] * fu) * fw
-                >= FULL * CELL * CELL / 2);
+    fu = (int32_t)(s1 & (cl - 1));
+    fw = (int32_t)(s2 & (cl - 1));
+    m0 = c->mask + (w - c->cw) * c->cn + (u - c->cu);
+    m1 = m0 + c->cn;
+    return 1 + ((m0[0] * (cl - fu) + m0[1] * fu) * (cl - fw) + (m1[0] * (cl - fu) + m1[1] * fu) * fw
+                >= FULL * cl * cl / 2);
 }
 
 /* Pixel (i, j) in the shadow: the light's share taken off it, as every
@@ -232,6 +239,67 @@ static void shade(int i, int j)
     if (fr_z[j * FR_W + i])
         sh_dark(fr_g + j * FR_W + i);
 }
+
+/* The shadow cast on rows y0 .. y1 - 1 of the picture. Every fourth pixel
+   each way first. A block of four by four whose corners agree, on one
+   surface (their depths close), is all shadow or all not; any other is
+   asked pixel by pixel. A block's corners are taken within the rows, so
+   that a band reads none of another's (the last row stands for the rows
+   past it). */
+static void cast_rows(const struct cast *c, int ry0, int ry1)
+{
+    uint8_t in[2][FR_MAX_W / 4 + 2];   /* a row of corners and the next, in turn: under a page of stack */
+    int gx0 = c->bx >> 2, gy0 = c->by >> 2, gx1 = (c->ex >> 2) + 1, gy1 = (c->ey >> 2) + 1, gx, gy, x, yy;
+    int last = ry1 - 1;
+
+    gy0 = gy0 < ry0 >> 2 ? ry0 >> 2 : gy0;
+    gy1 = gy1 > (last >> 2) + 1 ? (last >> 2) + 1 : gy1;
+    gx1 = gx1 > FR_W / 4 ? FR_W / 4 : gx1;
+    gy1 = gy1 > FR_H / 4 ? FR_H / 4 : gy1;
+    if (gy1 < gy0)
+        return;
+#define ROW(gy) ((gy) * 4 < last ? (gy) * 4 : last)
+#define IN(gy, gx) in[(gy) & 1][gx]
+    for (gx = gx0; gx <= gx1; gx++)
+        IN(gy0, gx) = (uint8_t)shaded(c, gx * 4 < FR_W ? gx * 4 : FR_W - 1, ROW(gy0));
+    for (gy = gy0; gy < gy1; gy++) {
+        for (gx = gx0; gx <= gx1; gx++)
+            IN(gy + 1, gx) = (uint8_t)shaded(c, gx * 4 < FR_W ? gx * 4 : FR_W - 1, ROW(gy + 1));
+        for (gx = gx0; gx < gx1; gx++) {
+            int x0 = gx * 4, y0 = gy * 4, x1 = x0 + 4 < FR_W ? x0 + 4 : FR_W - 1, y1 = ROW(gy + 1);
+            int a = IN(gy, gx), b = IN(gy, gx + 1), cc = IN(gy + 1, gx), d = IN(gy + 1, gx + 1), n, same;
+            int32_t z0, z1, z2, z3, lo, hi;
+            if (y0 >= ry1)
+                continue;
+            z0 = fr_z[y0 * FR_W + x0], z1 = fr_z[y0 * FR_W + x1], z2 = fr_z[y1 * FR_W + x0], z3 = fr_z[y1 * FR_W + x1];
+            lo = z0 < z1 ? z0 : z1, hi = z0 > z1 ? z0 : z1;
+            lo = z2 < lo ? z2 : lo;
+            lo = z3 < lo ? z3 : lo;
+            hi = z2 > hi ? z2 : hi;
+            hi = z3 > hi ? z3 : hi;
+            if (!(a | b | cc | d))
+                continue;              /* nowhere near the body's outline */
+            n = (a == 2) + (b == 2) + (cc == 2) + (d == 2);
+            same = lo > 0 && hi - lo <= lo >> 3;
+            if (!n && same)
+                continue;              /* one surface, out of the shadow */
+            for (yy = y0 < ry0 ? ry0 : y0; yy < y0 + 4 && yy < ry1; yy++)
+                for (x = x0; x < x0 + 4 && x < FR_W; x++)
+                    if ((n == 4 && same) || shaded(c, x, yy) == 2)
+                        shade(x, yy);
+        }
+    }
+#undef ROW
+#undef IN
+}
+
+#if RD_BANDS
+static void cast_job(const void *arg, uint32_t *px, int y0, int y1)
+{
+    (void)px;
+    cast_rows(arg, y0, y1);
+}
+#endif
 
 /* The frame of the mask: towards the sun (L), and across, level and
    square to it (E1), and up, square to both (E2), Q14. */
@@ -433,59 +501,48 @@ void cs_end(const struct view *v)
 {
     int k;
     int bx, by, ex, ey;
-    static i64 r0[3], rx[3], ry[3];    /* each pixel's ray in the mask's measure and towards the sun */
-    static i64 e[3];                   /* the eye, likewise */
+#if RD_BANDS
+    struct cast c0, *c = &c0;
+#else
+    static struct cast c0;
+    struct cast *c = &c0;
+#endif
 
     if (!on || mu1 < 0)
         return;
     on = 0;
     if (!box(v, &bx, &by, &ex, &ey))
         return;
-    rays_in(v, r0, rx, ry);
+    rays_in(v, c->r0, c->rx, c->ry);
     {
         const int32_t *ax[3] = { E1, E2, L };
         for (k = 0; k < 3; k++) {
             const int32_t *m = ax[k];
-            e[k] = ((i64)(v->x - ox) * m[0] + (i64)(v->y - oy) * m[1] + (i64)(v->z - oz) * m[2]) >> 14;
+            c->e[k] = ((i64)(v->x - ox) * m[0] + (i64)(v->y - oy) * m[1] + (i64)(v->z - oz) * m[2]) >> 14;
         }
-        e[0] -= c1;
-        e[1] -= c2;
+        c->e[0] -= c1;
+        c->e[1] -= c2;
     }
-    /* Every fourth pixel each way first. A block of four by four whose
-       corners agree, on one surface (their depths close), is all shadow or
-       all not; any other is asked pixel by pixel. */
-    R0 = r0;
-    RX = rx;
-    RY = ry;
-    EYE = e;
+    c->csh = csh, c->reach = reach, c->mu0 = mu0, c->mu1 = mu1, c->mw0 = mw0, c->mw1 = mw1;
+    c->bx = bx, c->by = by, c->ex = ex, c->ey = ey;
+#if RD_BANDS
     {
-        static uint8_t in[FR_H / 4 + 2][FR_W / 4 + 2];
-        int gx0 = bx >> 2, gy0 = by >> 2, gx1 = (ex >> 2) + 1, gy1 = (ey >> 2) + 1, gx, gy, x, yy;
-        gx1 = gx1 > FR_W / 4 ? FR_W / 4 : gx1;
-        gy1 = gy1 > FR_H / 4 ? FR_H / 4 : gy1;
-        for (gy = gy0; gy <= gy1; gy++)
-            for (gx = gx0; gx <= gx1; gx++)
-                in[gy][gx] = (uint8_t)shaded(gx * 4 < FR_W ? gx * 4 : FR_W - 1, gy * 4 < FR_H ? gy * 4 : FR_H - 1);
-        for (gy = gy0; gy < gy1; gy++)
-            for (gx = gx0; gx < gx1; gx++) {
-                int x0 = gx * 4, y0 = gy * 4, x1 = x0 + 4 < FR_W ? x0 + 4 : FR_W - 1, y1 = y0 + 4 < FR_H ? y0 + 4 : FR_H - 1;
-                int a = in[gy][gx], b = in[gy][gx + 1], c = in[gy + 1][gx], d = in[gy + 1][gx + 1], n, same;
-                int32_t z0 = fr_z[y0 * FR_W + x0], z1 = fr_z[y0 * FR_W + x1], z2 = fr_z[y1 * FR_W + x0], z3 = fr_z[y1 * FR_W + x1];
-                int32_t lo = z0 < z1 ? z0 : z1, hi = z0 > z1 ? z0 : z1;
-                lo = z2 < lo ? z2 : lo;
-                lo = z3 < lo ? z3 : lo;
-                hi = z2 > hi ? z2 : hi;
-                hi = z3 > hi ? z3 : hi;
-                if (!(a | b | c | d))
-                    continue;          /* nowhere near the body's outline */
-                n = (a == 2) + (b == 2) + (c == 2) + (d == 2);
-                same = lo > 0 && hi - lo <= lo >> 3;
-                if (!n && same)
-                    continue;          /* one surface, out of the shadow */
-                for (yy = y0; yy < y0 + 4 && yy < FR_H; yy++)
-                    for (x = x0; x < x0 + 4 && x < FR_W; x++)
-                        if ((n == 4 && same) || shaded(x, yy) == 2)
-                            shade(x, yy);
-            }
+        /* kept for the bands: the body's cells, and the cells round them
+           that shaded() can read, which are clear */
+        int32_t cu = mu0 - 3 < 0 ? 0 : mu0 - 3, cw = mw0 - 3 < 0 ? 0 : mw0 - 3;
+        int32_t cn = (mu1 + 5 > MW ? MW : mu1 + 5) - cu, ch = (mw1 + 5 > MH ? MH : mw1 + 5) - cw;
+        struct cast *p = fr_defer(cast_job, by, ey + 1, (uint32_t)(sizeof *p + (uint32_t)(cn * ch)));
+        if (!p)
+            return;
+        *p = *c;
+        p->cu = cu, p->cw = cw, p->cn = cn, p->ch = ch;
+        p->mask = (const uint8_t *)(p + 1);
+        for (k = 0; k < ch; k++)
+            __builtin_memcpy((uint8_t *)(p + 1) + k * cn, mask[cw + k] + cu, (unsigned)cn);
     }
+#else
+    c->cu = 0, c->cw = 0, c->cn = MW, c->ch = MH;
+    c->mask = &mask[0][0];
+    cast_rows(c, 0, FR_H);
+#endif
 }

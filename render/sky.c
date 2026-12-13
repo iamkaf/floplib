@@ -34,11 +34,11 @@
 
 static uint32_t lut[256];               /* a level to the word of its level in bands */
 static uint32_t fogw[256];              /* and to what a drawn pixel takes at it (sky_draw) */
-static uint8_t base[FR_H];              /* each row's level, before the glow */
-static uint16_t gv[FR_H], gh[FR_W];     /* the glow's two factors, 0 .. 256 */
-static uint8_t sv[4][FR_W];             /* each streak's noise along the columns */
-static uint8_t cw[FR_H], cj[FR_H];      /* each row's weight in its streak of cloud, and which streak */
-static uint16_t cthr[FR_H];             /* the least streak noise that covers anything in the row (cover); 256 none */
+static uint8_t base[FR_MAX_H];          /* each row's level, before the glow */
+static uint16_t gv[FR_MAX_H], gh[FR_MAX_W];   /* the glow's two factors, 0 .. 256 */
+static uint8_t sv[4][FR_MAX_W];         /* each streak's noise along the columns */
+static uint8_t cw[FR_MAX_H], cj[FR_MAX_H];   /* each row's weight in its streak of cloud, and which streak */
+static uint16_t cthr[FR_MAX_H];         /* the least streak noise that covers anything in the row (cover); 256 none */
 static uint32_t dw[256][2];             /* arch.dither: a level's two nearest entries' words, */
 static uint8_t df[256];                 /* and how far it is from the lower to the upper */
 /* arch.dither's sky: a level within 80/256 of an entry is that entry.
@@ -65,6 +65,7 @@ static int32_t fall(int32_t d, int32_t k)
     return (int32_t)(kk * 256 / (kk + (i64)d * d + 1));
 }
 
+#if !RD_BANDS
 /* A direction (Q14, unit length) as a point a little ahead of the eye:
    where it lands, in Q4 pixels. 0 when it is behind or far off. */
 static int at(const struct view *v, int32_t dx, int32_t dy, int32_t dz, int32_t *x, int32_t *y)
@@ -77,6 +78,8 @@ static int at(const struct view *v, int32_t dx, int32_t dy, int32_t dz, int32_t 
     *y = FR_H * 8 - (int32_t)((i64)p.u * VW_F * 16 / p.a);
     return *x > -0x4000 && *x < 0x8000 && *y > -0x4000 && *y < 0x8000;
 }
+
+#endif
 
 static int32_t clamp(i64 v)
 {
@@ -109,6 +112,7 @@ static int32_t cover(int32_t clouds, int x, int y)
     return a < 0 ? 0 : a > 256 ? 256 : a;
 }
 
+#if !RD_BANDS
 /* floor(sqrt(v)) for v < 2^30. */
 static int32_t root(uint32_t v)
 {
@@ -430,6 +434,16 @@ static void arch(const struct view *v, const struct arch *a)
     }
 }
 
+#endif
+
+#if RD_BANDS
+struct sky_rows {
+    const struct sky *k;
+    int hard, dith;
+};
+static void sky_job(const void *arg, uint32_t *px, int y0, int y1);
+#endif
+
 void sky_draw(const struct view *v)
 {
     const struct sky *k = &place->sky;
@@ -458,9 +472,12 @@ void sky_draw(const struct view *v)
         }
     /* The sky's vertical profile stays put when only the heading moves. */
     static int last_pitch, last_up, last_top, last_low, last_climb = -1, last_high, last_cloud_up, last_clouds;
+    static int last_h, last_w, last_f, last_wf;  /* and while the picture keeps its size (frame.h's bands) */
     if (last_pitch != v->pitch || last_up != place->sun_up || last_top != k->top || last_low != k->low
             || last_climb != k->climb || last_high != k->high || last_cloud_up != k->cloud_up
-            || last_clouds != k->clouds) {
+            || last_clouds != k->clouds || last_h != FR_H || last_f != VW_F) {
+        last_h = FR_H;
+        last_f = VW_F;
         last_pitch = v->pitch;
         last_up = place->sun_up;
         last_top = k->top;
@@ -497,8 +514,10 @@ void sky_draw(const struct view *v)
     static uint32_t yaw, sun;
     static int32_t pitch_cos, width;
     if (!ready || yaw != v->yaw || pitch_cos != v->cp || sun != place->sun_yaw ||
-        width != k->wide || (k->clouds && !had_clouds)) {
+        width != k->wide || (k->clouds && !had_clouds) || last_w != FR_W || last_wf != VW_F) {
         ready = 1;
+        last_w = FR_W;
+        last_wf = VW_F;
         yaw = v->yaw;
         pitch_cos = v->cp;
         sun = place->sun_yaw;
@@ -522,7 +541,28 @@ void sky_draw(const struct view *v)
     for (i = 0; i < 256; i++)
         fogw[i] = RP_SKY << 4 | (lut[i] & 0xff00) << 16;
     int dith = k->arch.dither && n > 0;
+#if RD_BANDS
+    /* a sized picture's sky, a band at a time (frame.h); no stars, bodies
+       or ring on it: each is drawn on what the sky left */
+    {
+        struct sky_rows *r = fr_defer(sky_job, 0, FR_H, sizeof *r);
+        if (r)
+            *r = (struct sky_rows){ k, hard, dith };
+    }
+    (void)x, (void)y;
+}
+
+static void sky_job(const void *arg, uint32_t *px, int y0, int y1)
+{
+    const struct sky_rows *r = arg;
+    const struct sky *k = r->k;
+    int hard = r->hard, dith = r->dith, x, y;
+
+    (void)px;
+    for (y = y0; y < y1; y++) {
+#else
     for (y = 0; y < FR_H; y++) {
+#endif
         uint32_t *g = fr_g + y * FR_W;
         const int32_t *z = fr_z + y * FR_W;
         const uint8_t *row = bayer + (y & 3) * 4;
@@ -554,6 +594,7 @@ void sky_draw(const struct view *v)
         }
     }
 
+#if !RD_BANDS
     /* Stars: a heading, and a sine of the elevation spread evenly from 0.1
        up, which spreads them evenly over the sky. */
     for (i = 0; i < (RD_NO_STARS() ? 0 : k->stars * 8); i++) {   /* none while the game says so (game.h) */
@@ -573,4 +614,5 @@ void sky_draw(const struct view *v)
     for (i = 0; i < 2; i++)
         body(v, &k->body[i]);
     arch(v, &k->arch);
+#endif
 }

@@ -567,15 +567,22 @@ void sh_dir(int32_t d[3])
    its ramp's steps, at least one, so that what a surface's pattern does
    to its level in the light it still does in the shade (a floor's
    pattern never stops at a line). */
+#if !RD_BANDS
 static int32_t share_was = -1, share_got;   /* the last asked, (ramp, share), and its answer */
+#endif
 
 static inline __attribute__((always_inline)) int32_t share(uint32_t g, int32_t sp)
 {
-    int32_t key = (int32_t)(g & 15) << 8 | sp, n, step, k;
+    int32_t n, step, k;
+#if RD_BANDS                            /* no memo: the bands ask it on every thread at once */
+    int32_t share_got;
+#else
+    int32_t key = (int32_t)(g & 15) << 8 | sp;
 
     if (key == share_was)
         return share_got;
     share_was = key;
+#endif
     n = place->look.ramp[g & 15].n;
     if (!place->look.flat || n < 2)
         return share_got = sp;
@@ -684,7 +691,9 @@ int sh_off;
 void sh_begin(void)
 {
     sh_on = lit();                     /* (sh_off: the pass still moves a city's water) */
+#if !RD_BANDS
     share_was = -1;                    /* the look may be another's */
+#endif
 }
 
 /* How far, in a quarter of a level's width, the point is from where
@@ -836,7 +845,9 @@ void sh_tick(int32_t x, int32_t z)
 
 /* Card pixels in shadow: each entry of the painted ramps to its shade. */
 const uint8_t shadow_dim[16] = { 0, 1, 1, 2, 3, 3, 3, 4, 4, 9, 10, 11, 12, 12, 13, 12 };
+#if !RD_BANDS
 static const uint8_t lvl8[8] = { 0, 37, 73, 110, 146, 183, 219, 255 };
+#endif
 
 /* The shadow height at (pu, pv) in level l, interpolated, 1/32 m; and
    whether the band of what floats holds py. */
@@ -863,6 +874,7 @@ static inline __attribute__((always_inline)) int dark(const struct level *l, int
     return *c != NONE && py >= l->B[cj * l->ni + ci] && py < *c;
 }
 
+#if !RD_BANDS
 /* dark, asked again from a point stood off the pixel's own face by four
    of the level's cells across: the horizontal part of the face's normal,
    that long where the face is upright and none on level ground. The
@@ -943,6 +955,7 @@ static __attribute__((noinline)) int dark_off(const struct level *l, const int32
         return 1;
     return dark(l, pu + (int32_t)(c[0] * off / len), pv + (int32_t)(c[1] * off / len), py);
 }
+#endif
 
 int sh_at(int32_t x, int32_t y, int32_t z)
 {
@@ -993,6 +1006,11 @@ void sh_rays(const struct view *v, uint32_t sun_yaw, int col, int row, i64 *got,
     m[2][0] = 0, m[2][1] = FX_ONE, m[2][2] = 0;
     ux = was[0], uz = was[1], vx = was[2], vz = was[3];
 }
+
+#if !RD_BANDS
+/* (A sized picture, frame.h's bands, has no pass: it would read the whole
+   picture back while it is drawn a band at a time. Only the parts' own
+   shadows, sh_decal, and the casts, cast.h, fall on it.) */
 
 /* What the pass asks of each pixel, set once a frame. */
 static struct {
@@ -1875,6 +1893,7 @@ static void tiles(int (*fn)(int x, int y))
             sh_tile(x, y, x + t < FR_W ? x + t : FR_W - 1, y + t < FR_H ? y + t : FR_H - 1);
 }
 #undef T
+#endif
 
 /* The shadows parts lay themselves (sh_decal), kept until the pass. */
 #define DECALS 4096                    /* a garden's trees, every blade of their crowns its own */
@@ -1954,6 +1973,8 @@ void sh_light(const struct view *v)
         sh_track(at_x, at_z);
         RD_SPAN("shadow: sh_track");
     }
+#if !RD_BANDS
     pass(v);
     RD_SPAN("shadow: the pass");
+#endif
 }
