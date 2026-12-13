@@ -16,7 +16,15 @@
    What mark.c draws over the picture (flop_dev_after) is taken off again
    before the picture is hashed or kept: the session holds the game's
    picture alone. While a mark takes its words the game is held, and those
-   frames are no ticks of the session. */
+   frames are no ticks of the session.
+
+   A sized game (floplib.h's GAME_MAX_W) draws at the window's size: its
+   shell calls flop_dev_before_sized and flop_dev_after_sized, which give
+   the tools the picture shrunk to FLOP_W by FLOP_H (each pixel the
+   nearest), and draw what they drew on it back over the picture, each of
+   its pixels as the block it stands for. Its picture's hash is kept as
+   0, not known: the window's size is no part of the session, so replay
+   compares its state alone. */
 
 #include <stdint.h>
 #include "../floplib.h"
@@ -90,7 +98,7 @@ int flop_dev_before(struct flop_input *in, uint32_t *pixels, uint32_t ns, uint32
         drawn = 0;
     }
     if (pending) {
-        flop_keep_tick(&before_in, flop_fnv_picture(pixels), 0, flop_hash());
+        flop_keep_tick(&before_in, FLOP_SIZED ? 0 : flop_fnv_picture(pixels), 0, flop_hash());
         pending = 0;
     }
     if (flop_mark_before(in, pixels))
@@ -110,6 +118,36 @@ void flop_dev_after(uint32_t *pixels)
 void flop_dev_end(void)
 {
     if (pending && drawn)                 /* the last tick, whose picture was shown */
-        flop_keep_tick(&before_in, flop_fnv_picture(clean), 0, flop_hash());
+        flop_keep_tick(&before_in, FLOP_SIZED ? 0 : flop_fnv_picture(clean), 0, flop_hash());
     flop_keep_end();
 }
+
+#if FLOP_SIZED
+static uint32_t small[FLOP_W * FLOP_H], shown[FLOP_W * FLOP_H];
+
+static void shrink(const uint32_t *px, uint32_t w, uint32_t h)
+{
+    for (uint32_t y = 0; y < FLOP_H; y++)
+        for (uint32_t x = 0; x < FLOP_W; x++)
+            small[y * FLOP_W + x] = px[(y * h + h / 2) / FLOP_H * w + (x * w + w / 2) / FLOP_W];
+}
+
+int flop_dev_before_sized(struct flop_input *in, uint32_t *pixels, uint32_t w, uint32_t h, uint32_t ns, uint32_t fps)
+{
+    shrink(pixels, w, h);
+    return flop_dev_before(in, small, ns, fps);
+}
+
+void flop_dev_after_sized(uint32_t *pixels, uint32_t w, uint32_t h)
+{
+    shrink(pixels, w, h);
+    __builtin_memcpy(shown, small, sizeof small);
+    flop_dev_after(small);
+    for (uint32_t y = 0; y < FLOP_H; y++)
+        for (uint32_t x = 0; x < FLOP_W; x++)
+            if (small[y * FLOP_W + x] != shown[y * FLOP_W + x])
+                for (uint32_t j = y * h / FLOP_H; j < (y + 1) * h / FLOP_H; j++)
+                    for (uint32_t i = x * w / FLOP_W; i < (x + 1) * w / FLOP_W; i++)
+                        pixels[j * w + i] = small[y * FLOP_W + x];
+}
+#endif

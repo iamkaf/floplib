@@ -275,6 +275,92 @@ static u32 ld(const u8 *p)
     return be(x);
 }
 
+#if FLOP_SIZED
+/* ---- the bands: a sized game's picture drawn on every thread (floplib.h) ---- */
+
+/* Threads of this process (clone, sharing everything), as many as the
+   CPUs it may run on, to 32, the main one among them. Each band of a
+   stage is taken from one counter, the ticket, whose top half is the
+   stage's number: a thread takes bands of the stage it was woken to and
+   no other, however late it is. The ticket is set before the workers are
+   woken, so a thread woken to a stage finds its tickets; the main thread
+   waits, on a futex, for the stage's last band to be done. */
+#define THREADS 32
+static u32 *band_px;
+static u32 nbands, band_stage, workers;
+static u32 ticket;                /* the stage's number << 16 | the next band */
+static u32 wake, finished;        /* stages begun, for the workers to wait on; bands done this stage */
+
+static void futex(u32 *a, i64 op, u32 v)   /* FUTEX_WAIT_PRIVATE 128, FUTEX_WAKE_PRIVATE 129 */
+{
+    register i64 r10 __asm__("r10") = 0;
+    i64 n = 202;
+    __asm__ volatile("syscall" : "+a"(n) : "D"(a), "S"(op), "d"(v), "r"(r10) : "rcx", "r11", "memory");
+}
+
+static void bands_take(u32 stage)
+{
+    for (;;) {
+        u32 t = __atomic_fetch_add(&ticket, 1, __ATOMIC_ACQ_REL), b = t & 0xffff;
+        if (t >> 16 != (stage & 0xffff) || b >= nbands) return;
+        flop_band(band_px, b, band_stage);
+        if (__atomic_add_fetch(&finished, 1, __ATOMIC_ACQ_REL) == nbands) futex(&finished, 129, 1);
+    }
+}
+
+static void worker(void)
+{
+    for (u32 seen = 0;;) {
+        u32 w;
+        while ((w = __atomic_load_n(&wake, __ATOMIC_ACQUIRE)) == seen) futex(&wake, 128, seen);
+        seen = w;
+        bands_take(w);
+    }
+}
+
+/* A thread on its own stack, running worker; it never returns. */
+static void spawn(u8 *top)
+{
+    register i64 r10 __asm__("r10") = 0, r8 __asm__("r8") = 0;
+    i64 n = 56;                   /* clone: VM, FS, FILES, SIGHAND, THREAD, SYSVSEM */
+    __asm__ volatile("syscall\n\ttest %%rax, %%rax\n\tjnz 1f\n\tcall *%[fn]\n1:"
+                     : "+a"(n) : "D"(0x50f00), "S"(top), "d"(0), "r"(r10), "r"(r8), [fn] "r"(worker)
+                     : "rcx", "r11", "memory");
+}
+
+static void bands_start(void)
+{
+    u8 mask[128];
+    i64 n = sc(204, 0, sizeof mask, (i64)mask);   /* sched_getaffinity */
+    u32 cpus = 0;
+    for (i64 i = 0; i < n * 8; i++) cpus += mask[i >> 3] >> (i & 7) & 1;
+    cpus = cpus < 1 ? 1 : cpus > THREADS ? THREADS : cpus;
+    for (u32 i = 1; i < cpus; i++) {
+        u8 *stack = (u8 *)anon(1 << 20);
+        if (!stack) break;
+        spawn(stack + (1 << 20));
+        workers++;
+    }
+}
+
+/* Every band of every stage of the picture the last tick kept. */
+static void bands(u32 *px, u32 h)
+{
+    band_px = px;
+    nbands = FLOP_BANDS(h);
+    for (u32 st = 0; st < FLOP_STAGES; st++) {
+        u32 w = __atomic_load_n(&wake, __ATOMIC_RELAXED) + 1, f;
+        band_stage = st;
+        __atomic_store_n(&finished, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&ticket, (w & 0xffff) << 16, __ATOMIC_RELEASE);
+        __atomic_store_n(&wake, w, __ATOMIC_RELEASE);
+        if (workers) futex(&wake, 129, workers);
+        bands_take(w);
+        while ((f = __atomic_load_n(&finished, __ATOMIC_ACQUIRE)) < nbands) futex(&finished, 128, f);
+    }
+}
+#endif
+
 /* ---- X11 ---- */
 
 static int xfd;
@@ -354,23 +440,95 @@ static u32 atom(const char *name, int len)
    RENDER Composite at a whole scale, or two between them (resize). */
 static struct {
     u32 put[7];
-    u32 px[FLOP_W * FLOP_H];
+    u32 px[FLOP_MAX_W * FLOP_MAX_H];
     u32 comp[18];
 } fr;
 
 /* Picture state, set by the window size. */
 static u32 scale, cx, cy;         /* scale: the whole one, 1 to 8, the picture is drawn at first */
 static u32 pw, ph, winw, winh;    /* the picture's size in the window, and the window's */
+#if !FLOP_SIZED
 static u32 two;                   /* 1 between whole scales: the second, bilinear, Composite */
 static u32 mids;                  /* the whole scale the pixmap between them is made for; 0, none */
 static int ox, oy;                /* negative when the window is smaller */
+#endif
 static int mx, my;                /* the monitor the window opened on */
 static int rpx, rpy;              /* the pointer on it at the start */
 static u32 mw, mh;
 static int redraw;                /* the window needs the picture again */
+#if !FLOP_SIZED
 static int edge;                  /* and its margins black again */
 static u32 margins[13];           /* RENDER FillRectangles: the four margins, black */
+#endif
 
+#if FLOP_SIZED
+/* A sized game (floplib.h): the picture is the window's own size, up to
+   FLOP_MAX_W by FLOP_MAX_H; past that, the largest of the window's shape
+   within them, scaled up to fill it. fit() is the size the core draws the
+   next picture at; pw by ph, the size of the one in the pixmap, which a
+   resize leaves as it is until the next picture is drawn (layout): the
+   window shows it scaled to its new size meanwhile, never a pixmap not
+   yet drawn, and never a margin. */
+static u32 maxreq;                /* BIG-REQUESTS' longest request, in words */
+static void fit(u32 *w, u32 *h)
+{
+    u32 a = winw ? winw : FLOP_W, b = winh ? winh : FLOP_H;
+    if (a <= FLOP_MAX_W && b <= FLOP_MAX_H) *w = a, *h = b;
+    else if ((u64)a * FLOP_MAX_H > (u64)b * FLOP_MAX_W) *w = FLOP_MAX_W, *h = (u32)((u64)b * FLOP_MAX_W / a);
+    else *h = FLOP_MAX_H, *w = (u32)((u64)a * FLOP_MAX_H / b);
+    *w = *w < 16 ? 16 : *w, *h = *h < 16 ? 16 : *h;
+}
+
+/* The Composite of the pixmap's picture onto the window, scaled to it
+   where the two differ (SetPictureTransform; its filter is bilinear). */
+static void compose(void)
+{
+    u32 t[11] = { render | 28 << 8 | 11 << 16, pic, (u32)(((u64)pw << 16) / winw), 0, 0,
+                  0, (u32)(((u64)ph << 16) / winh), 0, 0, 0, 65536 };
+    xsend(t, sizeof t);
+    u32 c[9] = { render | 8 << 8 | 9 << 16, 1, pic, 0, wpic, 0, 0, 0, winw | winh << 16 };   /* PictOpSrc */
+    __builtin_memcpy(fr.comp, c, sizeof c);
+    scale = (ph + FLOP_H / 2) / FLOP_H;   /* the arrow's, about the picture's own to the game's */
+    scale = scale < 1 ? 1 : scale > 8 ? 8 : scale;
+}
+
+static void resize(u32 w, u32 h)
+{
+    if (w == winw && h == winh) return;
+    winw = w ? w : 1, winh = h ? h : 1;
+    cx = winw / 2;
+    cy = winh / 2;
+    compose();
+    redraw = 1;
+}
+
+/* The pixmap made again at the size the core is to draw at, if that has
+   changed, before the tick: the core told (flop_size). */
+static void layout(void)
+{
+    u32 w, h;
+    fit(&w, &h);
+    if (w == pw && h == ph) return;
+    pw = w, ph = h;
+    u32 f1[2] = { render | 7 << 8 | 2 << 16, pic }, f2[2] = { 54 | 2 << 16, pix };
+    xsend(f1, sizeof f1);         /* FreePicture, FreePixmap */
+    xsend(f2, sizeof f2);
+    u32 cp[4] = { 53 | depth << 8 | 4 << 16, pix, root, w | h << 16 };
+    xsend(cp, sizeof cp);         /* CreatePixmap */
+    u32 c1[5] = { render | 4 << 8 | 5 << 16, pic, pix, fmt, 0 };
+    xsend(c1, sizeof c1);         /* CreatePicture */
+    u32 sf[5] = { render | 30 << 8 | 5 << 16, pic, 8, 0, 0 };
+    __builtin_memcpy(sf + 3, "bilinear", 8);
+    xsend(sf, sizeof sf);         /* SetPictureFilter */
+    compose();
+    flop_size(w, h);
+}
+
+static void again(void)
+{
+    xsend(fr.comp, 36);
+}
+#else
 /* The picture as large as the window holds with its shape kept (never
    below its own size: a smaller window shows it cropped, at 1x), the
    requests that draw it there, and the margins round it. */
@@ -439,6 +597,7 @@ static void again(void)
     seq += two;
     xsend(fr.comp, two ? 72 : 36);
 }
+#endif
 
 /* The core's arrow as the window's cursor (flop_pointer), at the picture's
    scale: a pixmap of depth 32, its picture, a RENDER cursor made from it,
@@ -637,9 +796,17 @@ static int xhave;
    under a still pointer is not taken for the mouse moving. */
 static void seen_xy(int x, int y)
 {
+#if FLOP_SIZED                    /* in the picture the core draws next */
+    u32 w, h;
+    fit(&w, &h);
+    ax = (int)((i64)x * (int)w / (int)winw), ay = (int)((i64)y * (int)h / (int)winh);
+    ax = ax < 0 ? 0 : ax >= (int)w ? (int)w - 1 : ax;
+    ay = ay < 0 ? 0 : ay >= (int)h ? (int)h - 1 : ay;
+#else
     ax = (x - ox) * FLOP_W / (int)pw, ay = (y - oy) * FLOP_H / (int)ph;
     ax = x < ox ? 0 : ax >= FLOP_W ? FLOP_W - 1 : ax;  /* on the border: its nearest pixel */
     ay = y < oy ? 0 : ay >= FLOP_H ? FLOP_H - 1 : ay;
+#endif
     seen = 1;
 }
 
@@ -720,7 +887,11 @@ static void events(void)
             ungrab();
             break;
         case 12:                  /* Expose */
+#if FLOP_SIZED
+            redraw = 1;
+#else
             redraw = edge = 1;
+#endif
             break;
         case 33:                  /* ClientMessage: the window closed (WM_DELETE_WINDOW), so the game quits
                                      as from its menu, saving; a window manager that cannot ask kills us */
@@ -938,6 +1109,22 @@ static int more(void)
 }
 
 /* The picture as it stands, now: PutImage and the Composites in one write. */
+#if FLOP_SIZED
+/* The picture as it stands, now: PutImage in as many strips of rows as
+   BIG-REQUESTS needs (8 MB a frame at 1920 x 1080), then the Composite. */
+static void show(void)
+{
+    u32 rows = (maxreq - 7) / pw;
+    for (u32 y = 0; y < ph; y += rows) {
+        u32 n = ph - y < rows ? ph - y : rows;
+        u32 q[7] = { 72 | 2 << 8, 7 + pw * n, pix, gc, pw | n << 16, y << 16, depth << 8 };
+        xsend(q, sizeof q);
+        if (put(xfd, fr.px + y * pw, pw * n * 4)) quit(0);
+    }
+    xsend(fr.comp, 36);
+    redraw = 0;
+}
+#else
 static void show(void)
 {
     if (edge) edge = 0, xsend(margins, sizeof margins);
@@ -945,6 +1132,7 @@ static void show(void)
     xsend(&fr, sizeof fr - (two ? 0 : 36));
     redraw = 0;
 }
+#endif
 
 /* The data file, from the directory this executable is in: the kernel's own
    absolute path for it, with symlinks resolved, so the path it was started
@@ -1294,6 +1482,9 @@ static void run(void)
     u32 big = xext("BIG-REQUESTS", 12) | 1 << 16;
     xsend(&big, 4);
     if (*(u32 *)(xreply() + 8) < sizeof fr.put / 4 + FLOP_W * FLOP_H) die();
+#if FLOP_SIZED
+    maxreq = *(u32 *)(rb + 8);
+#endif
 
     xfixes = xext("XFIXES", 6);
     u32 fq[3] = { xfixes | 0 << 8 | 3 << 16, 4, 0 };
@@ -1393,6 +1584,13 @@ static void run(void)
     xsend(c1, sizeof c1);
     c1[1] = wpic, c1[2] = wid;
     xsend(c1, sizeof c1);
+#if FLOP_SIZED                    /* the card first, at the game's own size, scaled to the window */
+    pw = FLOP_W, ph = FLOP_H;
+    u32 sf[5] = { render | 30 << 8 | 5 << 16, pic, 8, 0, 0 };
+    __builtin_memcpy(sf + 3, "bilinear", 8);
+    xsend(sf, sizeof sf);         /* SetPictureFilter */
+    bands_start();
+#endif
     resize(ww, wh);
 
     fr.put[0] = 72 | 2 << 8;      /* length 0: the real one follows */
@@ -1422,7 +1620,11 @@ static void run(void)
     flop_dev_begin();
     started = 1;
     while (flop_dev_ahead()) {
+#if FLOP_SIZED
+        flop_dev_before_sized(&in, fr.px, pw, ph, 0, 0);
+#else
         flop_dev_before(&in, fr.px, 0, 0);
+#endif
         flop_tick(&in, fr.px, au.s);
     }
 #endif
@@ -1479,12 +1681,23 @@ static void run(void)
         wheel -= in.wheel;
         pad_poll(&in);
 #ifdef FLOP_DEV
+#if FLOP_SIZED
+        int hold = flop_dev_before_sized(&in, fr.px, pw, ph, ns, fps);   /* before the clock starts */
+        if (!hold) layout();      /* held, the bands draw the last tick's picture again, at its size */
+#else
         int hold = flop_dev_before(&in, fr.px, ns, fps);   /* before the clock starts */
+#endif
         u64 t0 = now();
         int done = hold ? 0 : flop_tick(&in, fr.px, au.s);
         if (hold) __builtin_memset(au.s, 0, sizeof au.s);  /* held by the tools: silence */
 #else
+#if FLOP_SIZED
+        layout();                 /* the window's size, for this tick's picture */
+#endif
         int done = flop_tick(&in, fr.px, au.s);
+#endif
+#if FLOP_SIZED
+        bands(fr.px, ph);         /* the picture the tick kept, drawn on every thread */
 #endif
         keep(0);                  /* an arrival's save, written as the game goes on */
         in.dx = in.dy = 0;
@@ -1514,7 +1727,11 @@ static void run(void)
         ns = t1 - t0;
         frames++;
         if (t1 - second >= 1000000000) fps = frames, frames = 0, second = t1;
+#if FLOP_SIZED
+        flop_dev_after_sized(fr.px, pw, ph);   /* what the tools draw over it */
+#else
         flop_dev_after(fr.px);    /* what the tools draw over it */
+#endif
 #endif
 
         show();

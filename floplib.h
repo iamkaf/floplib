@@ -361,10 +361,11 @@ _Static_assert(sizeof(struct flop_trigger) == 12 && __builtin_offsetof(struct fl
 /* A sized picture (GAME_MAX_W and GAME_MAX_H in the manifest): the
    picture is as large as the window, so that no pixel of it is ever
    scaled up, and it is drawn on as many threads as the shell has.
-   - flop_size, before each tick: the size, w by h, the tick draws at,
-     from FLOP_W by FLOP_H to FLOP_MAX_W by FLOP_MAX_H. A window larger
+   - flop_size, before a tick: the size, w by h, it and the ticks after
+     draw at, from 16 by 16 to FLOP_MAX_W by FLOP_MAX_H. A window larger
      than the most is drawn at the largest size of its shape within it,
-     and scaled up by the shell.
+     and scaled up by the shell. FLOP_MOUSE_AT's x and y are in the
+     picture's pixels at that size.
    - flop_tick then does the game's tick and works out what the picture
      holds, and writes no pixel; the shell then calls flop_band(pixels,
      band, stage) for every band, rows band * FLOP_BAND to the next band's
@@ -372,7 +373,8 @@ _Static_assert(sizeof(struct flop_trigger) == 12 && __builtin_offsetof(struct fl
      threads, at once, in any order, each band of a stage once, and
      every band of a stage returned before any of the next begins.
      pixels holds w by h, rows packed, and a band writes its own rows
-     of it and no other.
+     of it and no other. The bands may be drawn again, all of them, for
+     the same tick: the same pixels (a dev build's held frames).
    - The picture is the same however its bands are shared out: the same
      tick at the same size draws the same pixels on one thread or many.
      A harness draws at FLOP_W by FLOP_H, so that its pictures compare.
@@ -434,6 +436,10 @@ void        flop_dev_begin(void);
 int         flop_dev_ahead(void);
 int         flop_dev_before(struct flop_input *in, uint32_t *pixels, uint32_t ns, uint32_t fps);
 void        flop_dev_after(uint32_t *pixels);
+#if FLOP_SIZED                                     /* a sized game's shell's, at its picture's size (dev/dev.c) */
+int         flop_dev_before_sized(struct flop_input *in, uint32_t *pixels, uint32_t w, uint32_t h, uint32_t ns, uint32_t fps);
+void        flop_dev_after_sized(uint32_t *pixels, uint32_t w, uint32_t h);
+#endif
 void        flop_dev_end(void);
 const char *flop_dev_env(const char *name);        /* an environment variable, as UTF-8, or 0 */
 const char *flop_dev_exe(void);                    /* the executable's directory, '/' at its end, as UTF-8 */
