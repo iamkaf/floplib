@@ -1,7 +1,8 @@
 #!/bin/sh
 # yapper/pin [REV | DIR]: floplib's copy of Yapper (iamkaf/yapper), made
-# again from one commit: the voice (yapper.h, yapper.c), which a core
-# compiles in to speak; the phrase compiler (cli.c, compile.c, pitch.c),
+# again from one commit: the voice (yapper.h, yapper.c: Yapper's smallest
+# size, drop), which a core compiles in to speak; the phrase compiler
+# (cli.c, compile.c, compile.h from Yapper 2, pitch.c),
 # which a game's build runs to make a phrase table and which never ships;
 # the table's format (FORMAT.md), the MIT licence, and yapper/yapper.sha256,
 # which names the commit and each file's hash. REV is a branch, a tag or a
@@ -10,21 +11,33 @@
 # pushed. Change it in its own repo, commit there, then run this from
 # floplib's root.
 set -eu
-files="yapper.h yapper.c cli.c compile.c pitch.c FORMAT.md"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 if [ -d "${1:-}" ]; then
     src=$1
-    # shellcheck disable=SC2086
-    git -C "$src" diff --quiet HEAD -- $files LICENSE || { echo "yapper/pin: $src has changes not committed" >&2; exit 1; }
     commit=$(git -C "$src" rev-parse HEAD)
 else
-    src=$tmp
+    src=$tmp/src
     git init -q "$src"
     git -C "$src" fetch -q --depth 1 https://github.com/iamkaf/yapper.git "${1:-main}"
-    commit=$(git -C "$src" rev-parse FETCH_HEAD)
+    commit=$(git -C "$src" rev-parse "FETCH_HEAD^{commit}")
 fi
-for f in $files LICENSE; do git -C "$src" show "$commit:$f" > "yapper/$f"; done
+# Yapper 2 keeps the voice in drop/ (Yapper 1 had it at the root), and its
+# phrase compiler has a header of its own (compile.h).
+voice=
+git -C "$src" cat-file -e "$commit:drop/yapper.h" 2>/dev/null && voice=drop/
+files="yapper.h yapper.c cli.c compile.c pitch.c FORMAT.md"
+git -C "$src" cat-file -e "$commit:compile.h" 2>/dev/null && files="$files compile.h"
+from() { case $1 in yapper.h|yapper.c) echo "$voice$1" ;; *) echo "$1" ;; esac; }
+if [ "$src" = "${1:-}" ]; then
+    paths=LICENSE
+    for f in $files; do paths="$paths $(from "$f")"; done
+    # shellcheck disable=SC2086
+    git -C "$src" diff --quiet HEAD -- $paths || { echo "yapper/pin: $src has changes not committed" >&2; exit 1; }
+fi
+mkdir "$tmp/out"
+for f in $files LICENSE; do git -C "$src" show "$commit:$(from "$f")" > "$tmp/out/$f"; done
+for f in $files LICENSE; do mv "$tmp/out/$f" "yapper/$f"; done
 {
     echo "# Copied from yapper commit $commit (MIT, copyright 2026 Kaf; LICENSE beside these, yapper/pin): the voice, which a core compiles in (yapper.c), and the phrase compiler a game's build runs (cli.c, compile.c, pitch.c), which never ships."
     # shellcheck disable=SC2086
