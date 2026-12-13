@@ -1523,7 +1523,32 @@ static void do_materials(void)
 
 /* ---------------------------------------------------------------- animations and skins */
 
-static long keys_total;
+static long keys_total, rests_left;
+
+/* the i32 at byte at of b */
+static int32_t get32(const struct buf *b, size_t at)
+{
+    return (int32_t)((uint32_t)b->d[at] | (uint32_t)b->d[at + 1] << 8 | (uint32_t)b->d[at + 2] << 16 | (uint32_t)b->d[at + 3] << 24);
+}
+
+/* 1 if the channel whose values start at byte v of the key values holds
+   its node's rest value at every key (a cubic key's tangents 0): it moves
+   nothing, so it is left out (FORMAT.md) */
+static int holds_rest(int node, int pk, int cubic, int count, size_t v)
+{
+    const struct buf *n = &sec[S_NODE];
+    size_t at = (size_t)node * 44 + (pk == 0 ? 12 : pk == 1 ? 24 : 32);
+    int nc = pk == 1 ? 4 : 3, k, e, per = cubic ? 3 : 1;
+
+    for (k = 0; k < count * per; k++)
+        for (e = 0; e < nc; e++) {
+            int32_t want = !cubic || k % 3 == 1
+                ? (pk == 1 ? (int16_t)(n->d[at + 2 * e] | n->d[at + 2 * e + 1] << 8) : get32(n, at + 4 * e)) : 0;
+            if (get32(&sec[S_KEYV], v + 4 * ((size_t)k * nc + e)) != want)
+                return 0;
+        }
+    return 1;
+}
 
 static void do_animations(void)
 {
@@ -1560,6 +1585,11 @@ static void do_animations(void)
                 int e;
                 for (e = 0; e < nc; e++)
                     put32(&sec[S_KEYV], (uint32_t)clamp32(rnd(acc_f(&out, k, e) * (pk == 1 ? 16384.0 : 65536.0))));
+            }
+            if (holds_rest(newof[node], pk, cubic, in.count, vfirst)) {   /* nothing moved: its keys taken back */
+                sec[S_KEYT].n = (size_t)kfirst * 4, sec[S_KEYV].n = vfirst;
+                rests_left++;
+                continue;
             }
             keys_total += in.count;
             put16(&sec[S_CHAN], (uint32_t)newof[node]);
@@ -1813,6 +1843,8 @@ static int glb_main(int argc, char **argv)
         sec[S_PART].n / 16, len(get(root, "materials")), ntex, len(get(root, "animations")), len(get(root, "skins")));
     say("%d triangles (%d degenerate, left out), %d vertices, %d keys", (int)(tris_total - tris_degenerate),
         (int)tris_degenerate, nvert, (int)keys_total);
+    if (rests_left)
+        say("%d animation channels held their node's rest value, left out", (int)rests_left);
     for (i = 0; i < S_COUNT; i++) total += sec[i].n;
     say("%s: %z bytes (%z of streams, %z of header)", outp, file.n, total, file.n - total);
     if (!quiet) {

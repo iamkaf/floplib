@@ -143,6 +143,8 @@ Each image's pixels are in a file once, however many textures use them, and two 
 
 A key's value is 3 numbers (translation, scale: Q16) or 4 (rotation: Q14), each an i32; a cubic key is three of them, glTF's in-tangent, value and out-tangent, the tangents per second. The reader turns between linear rotations by normalized linear interpolation.
 
+A channel that holds its node's rest value at every key (as the node's record has it, once quantized; a cubic key's tangents 0) moves nothing, and is left out: an exporter that samples every node of a rig writes many, and a pose starts from the rest. The animation's length still counts its keys.
+
 **Skin** (12): u32 name; u16 its skeleton's root node, or none; u16 its joints; u32 its first joint.
 
 **Joint** (50): u16 node; i32 × 12 the inverse bind matrix, three rows of four, Q16, the translation in the fourth column.

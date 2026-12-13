@@ -13,7 +13,10 @@ materials (cutout and double-sided among them), textures (a JPEG's
 pixels near, not the same), keys and skins, and poses within a hair of
 the reference's floats; each texture's pixels are in it once. Then all
 of them imported again with one shared texture file (glb -t): each walks
-as before, and the file holds each texture once. The clip player
+as before, and the file holds each texture once. A model made here, the
+skinned one with a clip more whose channels hold their nodes' rest values,
+imports with each of those left out, as the reference leaves them out, and
+the one channel off its rest kept. The clip player
 (model/clip.c, by tests/clip.c) loops, holds, ends and fades as clip.h
 says, the same from gcc and clang. model/flm.c and model/clip.c build freestanding for Linux and
 Windows with nothing undefined. Last, what each model costs: its .glb,
@@ -22,9 +25,11 @@ the model, and the model after LZMA as Heddle packs a game's data.
 Python here is only the test and its reference: the tool and the reader
 are C, and need none.
 """
+import json
 import lzma
 import os
 import shutil
+import struct
 import subprocess
 import sys
 
@@ -109,8 +114,54 @@ def walk_lines(text):
     return exact, rest, pose
 
 
-def check_model(name, winexe):
-    glb = f"tests/models/{name}.glb"
+def rested():
+    """build/tests/rested.glb: the skinned aerial with a clip more, as an exporter that samples every node writes it:
+    each node's translation, rotation and scale held at its rest value, one rotation as a cubic spline with flat
+    tangents, and one translation held a centimetre off its rest. The importer leaves out each channel that holds its
+    node's rest value (FORMAT.md), as the reference does, and keeps the one off it."""
+    b = open(os.path.join(ROOT, "tests", "models", "skinned.glb"), "rb").read()
+    jl = struct.unpack_from("<I", b, 12)[0]
+    j = json.loads(b[20:20 + jl])
+    data = bytearray(b[28 + jl:28 + jl + struct.unpack_from("<I", b, 20 + jl)[0]])
+
+    def accessor(kind, values):
+        while len(data) % 4:
+            data.append(0)
+        j["bufferViews"].append({"buffer": 0, "byteOffset": len(data), "byteLength": 4 * len(values)})
+        data.extend(struct.pack("<%df" % len(values), *values))
+        n = {"SCALAR": 1, "VEC3": 3, "VEC4": 4}[kind]
+        a = {"bufferView": len(j["bufferViews"]) - 1, "componentType": 5126, "count": len(values) // n, "type": kind}
+        if kind == "SCALAR":
+            a["min"], a["max"] = [min(values)], [max(values)]
+        j["accessors"].append(a)
+        return len(j["accessors"]) - 1
+
+    times = accessor("SCALAR", [0.0, 0.5])
+    chans, samplers = [], []
+    for k, node in enumerate(j["nodes"]):
+        rest = {"translation": node.get("translation", [0, 0, 0]), "rotation": node.get("rotation", [0, 0, 0, 1]),
+                "scale": node.get("scale", [1, 1, 1])}
+        for path, v in rest.items():
+            kind, ip, out = "VEC4" if path == "rotation" else "VEC3", "STEP", list(v) * 2
+            if k == 0 and path == "rotation":      # a cubic spline: in-tangent, value, out-tangent a key
+                ip, out = "CUBICSPLINE", ([0.0] * 4 + list(v) + [0.0] * 4) * 2
+            if k == 1 and path == "translation":   # held off its rest: kept
+                out = [v[0], v[1] + 0.01, v[2]] * 2
+            samplers.append({"input": times, "output": accessor(kind, out), "interpolation": ip})
+            chans.append({"sampler": len(samplers) - 1, "target": {"node": k, "path": path}})
+    j["animations"].append({"name": "held", "channels": chans, "samplers": samplers, "extras": {"loop": True}})
+    j["buffers"][0]["byteLength"] = len(data)
+    js = json.dumps(j, separators=(",", ":")).encode()
+    js += b" " * (-len(js) % 4)
+    out = os.path.join(OUT, "rested.glb")
+    with open(out, "wb") as f:
+        f.write(struct.pack("<4sII", b"glTF", 2, 28 + len(js) + len(data)))
+        f.write(struct.pack("<I4s", len(js), b"JSON") + js + struct.pack("<I4s", len(data), b"BIN\0") + bytes(data))
+    return out
+
+
+def check_model(name, winexe, glb=None):
+    glb = glb or f"tests/models/{name}.glb"
     flm = f"{OUT}/{name}.flm"
     run(f"{OUT}/glb-gcc", "-q", glb, flm, cwd=ROOT)
     first = open(os.path.join(ROOT, flm), "rb").read()
@@ -232,6 +283,11 @@ def main():
     winexe = build()
     print(f"models: {', '.join(MODELS)}" + ("" if winexe else " (no Windows' clang run)"))
     walked = {name: check_model(name, winexe) for name in MODELS}
+    # the clip of held channels: each holding its rest value left out, the one off it kept
+    exact = check_model("rested", winexe, os.path.relpath(rested(), ROOT))[0]
+    held = [ln for ln in exact if ln.startswith('animation ') and '"held"' in ln]
+    if not held or " channels 1 " not in held[0]:
+        fail(f"rested: the clip of held channels is {held}, not one channel kept")
     check_shared(walked)
     if fails:
         print(f"{len(fails)} failed")

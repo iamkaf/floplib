@@ -276,11 +276,7 @@ def lines(path):
     texlines, texof = texture_lines(g, near)
     nparts = sum(sum(1 for p in m["primitives"] if 4 <= p.get("mode", 4) <= 6 and "POSITION" in p["attributes"]) for m in meshes)
     nparts += len(boxof)
-    chans = sum(sum(1 for c in a["channels"] if c["target"].get("path") in ("translation", "rotation", "scale")
-                    and "node" in c["target"]) for a in g.get("animations"))
-    out.append("model nodes %d meshes %d parts %d materials %d textures %d animations %d channels %d skins %d" % (
-        len(nodes), len(meshes) + len(boxof), nparts, len(g.get("materials")), len(texlines), len(g.get("animations")), chans,
-        len(g.get("skins"))))
+    out.append(None)                   # the header, once the channels kept are counted (below)
 
     names = []
     for k, o in enumerate(order):
@@ -415,6 +411,9 @@ def lines(path):
             length = max([length] + times)
             per = 3 if ip == 2 else 1
             keys = [(times[k], sum(vals[k * per:(k + 1) * per], [])) for k in range(len(times))]
+            rest = list(near["trs"][newof[tg["node"]]][pk])
+            if all(v == (rest if per == 1 or k % 3 == 1 else [0] * len(rest)) for k, v in enumerate(vals[:len(times) * per])):
+                continue               # it holds its node's rest value: it moves nothing, and is left out
             chs.append((newof[tg["node"]], pk, ip, keys))
         out.append('animation %d "%s" channels %d length %d loop %d' % (ai, a.get("name", ""), len(chs), length,
                                                                      int(a.get("extras", {}).get("loop") is True)))
@@ -422,6 +421,9 @@ def lines(path):
             out.append("channel node %d path %d interp %d keys %d" % (node, pk, ip, len(keys)))
             out += ["key %d " % t + " ".join(str(v) for v in vs) for t, vs in keys]
         near["anims"].append((length, chs))
+    out[0] = "model nodes %d meshes %d parts %d materials %d textures %d animations %d channels %d skins %d" % (
+        len(nodes), len(meshes) + len(boxof), nparts, len(g.get("materials")), len(texlines), len(g.get("animations")),
+        sum(len(chs) for _, chs in near["anims"]), len(g.get("skins")))
 
     for si, s in enumerate(g.get("skins")):
         out.append('skin %d "%s" skeleton %d joints %d' % (si, s.get("name", ""), newof[s["skeleton"]] if "skeleton" in s else -1,
