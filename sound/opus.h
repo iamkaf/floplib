@@ -23,7 +23,10 @@
 
    The decoder's state holds a pointer (to libopus's tables), so it lives
    apart from what a game hashes; a stream's place (struct op_play) holds
-   none, and is hashed. */
+   none, and is hashed. Its scratch is 16 KB of opus.c's own (libopus's
+   pseudo-stack), not the stack, so a core's stack frames stay small and
+   fixed, as a Windows shell needs; so only one thread decodes at a time,
+   as a core's sound does. */
 
 #ifndef OPUS_H
 #define OPUS_H

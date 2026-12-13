@@ -10,18 +10,28 @@
    file's one unit: what its files would see from its config.h */
 #define FIXED_POINT 1
 #define OPUS_BUILD 1
-#define VAR_ARRAYS 1                   /* its scratch on the stack, never allocated */
+#define NONTHREADSAFE_PSEUDOSTACK 1    /* its scratch in OP_SCRATCH bytes of its own, never on the stack (a core's
+                                          frames are fixed and small) nor allocated: one thread decodes at a time */
+#define CELT_C                         /* stack_alloc.h's pointers defined here, by these names */
+#define global_stack op_stack
+#define scratch_ptr op_stack_base
 #define DISABLE_FLOAT_API 1
 #define OVERRIDE_OPUS_ALLOC 1
 #define OVERRIDE_OPUS_REALLOC 1
 #define OVERRIDE_OPUS_FREE 1
 #define OVERRIDE_OPUS_ALLOC_SCRATCH 1
-#if defined(__GNUC__)
+#ifndef OP_SCRATCH
+#define OP_SCRATCH 16384               /* the decoder takes 8.7 KB at most, stereo and damaged packets among them (tests/opus) */
+#endif
+static char op_scratch[OP_SCRATCH] __attribute__((aligned(16)));
+#define opus_alloc_scratch(n) ((void)(n), op_scratch)
+#if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 #pragma GCC diagnostic ignored "-Wunused-function"
 #pragma GCC diagnostic ignored "-Wsign-compare"
 #pragma GCC diagnostic ignored "-Wshadow"
+#pragma GCC diagnostic ignored "-Wpointer-to-int-cast"   /* the pseudo-stack's alignment, by its low bits, on Windows' 32-bit long */
 #if !defined(__clang__)
 #pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
 #endif
@@ -43,7 +53,7 @@
 #include "../opus/modes.c"
 #include "../opus/mathops.c"
 #include "../opus/celt_lpc.c"
-#if defined(__GNUC__)
+#if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
 #endif
 

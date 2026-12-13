@@ -71,7 +71,7 @@ gcc $flags sound/opus.c -o "$out/opus-gcc.o"
 # shellcheck disable=SC2086
 clang --target=x86_64-pc-windows-msvc $flags sound/opus.c -o "$out/opus-win.o"
 for o in "$out/opus-gcc.o" "$out/opus-win.o"; do
-    und=$(llvm-nm -u "$o" | awk '{print $NF}' | grep -v '^memset$\|^memcpy$\|^memmove$\|^__chkstk$' || true)
+    und=$(llvm-nm -u "$o" | awk '{print $NF}' | grep -v '^memset$\|^memcpy$\|^memmove$' || true)
     [ -z "$und" ] || { echo "FAIL tests/sfx: sound/opus.c needs $und ($o)" >&2; exit 1; }
 done
 # shellcheck disable=SC2086
