@@ -186,7 +186,7 @@ int mu_playing(void)
 
 static void piece_play(struct piece *p, int k, int32_t *lr, int n, uint64_t step)
 {
-    int64_t g[MU_LAYERS], dg[MU_LAYERS];   /* each layer's gain times its level, Q12 << 16, and its slope a frame */
+    int64_t g[MU_LAYERS] = { 0 }, dg[MU_LAYERS] = { 0 };   /* each layer's gain times its level, Q12 << 16, and its slope a frame */
     int64_t f, df;
     int32_t f0 = p->fade, ended = 1;
 

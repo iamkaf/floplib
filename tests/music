@@ -3,7 +3,8 @@
 # clang, on a piece and a cue that pack/sounds.c makes of the test's own
 # WAVs and loop sheets; their traces alike. Then a build with
 # AddressSanitizer and UndefinedBehaviorSanitizer plays them again, and
-# sound/music.c is built freestanding for Linux and Windows, needing
+# sound/music.c is built freestanding for Linux and Windows (and with one,
+# two and eight layers a piece), needing
 # nothing but sfx.c's section, opus.c and the compiler's own memset and
 # memcpy. Run from the repository's root; into build/music/.
 set -eu
@@ -37,6 +38,12 @@ flags="-std=c11 -ffreestanding -fno-builtin -nostdlib -Os -Wall -Wextra -Werror 
 gcc $flags sound/music.c -o "$out/free-gcc.o"
 # shellcheck disable=SC2086
 clang --target=x86_64-pc-windows-msvc $flags sound/music.c -o "$out/free-win.o"
+for n in 1 2 8; do                  # a game's own MU_LAYERS, at -O2 as a core builds its sound
+    # shellcheck disable=SC2086
+    gcc $flags -O2 -DMU_LAYERS=$n sound/music.c -o "$out/free-$n.o"
+    # shellcheck disable=SC2086
+    clang $flags -O2 -DMU_LAYERS=$n sound/music.c -o "$out/free-$n.o"
+done
 for o in "$out/free-gcc.o" "$out/free-win.o"; do
     und=$(llvm-nm -u "$o" | awk '{print $NF}' | grep -v '^sfx_entry$\|^sfx_section$\|^op_seek$\|^op_more$\|^memset$\|^memcpy$' || true)
     [ -z "$und" ] || { echo "FAIL tests/music: sound/music.c needs $und ($o)" >&2; exit 1; }
