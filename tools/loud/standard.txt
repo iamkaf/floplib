@@ -52,6 +52,16 @@
 #       music "a bit harsh"    -2                       1 %    0 %
 #     and guns 10 LU under the voice, then 20 more under it while someone
 #     spoke: "I can't even hear".
+#   - Recordings: a real shot or a real reload is brighter than those
+#     ceilings allow, and darkening one to fit is what makes it unreal (a
+#     listener, of made shots: "None of them sounds realistic. Optimize for
+#     accuracy not bytes"). Measured at their loudness, a pistol, shotgun,
+#     rifle and submachine gun put their edge at -24 to -22 LUFS, 6 to 8 LU
+#     over near's ceiling; reloads, dry fire, brass and pickups put 78 to
+#     99 % of their energy over 2 kHz. So a shot has the gun class, its edge
+#     no louder than its loudness, still 14 LU or more under what hurt
+#     above, and handling the foley class, quieter than a shot and no limit
+#     on its top end, for it is all top end. A recording stays as recorded.
 #
 # class NAME  by  target  within  top  peak  edge  harsh  hiss  body
 #   by: I integrated, M the loudest 400 ms, A integrated if it loops, else M.
@@ -65,6 +75,8 @@ class wind    I   -44   4   -38   -21   -52   10    2     -
 class near    A   -20   6    -     -6   -30   40   15    85
 class far     A   -32   4    -    -12   -42   40   15    85
 class ui      M   -30   4    -    -12   -38   40   15     -
+class gun     A   -20   6    -     -6   -20   50   20    85
+class foley   A   -26   4    -     -6   -26    -    -     -
 #
 #   voice  anyone speaking
 #   music  a piece, and anything composed that plays as one
@@ -78,6 +90,9 @@ class ui      M   -30   4    -    -12   -38   40   15     -
 #          world breaking. Felt: a low body, never a knife
 #   far    what is small or far off: a footfall, a click, a train passing
 #   ui     the interface: a box opens, a choice moves, something is gained
+#   gun    a recorded shot, its crack and its tail
+#   foley  a recorded handling: a reload, dry fire, brass falling, a
+#          pickup, a ricochet
 #
 # While someone speaks, each class gives way by so many dB, and no more,
 # down over 6 ticks (at 60 a second) as the voice starts, back over 40
@@ -92,5 +107,7 @@ under bed     6
 under near    3
 under far     6
 under ui      0
+under gun     3
+under foley   6
 under down    6
 under up      40
