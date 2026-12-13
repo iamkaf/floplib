@@ -49,6 +49,7 @@ int md_glow_emissive;
 int md_far, md_cast_sun;
 int md_normals;
 int md_colour_light;
+int md_level = 256;
 static int glow_ramp = -1;             /* md_light's */
 
 static int32_t mv[MD_VERTS][3];        /* Q12 m, the renderer's frame */
@@ -715,6 +716,15 @@ static void img_box(const struct dv *d, const struct dr_img *im)
     dr_img_box[3] = hi[1] > lo[1] ? ((uint32_t)hi[1] << im->hlog) - 1 : dr_img_box[1];
 }
 
+/* md_level: each corner's light scaled, to 255 at most */
+static void level(struct dv *d)
+{
+    for (int j = 0; j < 3; j++) {
+        int32_t l = d[j].l * md_level >> 8;
+        d[j].l = l > 255 ? 255 : l < 0 ? 0 : l;
+    }
+}
+
 static void lit_after(struct dv *d, const struct tri *q, const i64 *n, i64 seen)
 {
     int32_t k = seen <= 0 ? -1 : 1;
@@ -806,6 +816,8 @@ int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const 
                 d[j].l = light[vi];
             d[j].u = muv[o->v0 + vi][0] + (img_paint[q->img] ? md_paint * 8192 : 0), d[j].v = muv[o->v0 + vi][1];
         }
+        if (md_level != 256 && !(q->glow && glow_ramp >= 0))
+            level(d);
         if (md_normals)
             lit_after(d, q, n, s);
         else
@@ -1029,6 +1041,8 @@ int md_draw_posed(int k, const struct view *v, int32_t x, int32_t y, int32_t z, 
                 d[j].l = light[vi];
             d[j].u = muv[o->v0 + vi][0] + (img_paint[q->img] ? md_paint * 8192 : 0), d[j].v = muv[o->v0 + vi][1];
         }
+        if (md_level != 256 && !(q->glow && glow_ramp >= 0))
+            level(d);
         if (md_normals)
             lit_after(d, q, n, s);
         else

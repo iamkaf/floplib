@@ -2,7 +2,8 @@
    skinning: the test aerial, a mast of six boxes bent by two bones and
    played by its clip, sway (tests/models/skinned.glb).
 
-   - At rest it is drawn as md_draw draws it.
+   - At rest it is drawn as md_draw draws it; at half its level
+     (md_level) darker, never brighter, and at 256 again as it was.
    - At each of nine times of the clip, every vertex is where the sum in
      doubles puts it: each of its joints' world matrix (flm_world of the
      clip's pose) after the joint's inverse bind matrix, moved by its
@@ -217,6 +218,26 @@ int main(int argc, char **argv)
                 cov++, same += px[k] == first[k];
         if (cov < 200 || same * 100 < cov * 99)
             fail("posed at rest, it is not the picture drawn at rest");
+    }
+
+    /* where it stands (md_level): half the light, darker and never brighter; back to 256, as it was */
+    {
+        int cov = 0, darker = 0, brighter = 0;
+        md_level = 128;
+        draw(0x4000, 0, 0);
+        for (k = 0; k < FR_W * FR_H; k++)
+            if (fr_z[k]) {
+                int dk = 0, bk = 0;
+                for (int c = 0; c < 24; c += 8)
+                    dk |= (px[k] >> c & 255) < (first[k] >> c & 255), bk |= (px[k] >> c & 255) > (first[k] >> c & 255);
+                cov++, darker += dk, brighter += bk;
+            }
+        md_level = 256;
+        if (!cov || darker * 2 < cov || brighter)
+            fail("at half its level, not darker, or brighter somewhere");
+        draw(0x4000, 0, 0);
+        if (memcmp(px, first, sizeof px))
+            fail("at its level again, not the picture it was");
     }
 
     /* through the clip: every vertex and normal where the doubles put them */

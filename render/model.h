@@ -87,6 +87,11 @@
    without colours, a face that gives light (drawn on its ramp) and lit
    after (md_normals) are as before.
 
+   Where it stands: a game that lights its places itself (a room's lamps,
+   a dead tube) sets md_level before each draw, and every vertex's light
+   is scaled by md_level / 256, to 255 at most, but a face's that gives
+   light on its ramp. 256 leaves it as it was, and is where it starts.
+
    Mips: md_mipmap(levels) gives every image up to that many smaller
    images (draw.h's dr_img), from its colours as they are then, so call it
    after md_light. A face uses no level whose texel is more than half its
@@ -150,6 +155,7 @@ extern int md_far;                     /* pixels: a model narrower on the pictur
 extern int md_cast_sun;                /* 1: md_cast hands the mask only what faces the sun, and what is double-sided */
 extern int md_normals;                 /* 1: the game lights the picture after it is drawn (below) */
 extern int md_colour_light;            /* 1: each vertex's colour scales its light (above): read at md_load */
+extern int md_level;                   /* each vertex's light times md_level / 256 at each draw (above); 256 at first */
 #define MD_SHARE 253                   /* md_normals: a face's share of the sun, all a shadow may take */
 void md_mipmap(int levels);            /* each image's mips, up to levels, from its colours now (after md_light) */
 /* The place's light, 0x00RRGGBB (0xffffff: the colours as they are), and
