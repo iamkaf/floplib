@@ -31,6 +31,12 @@
    - PT_RIBBON: a strip from where it was put to its other end (pt_line):
      a contrail, a wingtip's vapour, a smoke trail laid tick by tick, each
      piece joined to the last.
+   - PT_MIST (sized pictures): a soft particle using the pool's mist
+     mask. Set pool.mist after pt_init to a 128 x 128 opacity map, 0 ..
+     255, clear outside the inscribed circle. Keep it through the bands.
+     Draw the sky before pt_draw. The particle takes the last colour
+     on the ramp, l0 and l1 set opacity. It fades against geometry and
+     does not obscure later drawing.
 
    Its life: a particle's age goes from 0 to its life; its radius from r0
    to r1 (with `bloom`, most of the growth comes early, as a fireball's
@@ -51,7 +57,7 @@
 #include "../base/fix.h"
 #include "view.h"
 
-enum { PT_BALL, PT_GLOW, PT_SPARK, PT_SHARD, PT_RIBBON };
+enum { PT_BALL, PT_GLOW, PT_SPARK, PT_SHARD, PT_RIBBON, PT_MIST };
 
 struct pt_kind {
     uint8_t shape;                     /* PT_* */
@@ -90,6 +96,7 @@ struct pt_pool {
     uint32_t seed;                     /* the pool's own, for what varies */
     int32_t wind[3];                   /* Q16 m/s */
     int next;                          /* where pt_add looks first */
+    const uint8_t *mist;               /* PT_MIST mask, or 0 to omit */
     uint32_t drawn;                    /* polygons pt_draw drew, last time */
 };
 

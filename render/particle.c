@@ -23,6 +23,7 @@ static int32_t either(struct pt_pool *f, int32_t range)
 void pt_init(struct pt_pool *f, struct pt_bit *bit, int n, const struct pt_kind *kind, int nkinds, uint32_t seed)
 {
     f->bit = bit, f->n = n, f->kind = kind, f->nkinds = nkinds, f->seed = seed;
+    f->mist = 0;
     f->wind[0] = f->wind[1] = f->wind[2] = 0;
     pt_clear(f);
 }
@@ -348,6 +349,87 @@ static void shard(const struct view *v, const int32_t ax[3][3], const struct pt_
     poly(d, 3, ramp);
 }
 
+static int32_t radius(const struct pt_bit *b, const struct pt_kind *t, int age)
+{
+    int g = t->bloom ? 256 - ((256 - age) * (256 - age) >> 8) : age;
+    int32_t r = t->r0 + (int32_t)((i64)(t->r1 - t->r0) * g >> 8);
+    return (int32_t)((i64)r * b->size >> 8);
+}
+
+#if RD_BANDS
+struct mist {
+    const uint8_t *mask;
+    int x, y, r, dx, dy, alpha, front, back;
+    uint32_t rgb;
+};
+
+static void mist_job(const void *arg, uint32_t *px, int y0, int y1)
+{
+    const struct mist *m = arg;
+    int left = m->x - m->r, right = m->x + m->r;
+    (void)px;
+    if (left < 0) left = 0;
+    if (right > FR_W) right = FR_W;
+    for (int y = y0; y < y1; y++) {
+        int u = (64 << 14) + (left - m->x) * m->dx + (y - m->y) * m->dy;
+        int v = (64 << 14) + (y - m->y) * m->dx - (left - m->x) * m->dy;
+        for (int x = left; x < right; x++, u += m->dx, v -= m->dy) {
+            int i = y * FR_W + x;
+            if ((unsigned)u >= 128 << 14 || (unsigned)v >= 128 << 14 || fr_z[i] >= m->front)
+                continue;
+            int a = m->mask[(v >> 14) * 128 + (u >> 14)] * m->alpha >> 8;
+            /* Fade through a surface instead of cutting the sprite
+               along a sharp line at its centre. */
+            if (a && fr_z[i] > m->back)
+                a = (int)((i64)a * (m->front - fr_z[i]) / (m->front - m->back));
+            if (a)
+                fr_blend(i, m->rgb, (unsigned)a);
+        }
+    }
+}
+
+static void mist_draw(const struct pt_pool *f, const struct view *v, int32_t far)
+{
+    for (int i = 0; i < f->n; i++) {
+        const struct pt_bit *b = f->bit + i;
+        if (!b->life)
+            continue;
+        const struct pt_kind *t = f->kind + b->kind;
+        if (t->shape != PT_MIST)
+            continue;
+        struct cam c = vw_cam(v, b->p[0], b->p[1], b->p[2]);
+        if (c.a < VW_NEAR || c.a > far)
+            continue;
+        int age = b->age * 256 / b->life;
+        int r = radius(b, t, age);
+        if (r < 1 || c.a <= r)
+            continue;
+        int w = (int)((i64)r * VW_F * v->zoom / 256 / c.a);
+        int x = FR_W / 2 + (int)((i64)c.r * VW_F / c.a);
+        int y = FR_H / 2 - (int)((i64)c.u * VW_F / c.a);
+        if (w < 1 || x + w <= 0 || x - w >= FR_W)
+            continue;
+        int alpha = t->l0 + (t->l1 - t->l0) * age / 256;
+        if (t->fade && age > t->fade)
+            alpha = alpha * (256 - age) / (256 - t->fade);
+        /* Thin out when the eye moves into the cloud. */
+        if (c.a < 3 * r)
+            alpha = alpha * (c.a - r) / (2 * r);
+        if (!alpha)
+            continue;
+        struct mist *m = fr_defer(mist_job, y - w, y + w, sizeof *m);
+        if (!m)
+            continue;
+        uint32_t turn = (uint16_t)(b->seed * 256 + (i64)b->spin * b->age / 8);
+        m->x = x, m->y = y, m->r = w;
+        m->dx = fx_cos(turn) * 64 / w, m->dy = fx_sin(turn) * 64 / w;
+        m->front = (int)(FR_ZK / clampi_pt(c.a - r, VW_NEAR, c.a));
+        m->back = (int)(FR_ZK / (c.a + r));
+        m->mask = f->mist, m->alpha = alpha, m->rgb = fr_colour(t->ramp, 255);
+    }
+}
+#endif
+
 void pt_draw(struct pt_pool *f, const struct view *v, int32_t far)
 {
     int32_t ax[3][3];
@@ -362,15 +444,13 @@ void pt_draw(struct pt_pool *f, const struct view *v, int32_t far)
         if (!b->life)
             continue;
         t = f->kind + b->kind;
+        if (t->shape == PT_MIST)
+            continue;
         c = vw_cam(v, b->p[0], b->p[1], b->p[2]);
         if (c.a > far)
             continue;
         age = (int32_t)((uint32_t)b->age * 256 / b->life);   /* 0 .. 255 through its life */
-        {
-            int32_t g = t->bloom ? 256 - ((256 - age) * (256 - age) >> 8) : age;
-            r = t->r0 + (int32_t)((i64)(t->r1 - t->r0) * g >> 8);
-        }
-        r = (int32_t)((i64)r * b->size >> 8);
+        r = radius(b, t, age);
         l = t->l0 + (t->l1 - t->l0) * age / 256;
         fade = t->fade && age > t->fade ? (age - t->fade) * 255 / (256 - t->fade) : 0;
         if (t->shape == PT_SPARK || t->shape == PT_RIBBON) {
@@ -399,5 +479,9 @@ void pt_draw(struct pt_pool *f, const struct view *v, int32_t far)
         else
             ball(v, ax, b, r, l, fade, t->ramp, t->shape == PT_GLOW, px < 3 ? 0 : px < 28 ? 1 : 2);
     }
+#if RD_BANDS
+    if (f->mist)
+        mist_draw(f, v, far);
+#endif
     f->drawn = polys;
 }

@@ -96,6 +96,19 @@ static void draw(int w, int h)
         cs_end(&vw);
     }
     sky_draw(&vw);
+    static const struct pt_kind cloud = { .shape = PT_MIST, .ramp = RP_STONE, .life = 45,
+                                          .r0 = FX_M, .l0 = 192, .trail = -1, .next = -1 };
+    static uint8_t mask[128 * 128];
+    struct pt_pool pool;
+    struct pt_bit bit;
+    pt_init(&pool, &bit, 1, &cloud, 1, 123);
+    for (int k = 0; k < 128 * 128; k++) {
+        int x = k % 128 - 64, y = k / 128 - 64, a = 255 - (x * x + y * y) / 16;
+        mask[k] = a > 0 ? (uint8_t)a : 0;
+    }
+    pool.mist = mask;
+    pt_add(&pool, 0, centre, 0, 256);
+    pt_draw(&pool, &vw, pl.far);
     fr_finish(0);
     ink_begin();
     ink_edges(60, 0x400000, 120);
