@@ -3,17 +3,115 @@ from collections import Counter
 import struct
 
 
-def encode(tokens, cap=8160):
+def combine(tokens, counts):
+    """Use one tag for forms that nearly always occur together. Test
+    just the predecessor at first sight, so we count one pair per form."""
+    before = {}
+    matches = Counter()
+    prev = None
+    for t in tokens:
+        if counts[t] >= 16 and before.setdefault(t, prev) == prev and prev is not None:
+            matches[t] += 1
+        prev = t
+    pairs = {t: before[t] for t, n in matches.items() if n >= 16 and 4 * n >= 3 * counts[t]}
+    if not pairs:
+        return tokens
+    out = []
+    prev = None
+    for t in tokens:
+        if prev is not None and pairs.get(t) == prev and len(out[-1]) + len(t) <= 7:
+            out[-1] += t
+        else:
+            out.append(t)
+        prev = t
+    return out
+
+
+def cluster(forms, tokens, short):
+    """Put short tags followed by similar bytes in the same lc=3 model.
+    A long tag's second byte also selects a model, but stays fixed."""
+    index = {t: i for i, t in enumerate(forms)}
+    follows = [Counter() for _ in range(256 + 8)]
+    prev = None
+    for t in tokens:
+        i = index.get(t)
+        if i is None:
+            prev = None
+            continue
+        if i < short:
+            first = last = i + 1
+        else:
+            offset, page = divmod(i - short, 255 - short)
+            first, last = short + 1 + page, 256 + (offset >> 5)
+        if prev is not None:
+            follows[prev][first] += 1
+        prev = last
+
+    order = list(range(1, short + 1))
+    for _ in range(12):
+        # Estimate the bit cost of each tag's followers in each model.
+        cost = []
+        for group in range((short >> 5) + 1):
+            hist = follows[256 + group].copy()
+            for i, tag in enumerate(order, 1):
+                if i >> 5 == group:
+                    hist.update(follows[tag])
+            bits = (sum(hist.values()) + 256).bit_length()
+            price = [bits - (hist[b] + 1).bit_length() for b in range(256)]
+            cost.append([sum(n * price[b] for b, n in row.items()) for row in follows[:short + 1]])
+        changed = False
+        for i, x in enumerate(order):
+            a = (i + 1) >> 5
+            best, gain = i, 0
+            for j, y in enumerate(order):
+                b = (j + 1) >> 5
+                saved = cost[a][x] + cost[b][y] - cost[a][y] - cost[b][x]
+                if saved > gain:
+                    best, gain = j, saved
+            if gain:
+                order[i], order[best] = order[best], x
+                changed = True
+        if not changed:
+            break
+    # Keep the original length/byte order inside each model.
+    for start in range(0, short + 1, 32):
+        lo, hi = max(start - 1, 0), start + 31
+        order[lo:hi] = sorted(order[lo:hi])
+    forms[:short] = [forms[tag - 1] for tag in order]
+
+
+def encode(tokens, cap=65025):
     counts = Counter(t for t in tokens if len(t) <= 7)
-    forms = [t for t, freq in counts.most_common(cap) if freq >= 2]
-    if not forms:
+    # Pairing pays off in large dictionaries, where long tags occupy
+    # at least one whole literal context (32 prefixes).
+    if len(counts) > 32 * 255:
+        tokens = combine(tokens, counts)
+        counts = Counter(t for t in tokens if len(t) <= 7)
+    # Once a table pays for itself, a long tag can be cheaper than
+    # escaping even a single occurrence as a literal.
+    if cap <= 0 or max(counts.values(), default=0) < 2:
         return b""
+    cap = min(cap, 65025)
+    forms = [t for t, _ in counts.most_common(cap)]
     count = len(forms)
+    # With lc=3, the high three bits of the last byte select the next
+    # literal model. Give long-tag prefixes whole models in large tables.
+    pages = (count - 1) // 255
+    aligned = ((pages + 31) // 32 * 32) * 255 + 1
+    if pages > 32 and count < aligned <= cap:
+        count = aligned
     short = 255 - (count - 1) // 255
+    # Reserve the low second bytes of long tags for frequent forms.
+    # Sort within each band to keep the column deltas small.
+    frequent = max(short, sum(counts[t] >= 24 for t in forms))
+
     def by_length(form):
         return len(form), form
 
-    forms = sorted(forms[:short], key=by_length) + sorted(forms[short:], key=by_length)
+    forms = (sorted(forms[:short], key=by_length) + sorted(forms[short:frequent], key=by_length)
+             + sorted(forms[frequent:], key=by_length))
+    if short >= 32 and 255 - short >= 32:
+        cluster(forms, tokens, short)
     tags = {}
     data = bytearray(struct.pack("<H", count))
     for i, form in enumerate(forms):
@@ -30,6 +128,7 @@ def encode(tokens, cap=8160):
         column = table[lane::8]
         data.append(column[0])
         data.extend((b-a) & 255 for a, b in zip(column, column[1:]))
+        data.extend(bytes(count - len(forms)))   # unused rows repeat the last
     literals = bytearray()
     for t in tokens:
         tag = tags.get(t)
