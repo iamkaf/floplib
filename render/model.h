@@ -85,8 +85,9 @@
 
    The limits are a game's to raise, by defining them before this header
    is first included (its render-game.h): MD_MODELS, MD_VERTS, MD_TRIS,
-   MD_IMAGES, MD_TEX, MD_TEXELS, MD_PIXELS, MD_PIECES and, posed,
-   MD_POSED_NODES, every model's nodes. */
+   MD_IMAGES, MD_TEX, MD_TEXELS, MD_PIXELS, MD_PIECES, MD_NODES (one
+   model's nodes, 256 at first: a level's colliders and empties count) and,
+   posed, MD_POSED_NODES, every model's nodes. */
 
 #ifndef RD_MODEL_H
 #define RD_MODEL_H

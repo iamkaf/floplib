@@ -26,6 +26,9 @@
 #ifndef MD_PIECES
 #define MD_PIECES 2048
 #endif
+#ifndef MD_NODES
+#define MD_NODES  256                  /* nodes, one model's */
+#endif
 #ifndef MD_POSED_NODES
 #define MD_POSED_NODES 1024
 #endif
@@ -415,13 +418,13 @@ static int face_normal(int16_t out[3], const int32_t *a, const int32_t *b, const
 /* Model k's meshes, where their nodes stand at rest, into the pool. */
 static int bake(struct md_model *o)
 {
-    static struct flm_trs pose[256];
-    static int32_t world[256][12];
+    static struct flm_trs pose[MD_NODES];
+    static int32_t world[MD_NODES][12];
     static int mat_img[256];
     const struct flm *m = &o->m;
     int i, p, j;
 
-    if (m->nodes > 256 || m->materials > 256)
+    if (m->nodes > MD_NODES || m->materials > 256)
         return 1;
     o->v0 = nv, o->t0 = nt, o->radius = 0;
     for (j = 0; j < 3; j++)
