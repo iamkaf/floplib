@@ -21,3 +21,11 @@ for cc in gcc clang; do
     cat "$out/$cc.txt"
 done
 cmp -s "$out/gcc.txt" "$out/clang.txt" || { echo "tests/bands: gcc's and clang's pictures differ" >&2; exit 1; }
+
+for cc in gcc clang; do
+    for mode in "" "$sized"; do
+        $cc -O2 -Wall -Wextra -Werror -DRD_TINT=1 $mode -I tests -I . -o "$out/tint" tests/tint.c \
+            render/draw.c render/frame.c render/view.c render/tex.c base/fix.c model/flm.c -lm
+        "$out/tint"
+    done
+done
