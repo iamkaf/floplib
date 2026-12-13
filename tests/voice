@@ -1,7 +1,8 @@
 #!/bin/sh
 # tests/voice: Yapper, the voice a core compiles in (yapper/): the copy is
 # the one yapper/yapper.sha256 pins; each size floplib carries, drop
-# (yapper.c) and puddle (puddle/), compiles freestanding, with no symbol
+# (yapper.c), puddle (puddle/) and pond (pond/; pond+ is pond with its four
+# speakers, its man said by bdl), compiles freestanding, with no symbol
 # from outside it, by gcc and by clang; a core built by either says a line
 # and a radio call into the same samples (tests/voice.c); and the phrase
 # compiler, which a game's build runs, builds. Yapper's own tests (its
@@ -12,17 +13,20 @@ out=build/voice
 mkdir -p "$out"
 sha256sum --quiet -c yapper/yapper.sha256
 said=
-for size in drop puddle; do
+for size in drop puddle pond pond+; do
+    defs=
     case $size in
         drop) dir=yapper src=yapper/yapper.c ;;
         puddle) dir=yapper/puddle src=$(ls yapper/puddle/*.c) ;;
+        pond) dir=yapper/pond src=$(ls yapper/pond/*.c) ;;
+        pond+) dir=yapper/pond src=$(ls yapper/pond/*.c) defs="-DYAP_BDL -DYAP_RMS -DYAP_CLB -DYAP_KSP -DVOICE_SPEAKER=2" ;;
     esac
     for cc in gcc clang; do
         objs=
         for c in $src; do
             o="$out/$size-$cc-$(basename "$c" .c).o"
             $cc -std=c11 -Os -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
-                -I "$dir" -c "$c" -o "$o"
+                -I "$dir" $defs -c "$c" -o "$o"
             objs="$objs $o"
         done
         # shellcheck disable=SC2086
@@ -31,7 +35,7 @@ for size in drop puddle; do
             echo "tests/voice: $size built by $cc needs:" >&2; nm -u "$out/$size-$cc.o" >&2; exit 1
         fi
         # shellcheck disable=SC2086
-        $cc -O2 -Wall -Wextra -Werror -I "$dir" -o "$out/voice-$size-$cc" tests/voice.c $src
+        $cc -O2 -Wall -Wextra -Werror -I "$dir" $defs -o "$out/voice-$size-$cc" tests/voice.c $src
         "$out/voice-$size-$cc" > "$out/voice-$size-$cc.txt"
     done
     cmp -s "$out/voice-$size-gcc.txt" "$out/voice-$size-clang.txt" || {

@@ -1,4 +1,4 @@
-# Copied from Yapper (github.com/tyrannyme/yapper) commit cf4b47fcedca45092cb5cec9d7c714a44dc3ffb4 (MIT; LICENSE beside these, yapper/pin): the voice, which a core compiles in (yapper.c, drop; puddle/, puddle), and the phrase compiler a game's build runs (cli.c, compile.c, pitch.c), which never ships.
+# Copied from Yapper (github.com/tyrannyme/yapper) commit cf4b47fcedca45092cb5cec9d7c714a44dc3ffb4 (MIT; LICENSE beside these, and NOTICE for the works its data comes from; yapper/pin): the voice, which a core compiles in (yapper.c, drop; puddle/, puddle; pond/, pond), and the phrase compiler a game's build runs (cli.c, compile.c, pitch.c), which never ships.
 0b1c4e7ec4245595480ca453e6c6675ea0f3d3526ec572cea822becc1219da92  yapper/yapper.h
 fe88790fcd3cac101f6ddd7ddd62ce77043562e9f2e439918d145419a8937753  yapper/yapper.c
 eefa0f820ae35935c0348dc10ef19bfb5b33defec3dbdde6f3618ce501ed7382  yapper/cli.c
@@ -15,3 +15,16 @@ fd4d9fac7e0bd24e1da7be699165ecb550177783ab36420efe147e4c87e5d7a2  yapper/puddle/
 ab70d082c032d229b91c0c435672c00622a0d7835e76b8e26ea9035f43ff777e  yapper/puddle/synth.h
 122e413200683a53ed2530f805496dae768c12b8a9158797c3a17bb722e578ff  yapper/puddle/yapper.c
 ce86887b3ad703bdef7e2002510dd0180ee03793fbba9e5b904124494d29c24e  yapper/puddle/yapper.h
+1f430387e983410d87f7dd7c9707206da167326b6baedb0ad73bb99c5e05fe70  yapper/pond/front.c
+b616139316a4bd75120da2e83af6387990e1cfc04605004324bd34a9abb850cb  yapper/pond/internal.h
+e57f7008141d7b1f467625031837048122542280cdcf667ef151ae814f386f3b  yapper/pond/lexicon.h
+0c345ebdf469610a146cd6e24abd466934de79622000ec01a4ff82f8dde1d45f  yapper/pond/model.c
+89a88faf34b9e5005f468703accdbc9adb15341a340bdf22258da4c894c4b15f  yapper/pond/model.h
+1633658ef641bc4c2bbca43a4adac8af3db16071fd17eea670c7e2bd8501279c  yapper/pond/names.h
+ddc4cc493bbe13c756da5d5854bdce372768dec51eff37a0d691ec8f86bc0440  yapper/pond/prosody.c
+486b8dd79f08d6c15b9d71c96b8accda60722640fb3e42b2ad3343e2b60d2e87  yapper/pond/voices/bdl.inc
+aea685cf3b9a221fa510737da4baa7aaee75f1bbfe0ee30ba00a03701c43d8bd  yapper/pond/voices/clb.inc
+291ae39b002302ab41e6e0f344bfb0c79528df1c9dda8317c80a44d8fcc2535c  yapper/pond/voices/ksp.inc
+edb6f46789f551554f58b80db29872cc9b59ce62ea8a7222ded309322ad0fce4  yapper/pond/voices/rms.inc
+7baeb381730e6a4aa35972de3dc2a880feb73f76f87ab79956fc7a5329a09df7  yapper/pond/yapper.c
+94cb1b4ddcd91f85b728f1162d6660727143ae2b2516eec83f2faeb0ef91f80e  yapper/pond/yapper.h

@@ -1,6 +1,7 @@
 /* tests/voice.c: two lines said by a size of Yapper (yapper/), one plain and one
    over the radio, their samples hashed and printed; tests/voice runs it
-   built by gcc and by clang and holds the two alike. */
+   built by gcc and by clang and holds the two alike. VOICE_SPEAKER names
+   the man's speaker, for a size that has more than one (pond's). */
 #include <stdint.h>
 #include <stdio.h>
 
@@ -26,9 +27,12 @@ static uint32_t say(const yap_voice *v, const char *text)
 
 int main(void)
 {
-    yap_voice radio = yap_woman;
+    yap_voice man = yap_man, radio = yap_woman;
 
+#ifdef VOICE_SPEAKER
+    man.speaker = VOICE_SPEAKER;
+#endif
     radio.radio = 2;
-    printf("%08x %08x\n", say(&yap_man, "Hello there. How are you today?"), say(&radio, "Come in, base. Over."));
+    printf("%08x %08x\n", say(&man, "Hello there. How are you today?"), say(&radio, "Come in, base. Over."));
     return 0;
 }

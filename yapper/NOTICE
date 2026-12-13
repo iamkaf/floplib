@@ -1,0 +1,176 @@
+Yapper is under the MIT license (LICENSE). Four of its members, puddle,
+pond, sea and lake, also hold data derived from other works, and the
+command's perform tool includes another library, under these licenses.
+
+1. The CMU Pronouncing Dictionary
+
+puddle/lexicon.h and pond/lexicon.h, the tables puddle's and pond's front
+ends read words with, and sea/lexicon.h, a copy of puddle's, are derived
+from the CMU Pronouncing Dictionary (https://github.com/cmusphinx/cmudict).
+puddle/notes/front.md says how.
+
+Copyright (C) 1993-2015 Carnegie Mellon University. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+   The contents of this file are deemed to be source code.
+
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in
+   the documentation and/or other materials provided with the
+   distribution.
+
+This work was supported in part by funding from the Defense Advanced
+Research Projects Agency, the Office of Naval Research and the National
+Science Foundation of the United States of America, and by member
+companies of the Carnegie Mellon Sphinx Speech Consortium. We acknowledge
+the contributions of many volunteers to the expansion and improvement of
+this dictionary.
+
+THIS SOFTWARE IS PROVIDED BY CARNEGIE MELLON UNIVERSITY ``AS IS'' AND
+ANY EXPRESSED OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL CARNEGIE MELLON UNIVERSITY
+NOR ITS EMPLOYEES BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+2. Flite and its slt voice
+
+puddle/prosody.c and pond/prosody.c, which time and tune the sounds of
+text read from letters, hold rules fit to speech that Flite's cmu_us_slt
+voice said (http://cmuflite.org). puddle/notes/prosody.md says how.
+
+                Language Technologies Institute
+                   Carnegie Mellon University
+                    Copyright (c) 1999-2017
+                      All Rights Reserved.
+
+Permission is hereby granted, free of charge, to use and distribute
+this software and its documentation without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of this work, and to
+permit persons to whom this work is furnished to do so, subject to
+the following conditions:
+ 1. The code must retain the above copyright notice, this list of
+    conditions and the following disclaimer.
+ 2. Any modifications must be clearly marked as such.
+ 3. Original authors' names are not deleted.
+ 4. The authors' names are not used to endorse or promote products
+    derived from this software without specific prior written
+    permission.
+
+CARNEGIE MELLON UNIVERSITY AND THE CONTRIBUTORS TO THIS WORK
+DISCLAIM ALL WARRANTIES WITH REGARD TO THIS SOFTWARE, INCLUDING
+ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS, IN NO EVENT
+SHALL CARNEGIE MELLON UNIVERSITY NOR THE CONTRIBUTORS BE LIABLE
+FOR ANY SPECIAL, INDIRECT OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN
+AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
+
+3. CMU ARCTIC
+
+pond/model.c and pond/voices/*.inc hold models derived from CMU ARCTIC's
+recordings of slt and bdl (2003), rms (2004), clb and ksp (2005).
+See http://www.festvox.org/cmu_arctic/ and pond/NOTES.md. puddle/synth.c's
+vowel and consonant targets are measured from the recordings of slt
+(puddle/notes/clarity.md).
+
+This voice is free for use for any purpose (commercial or otherwise)
+subject to the pretty light restrictions detailed below.
+
+############################################################################
+###                                                                       ##
+###                     Carnegie Mellon University                        ##
+###                         Copyright (c) 2003                            ##
+###                         Copyright (c) 2004                            ##
+###                         Copyright (c) 2005                            ##
+###                        All Rights Reserved.                           ##
+###                                                                       ##
+###  Permission to use, copy, modify,  and licence this software and its  ##
+###  documentation for any purpose, is hereby granted without fee,        ##
+###  subject to the following conditions:                                 ##
+###   1. The code must retain the above copyright notice, this list of    ##
+###      conditions and the following disclaimer.                         ##
+###   2. Any modifications must be clearly marked as such.                ##
+###   3. Original authors' names are not deleted.                         ##
+###                                                                       ##
+###  THE AUTHORS OF THIS WORK DISCLAIM ALL WARRANTIES WITH REGARD TO      ##
+###  THIS SOFTWARE, INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY   ##
+###  AND FITNESS, IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY         ##
+###  SPECIAL, INDIRECT OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES            ##
+###  WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN   ##
+###  AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,          ##
+###  ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF       ##
+###  THIS SOFTWARE.                                                       ##
+###                                                                       ##
+############################################################################
+###                                                                       ##
+###  See http://www.festvox.org/cmu_arctic/ for more details              ##
+###                                                                       ##
+############################################################################
+
+4. Paradee-8M, Kokoro-82M and misaki
+
+sea/weights.c and sea/weights.h hold the weights of Paradee-8M v1.2
+(https://huggingface.co/sahilmahendrakar/Paradee-8M-v1.2, revision
+ed2934d), by Sahil Mahendrakar, written as C arrays; sea/net.c and
+sea/voc.c compute its network in integers. Paradee-8M is distilled from
+Kokoro-82M (https://huggingface.co/hexgrad/Kokoro-82M), by hexgrad.
+sea/tokens.c writes phonemes as misaki (https://github.com/hexgrad/misaki),
+Kokoro's phonemizer, writes them, and holds misaki's forms of the function
+words. sea/PORT.md says what was changed. All three are under the Apache
+License, Version 2.0, a copy of which is in sea/LICENSE-APACHE.
+
+sea/weights_lake.c and sea/weights_lake.h hold the weights of lake, sea's code
+built with -DYAP_LAKE: a student of Paradee-8M, Paradee-8M's own modules at
+smaller widths, trained on what Paradee-8M says (sea/student/README.md), with
+its vocoder's constants unchanged. They are derived from Paradee-8M and so
+from Kokoro-82M, under the same license. The sentences the student was taught
+with are LibriTTS-R's (Koizumi et al. 2023, from LibriTTS, Zen et al. 2019;
+CC BY 4.0), as Paradee-8M says them: no recording of a person reaches it.
+
+sea speaks with Paradee-8M (Apache-2.0), a model distilled from Kokoro-82M
+(Apache-2.0). Kokoro's authors say it was trained partly on synthetic audio
+from closed text-to-speech models, which they don't name. Yapper can't check
+what that audio was, or whether its makers allowed that use. sea is provided
+as is, without warranty that its voices are free of others' rights. lake
+speaks with a student of Paradee-8M, and the same holds for it.
+
+5. miniaudio
+
+audio.c, the microphone and speakers of `yapper perform`, which no member
+uses, includes vendor/miniaudio.h, miniaudio v0.11.22
+(https://github.com/mackron/miniaudio), unchanged. Its author offers it in
+the public domain (www.unlicense.org) or under MIT No Attribution:
+
+Copyright 2025 David Reid
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+The web page, web/, includes the Latin glyphs of the Rubik font
+(https://github.com/googlefonts/rubik), copyright 2015 The Rubik Project
+Authors, under the SIL Open Font License 1.1, in web/fonts/OFL.txt.
