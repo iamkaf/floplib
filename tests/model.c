@@ -16,11 +16,14 @@
    (dr_img_aniso) and without. Built with -DMD_POSED=1
    it holds posed drawing too: at the rest pose it is the picture drawn at
    rest, every node hidden it draws nothing, and every node moved a metre
-   to the side moves the picture.
+   to the side moves the picture. Light baked in (md_colour_light): the
+   painted car, its vertices coloured, is drawn darker and never
+   brighter, its faces' share of the sun no larger and some smaller,
+   while the body, which has no colours, is drawn as without it.
 
      cc -O2 -I tests -I . -o model tests/model.c render/draw.c render/frame.c \
         render/view.c render/tex.c base/fix.c model/flm.c -lm
-     model ATLAS.flm BODY.flm WHEEL.flm CAR.flm      (tools/glb -t ATLAS each .glb, CONTRIBUTING.md)
+     model ATLAS.flm BODY.flm WHEEL.flm CAR.flm PAINTED.flm   (tools/glb -t ATLAS each .glb, CONTRIBUTING.md)
 
    It prints what fails, and "model: all held" with the hash. */
 
@@ -84,8 +87,8 @@ int main(int argc, char **argv)
     uint32_t n;
     int body = 0, wheel = 1, k, near = 0, all = 0, differ = 0;
 
-    if (argc != 5) {
-        fprintf(stderr, "usage: model ATLAS.flm BODY.flm WHEEL.flm CAR.flm\n");
+    if (argc != 6) {
+        fprintf(stderr, "usage: model ATLAS.flm BODY.flm WHEEL.flm CAR.flm PAINTED.flm\n");
         return 2;
     }
     for (k = 0; k < FR_RAMPS; k++)
@@ -509,6 +512,54 @@ int main(int argc, char **argv)
         if (!n2 || nearby * 50 > n2)
             fail("at a slant, close: the picture not as it was");
         printf("at a slant: %d pixels far off drawn otherwise, %d of %d close\n", far, nearby, n2);
+    }
+
+    /* light baked in (md_colour_light): the painted car darker, never brighter, its share of the sun scaled; the
+       body, with no colours, as it was (none of it in the pictures' hash) */
+    {
+        static uint32_t was[2][FR_W * FR_H], wg[2][FR_W * FR_H];
+        char *paths[4] = { argv[1], argv[2], argv[3], argv[5] };
+        int32_t b[3][3] = { { -16384, 0, 0 }, { 0, 16384, 0 }, { 0, 0, -16384 } };
+        int darker = 0, brighter = 0, cov = 0, less = 0, more = 0, moved = 0;
+        struct view vw;
+        vw_set(&vw, 0, FX_M, 0, 0, 0);
+        n = make(paths);
+        for (int pass = 0; pass < 2; pass++) {
+            md_colour_light = pass;
+            if (md_load(blob, n) || md_find("car") != 2)
+                fail("the blob with the painted car did not load");
+            for (int m = 0; m < 2; m++) {   /* the painted car, then the body */
+                fr_clear(), dr_begin(), sh_on = 1;   /* as sh_begin sets it, after dr_begin */
+                md_draw(m ? 0 : 2, &vw, 0, 0, 6 * FX_M, (const int32_t (*)[3])b, 16, 0);
+                fr_finish(px);
+                if (!m)
+                    memcpy(wg[pass], fr_g, sizeof fr_g);
+                if (!pass)
+                    memcpy(was[m], px, sizeof px);
+                else
+                    for (k = 0; k < FR_W * FR_H; k++) {
+                        if (m) {
+                            moved += px[k] != was[1][k];
+                            continue;
+                        }
+                        if (!fr_z[k])
+                            continue;
+                        int dk = 0, bk = 0;
+                        for (int c = 0; c < 24; c += 8)
+                            dk |= (px[k] >> c & 255) < (was[0][k] >> c & 255), bk |= (px[k] >> c & 255) > (was[0][k] >> c & 255);
+                        cov++, darker += dk, brighter += bk;
+                        less += wg[1][k] >> 24 < wg[0][k] >> 24, more += wg[1][k] >> 24 > wg[0][k] >> 24;
+                    }
+            }
+        }
+        sh_on = 0, md_colour_light = 0;
+        if (!cov || darker * 2 < cov || brighter)
+            fail("light baked in, the painted car not darker, or brighter somewhere");
+        if (!less || more)
+            fail("light baked in, the painted car's share of the sun not scaled");
+        if (moved)
+            fail("light baked in, the body, with no colours, changed");
+        printf("light baked in: %d of %d pixels of the painted car darker\n", darker, cov);
     }
 
     fails += changed(MD_POSED ? 0x354cd938u : 0xd1132fd0u);

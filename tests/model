@@ -1,6 +1,6 @@
 #!/bin/sh
 # tests/model: the renderer's models (render/model.c), by tests/model.c:
-# the test kit's body and wheel, and the car with its lamps, imported with one shared atlas (glb -t),
+# the test kit's body and wheel, the car with its lamps, and the car painted in its vertices' colours, imported with one shared atlas (glb -t),
 # then the test built by gcc and by clang, each run, and their hashes of
 # the pictures held alike; then again posed (-DMD_POSED=1). render/model.c
 # is also built freestanding, as a core builds it, each way. Run from the repository's root; into build/model/.
@@ -13,7 +13,7 @@ for posed in 0 1; do
             render/draw.c render/frame.c render/view.c render/tex.c base/fix.c model/flm.c -lm
         $cc -std=c11 -Os -ffreestanding -fno-builtin -Wall -Wextra -Werror -DMD_POSED=$posed -I tests -I . \
             -c render/model.c -o "$out/model-$cc.o"
-        "$out/model-$cc" "$out/atlas.flm" "$out/body.flm" "$out/wheel.flm" "$out/car.flm" > "$out/$cc.txt" || { cat "$out/$cc.txt"; exit 1; }
+        "$out/model-$cc" "$out/atlas.flm" "$out/body.flm" "$out/wheel.flm" "$out/car.flm" "$out/painted.flm" > "$out/$cc.txt" || { cat "$out/$cc.txt"; exit 1; }
         cat "$out/$cc.txt"
     done
     cmp -s "$out/gcc.txt" "$out/clang.txt" || { echo "tests/model: gcc's and clang's pictures differ" >&2; exit 1; }

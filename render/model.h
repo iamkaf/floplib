@@ -65,6 +65,16 @@
    seen, and bit 24 set. A face that gives light is drawn as without it,
    and casts no share.
 
+   Light baked in: a game whose models carry a light worked out before
+   (an occlusion baked into their vertices' colours, darker in corners
+   and crevices and under what overhangs) sets md_colour_light before
+   md_load. Then each vertex's colour, its grey, scales the light at that
+   corner (white leaves it, black takes it all), blended across the face
+   as the light is, and the share a shadow takes of the face is scaled by
+   its corners' mean, so that a shadow leaves what the sky gave. A mesh
+   without colours, a face that gives light (drawn on its ramp) and lit
+   after (md_normals) are as before.
+
    Mips: md_mipmap(levels) gives every image up to that many smaller
    images (draw.h's dr_img), from its colours as they are then, so call it
    after md_light. A face uses no level whose texel is more than half its
@@ -125,6 +135,7 @@ extern int md_glow_emissive;           /* 1: a material with an emissive colour 
 extern int md_far;                     /* pixels: a model narrower on the picture is not drawn; 0 draws every one */
 extern int md_cast_sun;                /* 1: md_cast hands the mask only what faces the sun, and what is double-sided */
 extern int md_normals;                 /* 1: the game lights the picture after it is drawn (below) */
+extern int md_colour_light;            /* 1: each vertex's colour scales its light (above): read at md_load */
 #define MD_SHARE 253                   /* md_normals: a face's share of the sun, all a shadow may take */
 void md_mipmap(int levels);            /* each image's mips, up to levels, from its colours now (after md_light) */
 /* The place's light, 0x00RRGGBB (0xffffff: the colours as they are), and

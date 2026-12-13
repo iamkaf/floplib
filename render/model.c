@@ -45,11 +45,13 @@ int md_glow_n;
 int md_glow_emissive;
 int md_far, md_cast_sun;
 int md_normals;
+int md_colour_light;
 static int glow_ramp = -1;             /* md_light's */
 
 static int32_t mv[MD_VERTS][3];        /* Q12 m, the renderer's frame */
 static int8_t mn[MD_VERTS][3];         /* its normal, Q7; 0s if none */
 static int32_t muv[MD_VERTS][2];       /* where on its image, Q16 */
+static uint8_t mlit[MD_VERTS];         /* md_colour_light: its colour's grey, what its light is scaled by, 255 none */
 static int nv;
 static struct tri {
     uint16_t v[3];
@@ -476,6 +478,8 @@ static int bake(struct md_model *o)
             for (j = 0; j < 3; j++)
                 mn[nv][j] = (int8_t)(len ? (i64)q[j] * 127 / len : 0);
             muv[nv][0] = v.t[0], muv[nv][1] = v.t[1];
+            mlit[nv] = (uint8_t)(md_colour_light && (mesh.has & FLM_HAS_COLOURS)
+                                 ? (v.c[0] * 77 + v.c[1] * 150 + v.c[2] * 29 + 128) >> 8 : 255);
 #if MD_POSED
             vnode[nv] = (uint16_t)i;
 #endif
@@ -633,6 +637,25 @@ static void lit_after(struct dv *d, const struct tri *q, const i64 *n, i64 seen)
            | (uint32_t)(uint8_t)(int8_t)(k * n[2] * 127 >> 14) << 16;
 }
 
+/* md_colour_light: each corner's light scaled by its vertex's grey (v0 the model's first vertex), and the
+   share a shadow takes of the face scaled by their mean, so that a shadow leaves what the sky gave it */
+static void colour_light(struct dv *d, const struct tri *q, int v0, int32_t share)
+{
+    int32_t sum = 0;
+
+    if (!md_colour_light)
+        return;
+    dr_s = -1;
+    if (q->glow && glow_ramp >= 0)
+        return;
+    for (int j = 0; j < 3; j++) {
+        int32_t k = mlit[v0 + q->v[j]];
+        d[j].l = d[j].l * k / 255, sum += k;
+    }
+    if (sh_on)
+        dr_s = share * sum / (3 * 255);
+}
+
 static void place_at(const struct md_model *o, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3],
                      int32_t scale, int mirror)
 {
@@ -672,7 +695,7 @@ int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const 
         const struct tri *q = mt + o->t0 + i;
         i64 n[3], s;
         struct dv d[3];
-        int32_t nx = mirror ? -q->n[0] : q->n[0], flat = -1;
+        int32_t nx = mirror ? -q->n[0] : q->n[0], flat = -1, fsun = dr_sun;
         if (dr_out(cam[q->v[0]]) & dr_out(cam[q->v[1]]) & dr_out(cam[q->v[2]]))
             continue;
         for (j = 0; j < 3; j++)
@@ -688,7 +711,7 @@ int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const 
                 d[j].l = 255;          /* it gives light: its full colour (md_light) */
             else if (s <= 0 || light[vi] < 0) {   /* seen from behind, or no normals: the face's, from the side seen */
                 if (flat < 0)
-                    flat = s <= 0 ? dr_light(-n[0], -n[1], -n[2]) : dr_light(n[0], n[1], n[2]);
+                    flat = s <= 0 ? dr_light(-n[0], -n[1], -n[2]) : dr_light(n[0], n[1], n[2]), fsun = dr_sun;
                 d[j].l = flat;
             } else
                 d[j].l = light[vi];
@@ -696,6 +719,8 @@ int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const 
         }
         if (md_normals)
             lit_after(d, q, n, s);
+        else
+            colour_light(d, q, o->v0, fsun);
         dr_img = &img[q->img];
         dr_img_lod = q->lod;
         img_box(d, &img[q->img]);
@@ -705,7 +730,7 @@ int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const 
     dr_img = 0;
     dr_img_lod = 15;
     dr_img_box[0] = dr_img_box[1] = 0, dr_img_box[2] = dr_img_box[3] = 0xffffffffu;
-    if (md_normals)
+    if (md_normals || md_colour_light)
         dr_s = -1;
     return drawn;
 }
@@ -815,7 +840,7 @@ int md_draw_posed(int k, const struct view *v, int32_t x, int32_t y, int32_t z, 
         const struct tri *q = mt + o->t0 + i;
         i64 n[3], t[3], s;
         struct dv d[3];
-        int32_t flat = -1;
+        int32_t flat = -1, fsun = dr_sun;
         if ((hide && hide[tnode[o->t0 + i]]) || (dr_out(cam[q->v[0]]) & dr_out(cam[q->v[1]]) & dr_out(cam[q->v[2]])))
             continue;
         turn(tnode[o->t0 + i], q->n[0], q->n[1], q->n[2], t);
@@ -834,7 +859,7 @@ int md_draw_posed(int k, const struct view *v, int32_t x, int32_t y, int32_t z, 
                 d[j].l = 255;          /* it gives light: its full colour (md_light) */
             else if (s <= 0 || light[vi] < 0) {
                 if (flat < 0)
-                    flat = s <= 0 ? dr_light(-n[0], -n[1], -n[2]) : dr_light(n[0], n[1], n[2]);
+                    flat = s <= 0 ? dr_light(-n[0], -n[1], -n[2]) : dr_light(n[0], n[1], n[2]), fsun = dr_sun;
                 d[j].l = flat;
             } else
                 d[j].l = light[vi];
@@ -842,6 +867,8 @@ int md_draw_posed(int k, const struct view *v, int32_t x, int32_t y, int32_t z, 
         }
         if (md_normals)
             lit_after(d, q, n, s);
+        else
+            colour_light(d, q, o->v0, fsun);
         dr_img = &img[q->img];
         dr_img_lod = q->lod;
         img_box(d, &img[q->img]);
@@ -851,7 +878,7 @@ int md_draw_posed(int k, const struct view *v, int32_t x, int32_t y, int32_t z, 
     dr_img = 0;
     dr_img_lod = 15;
     dr_img_box[0] = dr_img_box[1] = 0, dr_img_box[2] = dr_img_box[3] = 0xffffffffu;
-    if (md_normals)
+    if (md_normals || md_colour_light)
         dr_s = -1;
     return drawn;
 }
