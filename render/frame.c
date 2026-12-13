@@ -942,12 +942,17 @@ static void finish_job(const void *arg, uint32_t *px, int y0, int y1)
     (void)arg, (void)px;
     for (int y = y0; y < y1; y++) {
         int i = y * fr_w, e = i + fr_w, imgs = fr_irow[y];
-        uint32_t last = ~fr_g[i], c = 0;
+        uint32_t last = ~fr_g[i], c = 0, lv = 0, lc = 0, lrgb = ~0u;
         fr_irow[y] = 0;
         for (; i < e; i++) {
             uint32_t v = fr_g[i];
             if (imgs && fr_iz[i]) {
-                c = fr_iz[i] == fr_z[i] ? image_rgb(v, fr_ic[i]) : word_rgb(v);
+                if (fr_iz[i] != fr_z[i])
+                    c = word_rgb(v);
+                else if (lrgb != ~0u && v == lv && fr_ic[i] == lc)   /* a face's texel, as the pixel before */
+                    c = lrgb;
+                else
+                    c = lrgb = image_rgb(v, fr_ic[i]), lv = v, lc = fr_ic[i];
                 fr_iz[i] = 0;
                 last = ~v;             /* this colour is not the word's */
             } else if (v != last)
