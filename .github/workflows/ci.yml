@@ -68,6 +68,8 @@ jobs:
         run: tests/voice
       - name: The synthesizer and the meter
         run: tests/synth
+      - name: The effects player
+        run: tests/sfx
       - run: example/build
       - run: example/check/check
       # The DualSense reports held to ds5-native's Rust crate, at the commit

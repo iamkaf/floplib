@@ -37,7 +37,8 @@ The example is a whole game in one file (`example/core.c`): a square you move ar
 | Input | What it does |
 |---|---|
 | Arrows, WASD or a pad's stick | move the square |
-| Space or a pad's A | play a tone from where the square is, and rumble the pad |
+| Space or a pad's A | strike a chime from where the square is, in a small hall, and rumble the pad |
+| Enter or a pad's R1 | play a recorded knock from where the square is |
 | Escape or Start | quit |
 
 A DualSense, over USB or Bluetooth, shows the rest of what a game can ask of a pad:
@@ -111,14 +112,15 @@ Then run it from your game's root:
 
 At run time, the core passes the bytes it gets in `flop_load` to `flop_data_load` (`base/data.c`) and finds each section by its tag. `pack/datafile.py` documents the format.
 
-floplib has two makers of its own, each one C file and C's library:
+floplib has three makers of its own, each one C file and C's library:
 
 | Maker | Makes | Build it |
 |---|---|---|
 | `pack/tunes.c` | TUNE, your music for `sound/synth.c`, from a text of instruments and pieces (`pack/tunes.py` says how it is written) | `cc -O2 floplib/pack/tunes.c -o tunes -lm` |
 | `pack/words.c` | WORD, your cast and their lines for `sound/talk.c`, with a table of the lines made by Yapper's phrase compiler, which needs flite and espeak-ng installed (`pack/words.py` says how they are written) | `cc -O2 floplib/pack/words.c floplib/yapper/yapper.c -o words -lm` |
+| `pack/sounds.c` | SNDS, your recordings for `sound/sfx.c`, from WAVs (16-bit, mono or stereo, at any rate from 4,000 to 96,000 Hz), each kept as 8-bit μ-law or 4-bit IMA ADPCM, with its class, level, priority and pitch spread (`pack/sounds.py` says how they are listed) | `cc -O2 floplib/pack/sounds.c -o sounds` |
 
-Run from your game's root, each reads its files where the Python says (`content/music/tunes.txt`, `content/words/cast.txt` and `lines.txt`) or where `--tunes`, `--cast` and `--lines` name them. Put the programs beside your sections file and list them there. MSVC builds them too (`cl /O2 floplib\pack\tunes.c /Fe:tunes.exe`).
+Run from your game's root, each reads its files where the Python says (`content/music/tunes.txt`, `content/words/cast.txt` and `lines.txt`, `content/sounds/sounds.txt`) or where `--tunes`, `--cast`, `--lines` and `--sounds` name them. Put the programs beside your sections file and list them there. MSVC builds them too (`cl /O2 floplib\pack\tunes.c /Fe:tunes.exe`).
 
 A Python packer, `pack/pack`, is the reference, for makers written as Python modules; `pack/image`, `linux/pack.py` and `windows/pack.py` are the references of the core's section and the executables. They compress with liblzma, so their bytes differ from `flop-pack`'s by a few per stream. Build `flop-pack` with `-DHEDDLE_LIBLZMA` and `-llzma` and it makes the Python's bytes exactly.
 
@@ -135,11 +137,11 @@ A Python packer, `pack/pack`, is the reference, for makers written as Python mod
 | `windows/` | The Windows shell: Win32, waveOut, XInput, and a DualSense through HID, its haptics over USB going to its own sound card (`hap.c`). It is cross-built on Linux with clang and lld-link. |
 | `render/` | A software 3D renderer: textured, lit and fogged polygons, terrain, sky and shadows. Your game configures it in its own `render-game.h`, and `render/game.h` lists the options. With `RD_ROLL` in its manifest the view rolls, for a game that flies. `particle.h` draws fire, smoke, sparks, debris and trails from a pool the game keeps outside its state. `text.c` is a 5×7 font, drawn at any scale with a shadow. |
 | `base/` | Helpers for the core: fixed-point maths, SSE2, data-file sections, loading a core from the data file, the loading picture, key tables, the DualSense, and the feel of a blow (`jolt.h`: a hit-stop, a slow motion, a shaken view, and a pad's thumps as a haptic waveform or as rumble). |
-| `sound/` | Sound for the core, in integers, the same from gcc and clang. `synth.c` plays pieces of music on instruments of FM and filtered waves, with an echo, in stereo; a piece's channels can be layered and eased in and out (`sy_layers`). `talk.c` says a cast's lines in [Yapper](https://github.com/tyrannyme/yapper)'s voices, one at a time, and tells the game who is speaking and how far they have got, for a card of their words. `place.h` places a sound in 3D for an ear that moves: each side's share, the air's low-pass that darkens it with distance and behind the ear, the Doppler shift and the time it takes to arrive. |
+| `sound/` | Sound for the core, in integers, the same from gcc and clang. `synth.c` plays pieces of music on instruments of FM and filtered waves, with an echo, in stereo; a piece's channels can be layered and eased in and out (`sy_layers`). `talk.c` says a cast's lines in [Yapper](https://github.com/tyrannyme/yapper)'s voices, one at a time, and tells the game who is speaking and how far they have got, for a card of their words. `place.h` places a sound in 3D for an ear that moves: each side's share, the air's low-pass that darkens it with distance and behind the ear, the Doppler shift and the time it takes to arrive. `sfx.c` plays effects, many at once, placed by `place.h`: recipes of layered tones, filtered noise and FM, and recordings (`pack/sounds.c`), each resampled to the game's rate at a pitch of its own, one-shot or looping; a voice's priority keeps what matters from being stolen, each class has its level, and a room's echo, a muffle, scattered one-shots over a bed and a limiter come with it. It allocates nothing. |
 | `model/` | `flm.c`, which reads models into the core: nodes, sockets, colliders, meshes, materials, textures, animations and skins; and `clip.c`, which plays a model's clips, looping or holding, faded one into the next. `render/model.c` draws them with the renderer, at rest or posed by a clip (`MD_POSED`), and casts their shadows; with `md_mipmap` their textures are mipmapped, so a face far off is not noise (and with `dr_img_aniso`, at a slant, taken along the slant from finer levels, so a floor far off keeps its pattern and is not streaks), and with `md_normals` each pixel keeps its face's normal, for a game that lights the picture itself after it is drawn. |
 | `tools/loud/` | The sound standard (`standard.txt`): a class for each kind of sound, its loudness and its ceilings on peak and harshness, and the meter that holds a sound to it by BS.1770 (`loud.h` for a game's harness, `loud.c` on a WAV). It builds with one `cc` line. |
 | `tools/glb/` | `glb.c`, which converts glTF binaries (`.glb`) to floplib's model format (`FORMAT.md`). It builds with one `cc` line. |
-| `pack/` | The packer, in C (`pack.c`, which `flop-pack` builds and runs): the data file, the core's section and the shells' executables (`exe.c`), with a Python version of each used as a byte-for-byte reference. `tunes.c` makes a game's music (TUNE) from a text of instruments and pieces, and `words.c` its cast and lines (WORD), with Yapper's phrase compiler; `tunes.py` and `words.py` are their references, and the Python packer runs the C ones when the C packer packs. |
+| `pack/` | The packer, in C (`pack.c`, which `flop-pack` builds and runs): the data file, the core's section and the shells' executables (`exe.c`), with a Python version of each used as a byte-for-byte reference. `tunes.c` makes a game's music (TUNE) from a text of instruments and pieces, `words.c` its cast and lines (WORD), with Yapper's phrase compiler, and `sounds.c` its recordings (SNDS) from WAVs; `tunes.py`, `words.py` and `sounds.py` are their references, and the Python packer runs the C ones when the C packer packs. |
 | `check/` | The test runner, its result cache, the headless harness and session replay. |
 | `heddle/` | [Heddle](https://github.com/iamkaf/heddle), the code filter and LZMA codec that compress the executables and the core. It is pinned in `heddle/heddle.sha256`, and `heddle/pin` updates it. |
 | `ds5/` | [ds5-native](https://github.com/iamkaf/ds5-native)'s DualSense protocol in freestanding C. It is pinned in `ds5/ds5.sha256`, and `ds5/pin` updates it. |

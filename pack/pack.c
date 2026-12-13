@@ -32,9 +32,9 @@
    beside it, compiled with $CC (cc if not set), with C's maths (-lm, but
    for MSVC), into makers/ beside the data file; else floplib's own, core
    (CORE: GAME_CORE, if the manifest names it, run as CMD DIR, then
-   DIR/CORE, of --core DIR, build/core if not named). floplib's music
-   and lines are made by makers in C (tunes.c, words.c, each saying how it
-   is built). A maker writes its sections to its standard output, each a
+   DIR/CORE, of --core DIR, build/core if not named). floplib's music,
+   lines and recordings are made by makers in C (tunes.c, words.c,
+   sounds.c, each saying how it is built). A maker writes its sections to its standard output, each a
    line and then its bytes:
 
        TAG SIZE [stored | KEY=VALUE ...]
