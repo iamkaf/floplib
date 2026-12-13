@@ -1,0 +1,61 @@
+#!/bin/sh
+# tests/sfx: sound effects (sound/sfx.h), by tests/sfx.c, built by gcc and
+# by clang, on recordings that pack/sounds.c (built by each) makes of the
+# test's own WAVs; their sections alike, their traces alike. Then a build
+# with AddressSanitizer and UndefinedBehaviorSanitizer plays thousands of
+# damaged sections, and sound/sfx.c is built freestanding for Linux and
+# Windows, with the room and without, needing nothing but place.c's and
+# fix.c's and the compiler's own memset and memcpy. Run from the
+# repository's root; into build/sfx/.
+set -eu
+out=build/sfx
+mkdir -p "$out"
+cat > "$out/sounds.txt" <<'TEXT'
+# tests/sfx's recordings
+sine    sine22.wav   mulaw  class=far
+exact   click48.wav  mulaw  class=gun
+exactq  click48.wav  adpcm  class=gun
+pair    pair22.wav   mulaw  class=bed pri=10 loop=1
+sineq   sine48.wav   adpcm  class=voice
+click   click48.wav  mulaw  class=gun pri=200 vary=5 room=64
+TEXT
+src="sound/sfx.c sound/place.c base/fix.c"
+for cc in gcc clang; do
+    # shellcheck disable=SC2086
+    $cc -std=c11 -O2 -Wall -Wextra -Werror -include example/manifest.h -I . -o "$out/sfx-$cc" tests/sfx.c $src -lm
+    $cc -std=c11 -O2 -Wall -Wextra -Werror -o "$out/sounds-$cc" pack/sounds.c -lm
+done
+"$out/sfx-gcc" wav "$out"
+for cc in gcc clang; do "$out/sounds-$cc" --sounds "$out/sounds.txt" > "$out/snds-$cc"; done
+cmp -s "$out/snds-gcc" "$out/snds-clang" || { echo "FAIL tests/sfx: gcc's and clang's sounds.c made other sections" >&2; exit 1; }
+for cc in gcc clang; do
+    "$out/sfx-$cc" run "$out/snds-gcc" > "$out/trace-$cc" || { grep FAIL "$out/trace-$cc" >&2; exit 1; }
+    tail -1 "$out/trace-$cc"
+done
+cmp -s "$out/trace-gcc" "$out/trace-clang" || { echo "FAIL tests/sfx: gcc's and clang's traces differ" >&2; exit 1; }
+san=
+for cc in gcc clang; do     # whichever has its sanitizers' libraries here
+    # shellcheck disable=SC2086
+    if $cc -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -include example/manifest.h -I . \
+        -o "$out/sfx-asan" tests/sfx.c $src -lm 2>/dev/null; then san=$cc; break; fi
+done
+[ -n "$san" ] || { echo "FAIL tests/sfx: neither gcc nor clang builds with AddressSanitizer here" >&2; exit 1; }
+"$out/sfx-asan" fuzz "$out/snds-gcc" 4000
+"$out/sfx-asan" run "$out/snds-gcc" > "$out/trace-asan" || { grep FAIL "$out/trace-asan" >&2; exit 1; }
+cmp -s "$out/trace-gcc" "$out/trace-asan" || { echo "FAIL tests/sfx: the sanitized build's trace differs" >&2; exit 1; }
+for room in 1 0; do
+    flags="-std=c11 -ffreestanding -fno-builtin -nostdlib -Os -Wall -Wextra -Werror -include example/manifest.h -I . -DSFX_ROOM=$room -c"
+    # shellcheck disable=SC2086
+    gcc $flags sound/sfx.c -o "$out/free-gcc.o"
+    # shellcheck disable=SC2086
+    clang --target=x86_64-pc-windows-msvc $flags sound/sfx.c -o "$out/free-win.o"
+    for o in "$out/free-gcc.o" "$out/free-win.o"; do
+        und=$(llvm-nm -u "$o" | awk '{print $NF}' | grep -v '^sp_hear$\|^memset$\|^memcpy$' || true)
+        [ -z "$und" ] || { echo "FAIL tests/sfx: sound/sfx.c needs $und ($o)" >&2; exit 1; }
+    done
+done
+# shellcheck disable=SC2086
+gcc -std=c11 -O2 -Wall -Wextra -Werror -include example/manifest.h -I . -DSFX_ROOM=0 -DSFX_LAYERS=4 -DSFX_VOICES=24 \
+    -o "$out/sfx-small" tests/sfx.c $src -lm
+"$out/sfx-small" run "$out/snds-gcc" > "$out/trace-small" || { grep FAIL "$out/trace-small" >&2; exit 1; }
+echo "ok: tests/sfx"
