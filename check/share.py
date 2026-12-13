@@ -90,10 +90,12 @@ def cgroup(pid="self"):
 
 
 class Turn:
-    """A turn for what: given at once, here."""
+    """A turn for what: given at once, here. Never light (a step runs below
+    everything, share.adopt) and never free (what it used is counted)."""
 
     def __init__(self, what, want=None, pool="cpu", expect=None, first=None):
         self.what, self.pool, self.got = what, pool, True
+        self.light = self.free = False
 
     def ready(self):
         return True

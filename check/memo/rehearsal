@@ -8,7 +8,7 @@ this checkout's memo.py and tracer, a step that is a subject's check in
 small: its test script, a script that reads, a data file the build made and
 a program the build made, which it runs. Kept once, then each input changed
 in turn: each time the step must run again, and be kept again after. The
-project's slice is never touched (its turns and moves are stubbed). Standard
+share is floplib's own, which touches no slice. Standard
 library only."""
 import importlib.util
 import os
@@ -75,19 +75,10 @@ def main():
         memo = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(memo)
 
-        class Turn:                     # no turn, no slice: the live ones are never touched
-            light, free, what = True, True, "rehearsal"
-
-            def __init__(self, *a, **k):
-                pass
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *a):
-                return False
-        memo.share.Turn = Turn
-        memo.share.adopt = memo.share.nice = lambda *a, **k: None
+        # The share is floplib's own (check/share.py, copied above, as a game
+        # without one of its own has it): it holds nothing back and touches
+        # no slice, so the step runs in its real turn.
+        assert memo.share.__file__ == os.path.join(repo, "check", "share.py"), memo.share.__file__
         os.chdir(repo)
 
         def step():
