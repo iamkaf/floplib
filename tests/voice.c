@@ -1,4 +1,4 @@
-/* tests/voice.c: two lines said by Yapper (yapper/), one plain and one
+/* tests/voice.c: two lines said by a size of Yapper (yapper/), one plain and one
    over the radio, their samples hashed and printed; tests/voice runs it
    built by gcc and by clang and holds the two alike. */
 #include <stdint.h>

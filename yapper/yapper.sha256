@@ -1,4 +1,4 @@
-# Copied from Yapper (github.com/tyrannyme/yapper) commit bb57b9c0f5bdc12189db39b984379e17911e673e (MIT; LICENSE beside these, yapper/pin): the voice, which a core compiles in (yapper.c), and the phrase compiler a game's build runs (cli.c, compile.c, pitch.c), which never ships.
+# Copied from Yapper (github.com/tyrannyme/yapper) commit bb57b9c0f5bdc12189db39b984379e17911e673e (MIT; LICENSE beside these, yapper/pin): the voice, which a core compiles in (yapper.c, drop; puddle/, puddle), and the phrase compiler a game's build runs (cli.c, compile.c, pitch.c), which never ships.
 6333b6afa47085c966565c2cee681c41f35448e1fb72a8aa7132c97419546451  yapper/yapper.h
 fe88790fcd3cac101f6ddd7ddd62ce77043562e9f2e439918d145419a8937753  yapper/yapper.c
 eefa0f820ae35935c0348dc10ef19bfb5b33defec3dbdde6f3618ce501ed7382  yapper/cli.c
@@ -6,3 +6,12 @@ eefa0f820ae35935c0348dc10ef19bfb5b33defec3dbdde6f3618ce501ed7382  yapper/cli.c
 a856244ce5b0e1c0ac7ac594c0ffc7daaf0f0083318ac5e40678d2c994830983  yapper/pitch.c
 e189c7ffacbc6a9af0e16895f6b282cac0e4779e9744cb3b081db40314bfa6b3  yapper/FORMAT.md
 733db93a1ebc90664470f3804cadbf0c6983724724eab51604d23abc05e85bf1  yapper/compile.h
+771e4ff439daf2c9ac2c8d43ad65cb4b1636c73fff7682f0b53dc98967575b37  yapper/puddle/front.c
+8bd0301186833f8ecf0a20697f21349851c80340096f2eb677a0d0472938ea21  yapper/puddle/internal.h
+bf50107141a56b25dd424b968c0a67f5fee36f9b6d43a808a6bf3b6c00c71d10  yapper/puddle/lexicon.h
+fd4d9fac7e0bd24e1da7be699165ecb550177783ab36420efe147e4c87e5d7a2  yapper/puddle/names.h
+0a5586797005d92e6cab52efe8b7167ae566813874c058d432c2a439bfb9edb9  yapper/puddle/prosody.c
+6cc75615845693393e68decddf1b77d6b770b5bf56671a3e56c0649af9abf81c  yapper/puddle/synth.c
+ab70d082c032d229b91c0c435672c00622a0d7835e76b8e26ea9035f43ff777e  yapper/puddle/synth.h
+122e413200683a53ed2530f805496dae768c12b8a9158797c3a17bb722e578ff  yapper/puddle/yapper.c
+7e0bea7308cc5c98445a751dc8c1a8a3fcfe7808e726d687b0f47014fb49eded  yapper/puddle/yapper.h

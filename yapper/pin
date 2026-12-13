@@ -2,9 +2,11 @@
 # yapper/pin [REV | DIR]: floplib's copy of Yapper, an MIT library from
 # github.com/tyrannyme/yapper, made again from one commit: the voice
 # (yapper.h, yapper.c: Yapper's smallest size, drop), which a core compiles
-# in to speak; the phrase compiler (cli.c, compile.c, compile.h from Yapper
-# 2, pitch.c), which a game's build runs to make a phrase table and which
-# never ships; the table's format (FORMAT.md), the MIT licence, and
+# in to speak; puddle, its second size, in yapper/puddle/ (every .c and .h
+# at the top of its directory), for a game that can spend about 64 KB more
+# on a clearer voice that reads English properly; the phrase compiler
+# (cli.c, compile.c, compile.h from Yapper 2, pitch.c), which a game's build
+# runs to make a phrase table and which never ships; the table's format (FORMAT.md), the MIT licence, and
 # yapper/yapper.sha256, which names the commit and each file's hash. REV is a branch, a tag or a
 # whole commit hash, fetched from GitHub (main when none is given); DIR, a
 # checkout, gives its last commit instead. Run it from floplib's root.
@@ -26,6 +28,10 @@ voice=
 git -C "$src" cat-file -e "$commit:drop/yapper.h" 2>/dev/null && voice=drop/
 files="yapper.h yapper.c cli.c compile.c pitch.c FORMAT.md"
 git -C "$src" cat-file -e "$commit:compile.h" 2>/dev/null && files="$files compile.h"
+# puddle: Yapper 2's second size, every .c and .h at the top of puddle/
+# (its notes and tools stay behind); none in Yapper 1.
+puddle=$(git -C "$src" ls-tree --name-only "$commit" puddle/ 2>/dev/null | grep '\.[ch]$' || true)
+files="$files $puddle"
 from() { case $1 in yapper.h|yapper.c) echo "$voice$1" ;; *) echo "$1" ;; esac; }
 if [ "$src" = "${1:-}" ]; then
     paths=LICENSE
@@ -33,11 +39,13 @@ if [ "$src" = "${1:-}" ]; then
     # shellcheck disable=SC2086
     git -C "$src" diff --quiet HEAD -- $paths || { echo "yapper/pin: $src has changes not committed" >&2; exit 1; }
 fi
-mkdir "$tmp/out"
+mkdir -p "$tmp/out/puddle"
 for f in $files LICENSE; do git -C "$src" show "$commit:$(from "$f")" > "$tmp/out/$f"; done
+rm -rf yapper/puddle
+mkdir yapper/puddle
 for f in $files LICENSE; do mv "$tmp/out/$f" "yapper/$f"; done
 {
-    echo "# Copied from Yapper (github.com/tyrannyme/yapper) commit $commit (MIT; LICENSE beside these, yapper/pin): the voice, which a core compiles in (yapper.c), and the phrase compiler a game's build runs (cli.c, compile.c, pitch.c), which never ships."
+    echo "# Copied from Yapper (github.com/tyrannyme/yapper) commit $commit (MIT; LICENSE beside these, yapper/pin): the voice, which a core compiles in (yapper.c, drop; puddle/, puddle), and the phrase compiler a game's build runs (cli.c, compile.c, pitch.c), which never ships."
     # shellcheck disable=SC2086
     (cd yapper && sha256sum $files | sed 's|  |  yapper/|')
 } > yapper/yapper.sha256

@@ -1,25 +1,45 @@
 #!/bin/sh
 # tests/voice: Yapper, the voice a core compiles in (yapper/): the copy is
-# the one yapper/yapper.sha256 pins; yapper.c compiles freestanding, with
-# no symbol from outside it, by gcc and by clang; a core built by either
-# says a line and a radio call into the same samples (tests/voice.c); and
-# the phrase compiler, which a game's build runs, builds. Yapper's own
-# tests (its repo's test.py) hold the sound itself. Run from the
-# repository's root; into build/voice/.
+# the one yapper/yapper.sha256 pins; each size floplib carries, drop
+# (yapper.c) and puddle (puddle/), compiles freestanding, with no symbol
+# from outside it, by gcc and by clang; a core built by either says a line
+# and a radio call into the same samples (tests/voice.c); and the phrase
+# compiler, which a game's build runs, builds. Yapper's own tests (its
+# repo's test.py) hold the sound itself. Run from the repository's root;
+# into build/voice/.
 set -eu
 out=build/voice
 mkdir -p "$out"
 sha256sum --quiet -c yapper/yapper.sha256
-for cc in gcc clang; do
-    $cc -std=c11 -Os -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
-        -c yapper/yapper.c -o "$out/yapper-$cc.o"
-    if nm -u "$out/yapper-$cc.o" | grep -q .; then
-        echo "tests/voice: yapper.c built by $cc needs:" >&2; nm -u "$out/yapper-$cc.o" >&2; exit 1
-    fi
-    $cc -O2 -Wall -Wextra -Werror -I yapper -o "$out/voice-$cc" tests/voice.c yapper/yapper.c
-    "$out/voice-$cc" > "$out/voice-$cc.txt"
+said=
+for size in drop puddle; do
+    case $size in
+        drop) dir=yapper src=yapper/yapper.c ;;
+        puddle) dir=yapper/puddle src=$(ls yapper/puddle/*.c) ;;
+    esac
+    for cc in gcc clang; do
+        objs=
+        for c in $src; do
+            o="$out/$size-$cc-$(basename "$c" .c).o"
+            $cc -std=c11 -Os -ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+                -I "$dir" -c "$c" -o "$o"
+            objs="$objs $o"
+        done
+        # shellcheck disable=SC2086
+        ld -r -o "$out/$size-$cc.o" $objs
+        if nm -u "$out/$size-$cc.o" | grep -q .; then
+            echo "tests/voice: $size built by $cc needs:" >&2; nm -u "$out/$size-$cc.o" >&2; exit 1
+        fi
+        # shellcheck disable=SC2086
+        $cc -O2 -Wall -Wextra -Werror -I "$dir" -o "$out/voice-$size-$cc" tests/voice.c $src
+        "$out/voice-$size-$cc" > "$out/voice-$size-$cc.txt"
+    done
+    cmp -s "$out/voice-$size-gcc.txt" "$out/voice-$size-clang.txt" || {
+        echo "tests/voice: gcc and clang say it differently in $size" >&2
+        diff "$out/voice-$size-gcc.txt" "$out/voice-$size-clang.txt" >&2; exit 1
+    }
+    said="$said $size $(cat "$out/voice-$size-gcc.txt")"
 done
-cmp -s "$out/voice-gcc.txt" "$out/voice-clang.txt" || { echo "tests/voice: gcc and clang say it differently" >&2; diff "$out/voice-gcc.txt" "$out/voice-clang.txt" >&2; exit 1; }
 cc -O2 -o "$out/yapper" yapper/cli.c yapper/yapper.c yapper/compile.c yapper/pitch.c -lm
 "$out/yapper" voices > /dev/null
-echo "tests/voice: $(cat "$out/voice-gcc.txt")"
+echo "tests/voice:$said"
