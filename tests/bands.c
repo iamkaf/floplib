@@ -139,7 +139,11 @@ static void draw(int w, int h)
     ink_words(110 * INK_F, 110 * INK_F, "THE WARDEN 04/06 \u00b7 Royal", 12 * INK_F, 0xfff6dc, 256);
     ink_slant = 60, ink_halo_w = 0, ink_track = 0;
     ink_words_right((ink_w - 10) * INK_F, (ink_h - 40) * INK_F + 5, "Shots bounce from stone", 7 * INK_F, 0xffd890, 220);
-    ink_slant = 0;
+    ink_slant = 0, ink_wide = 150;   /* a stretch, then a squash */
+    ink_words(110 * INK_F, 140 * INK_F, "410", 16 * INK_F, 0xffd890, 256);
+    ink_wide = 360;
+    ink_words_centre(220 * INK_F, 140 * INK_F, "410", 9 * INK_F, 0xfff6dc, 256);
+    ink_wide = 256;
 }
 
 /* the bands on n threads, each taking the next band, or in order (n 1) or in reverse (n -1) */

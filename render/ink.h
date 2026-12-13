@@ -70,11 +70,13 @@ void ink_stroke(int width, uint32_t rgb, int a);   /* round at the joins and end
    TrueType font): ASCII's printable letters, and in UTF-8 the six of
    INK_EXTRA; anything else is a space. (x, y) is where the baseline
    starts, size the capitals' height. ink_track spaces the letters wider
-   (sixteenths of a unit), ink_slant leans them (x per y, of 256), and
+   (sixteenths of a unit), ink_slant leans them (x per y, of 256),
+   ink_wide makes them wider or narrower than their height asks (of 256,
+   256 as drawn: a squash and a stretch), and
    with ink_halo_w each letter is edged in ink_halo, that wide round it,
    so that it reads on light and dark alike. */
 #define INK_EXTRA "\u00b7\u2014\u2013\u2019\u00d7\u2026"   /* the middle dot, the dashes, the apostrophe, the times, the ellipsis */
-extern int ink_track, ink_slant, ink_halo_w;
+extern int ink_track, ink_slant, ink_wide, ink_halo_w;
 extern uint32_t ink_halo;
 int  ink_words(int x, int y, const char *s, int size, uint32_t rgb, int a);   /* the x after */
 int  ink_words_w(const char *s, int size);

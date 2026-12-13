@@ -727,7 +727,7 @@ void ink_stroke(int width, uint32_t rgb, int a)
 
 #include "ink-font.h"
 
-int ink_track, ink_slant, ink_halo_w;
+int ink_track, ink_slant, ink_wide = 256, ink_halo_w;
 uint32_t ink_halo;
 
 /* the next letter of s, UTF-8, as the font's glyph: ASCII's from 0, INK_EXTRA's after; a space for any other */
@@ -751,6 +751,8 @@ static int next_glyph(const char **s)
     return 0;
 }
 
+static int wide_of(void) { return ink_wide < 16 ? 16 : ink_wide > 1024 ? 1024 : ink_wide; }   /* a sixteenth to four times */
+
 static int advance_of(int g) { return (uint8_t)ink_glyph[ink_glyph_at[g]] | (uint8_t)ink_glyph[ink_glyph_at[g] + 1] << 8; }
 
 int ink_words_w(const char *s, int size)
@@ -759,7 +761,7 @@ int ink_words_w(const char *s, int size)
     int n = 0;
     while (*s)
         w += advance_of(next_glyph(&s)), n++;
-    return (int)(w * INK_GRID * size / INK_CAP) + (n > 1 ? (n - 1) * ink_track : 0);
+    return (int)(w * INK_GRID * size * wide_of() / (INK_CAP * 256)) + (n > 1 ? (n - 1) * ink_track : 0);
 }
 
 /* a letter's lines, as edges from where the pen was */
@@ -771,13 +773,14 @@ static void edge_to(struct pen *p, int32_t x, int32_t y)
 }
 
 /* glyph g's outline at (ox, oy), Q8 pixels; k, font units to Q8 pixels,
-   Q16; slant, x per y of 256: its curves cut into lines, its edges into e */
-static int outline(int g, int32_t ox, int32_t oy, int32_t k, int32_t slant, int32_t (*e)[4], int max)
+   Q16; wide, x per x of 256; slant, x per y of 256: its curves cut into
+   lines, its edges into e */
+static int outline(int g, int32_t ox, int32_t oy, int32_t k, int32_t wide, int32_t slant, int32_t (*e)[4], int max)
 {
     const signed char *p = ink_glyph + ink_glyph_at[g] + 2;
     int nc = (uint8_t)*p++;
     struct pen pn = { 0, 0, edge_to, 0, max, e };
-#define FX(X, Y) (ox + (int32_t)(((i64)(X) * INK_GRID * 256 + (i64)(Y) * INK_GRID * slant) * k >> 24))
+#define FX(X, Y) (ox + (int32_t)(((i64)(X) * INK_GRID * wide + (i64)(Y) * INK_GRID * slant) * k >> 24))
 #define FY(Y) (oy - (int32_t)((i64)(Y) * INK_GRID * k >> 16))
     for (int c = 0; c < nc; c++) {
         int n = (uint8_t)*p++;
@@ -822,6 +825,7 @@ int ink_words(int x, int y, const char *s, int size, uint32_t rgb, int a)
     int after = x + ink_words_w(s, size);
     i64 k = (i64)fine(size) * 65536 / INK_CAP, em = k * 1000 >> 16, r = ink_halo_w > 0 ? fine(ink_halo_w) : 0;
     i64 gx = fine(x), base = fine(y), track = fine(ink_track);
+    int wide = wide_of();
 
     if (size <= 0 || a <= 0 || em > 1 << 18 || far_off(gx) || far_off(base))
         return after;
@@ -829,9 +833,9 @@ int ink_words(int x, int y, const char *s, int size, uint32_t rgb, int a)
         return after;                  /* above or below the frame */
     while (*s) {
         int g = next_glyph(&s), n;
-        i64 adv = (i64)advance_of(g) * INK_GRID * k >> 16;
+        i64 adv = (i64)advance_of(g) * INK_GRID * k * wide >> 24;
         if (g && gx + adv + em / 2 + r > 0 && gx - em / 2 - r < (i64)fr_w * 256) {
-            n = outline(g, (int32_t)gx, (int32_t)base, (int32_t)k, ink_slant, edges_buf, INK_PATH);
+            n = outline(g, (int32_t)gx, (int32_t)base, (int32_t)k, wide, ink_slant, edges_buf, INK_PATH);
             shape_job_of((const int32_t (*)[4])edges_buf, n, r ? EDGED : FILL, (int32_t)r, rgb, ink_halo, a);
         }
         gx += adv + track;
