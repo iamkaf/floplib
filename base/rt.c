@@ -12,20 +12,35 @@
 #define RT
 #endif
 
+/* On x86-64, the string instructions: a byte a cycle was the loops' pace,
+   and a frame's depth cleared at 1920 x 1080 is 8 MB; rep stosb and rep
+   movsb go many times faster on any processor since 2013 (ERMSB), in
+   fewer bytes than the loops. */
 RT void *memset(void *d, int c, size_t n)
 {
+#if defined(__x86_64__)
+    void *p = d;
+    __asm__ volatile("rep stosb" : "+D"(p), "+c"(n) : "a"(c) : "memory");
+#else
     unsigned char *p = d;
     while (n--)
         *p++ = (unsigned char)c;
+#endif
     return d;
 }
 
 RT void *memcpy(void *restrict d, const void *restrict s, size_t n)
 {
+#if defined(__x86_64__)
+    void *p = d;
+    const void *q = s;
+    __asm__ volatile("rep movsb" : "+D"(p), "+S"(q), "+c"(n) : : "memory");
+#else
     unsigned char *p = d;
     const unsigned char *q = s;
     while (n--)
         *p++ = *q++;
+#endif
     return d;
 }
 
