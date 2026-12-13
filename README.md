@@ -114,15 +114,16 @@ Then run it from your game's root:
 
 At run time, the core passes the bytes it gets in `flop_load` to `flop_data_load` (`base/data.c`) and finds each section by its tag. `pack/datafile.py` documents the format.
 
-floplib has three makers of its own, each one C file and C's library:
+floplib has four makers of its own, each one C file and C's library:
 
 | Maker | Makes | Build it |
 |---|---|---|
 | `pack/tunes.c` | TUNE, your music for `sound/synth.c`, from a text of instruments and pieces (`pack/tunes.py` says how it is written) | `cc -O2 floplib/pack/tunes.c -o tunes -lm` |
 | `pack/words.c` | WORD, your cast and their lines for `sound/talk.c`, with a table of the lines made by Yapper's phrase compiler, which needs flite and espeak-ng installed (`pack/words.py` says how they are written) | `cc -O2 floplib/pack/words.c floplib/yapper/yapper.c -o words -lm` |
 | `pack/sounds.c` | SNDS, your recordings for `sound/sfx.c`, from WAVs (16-bit, mono or stereo, at any rate from 4,000 to 96,000 Hz), each kept as 8-bit μ-law or 4-bit IMA ADPCM, with its class, level, priority and pitch spread (`pack/sounds.py` says how they are listed) | `cc -O2 floplib/pack/sounds.c -o sounds` |
+| `pack/models.c` | MODL, every model a game draws, as `render/model.h`'s blob: each `.glb` in a folder made into floplib's model format (`FORMAT.md`) by `tools/glb`, which it builds, the textures once in a shared atlas; it needs a POSIX shell, as a game's build does (`tests/test.py` holds it to `glb -t`'s bytes) | `cc -O2 floplib/pack/models.c -o models` |
 
-Run from your game's root, each reads its files where the Python says (`content/music/tunes.txt`, `content/words/cast.txt` and `lines.txt`, `content/sounds/sounds.txt`) or where `--tunes`, `--cast`, `--lines` and `--sounds` name them. Put the programs beside your sections file and list them there. MSVC builds them too (`cl /O2 floplib\pack\tunes.c /Fe:tunes.exe`).
+Run from your game's root, each reads its files where the Python says (`content/music/tunes.txt`, `content/words/cast.txt` and `lines.txt`, `content/sounds/sounds.txt`, and the models' `content/models/`) or where `--tunes`, `--cast`, `--lines`, `--sounds` and `--models` name them. Put the programs beside your sections file and list them there. MSVC builds them too (`cl /O2 floplib\pack\tunes.c /Fe:tunes.exe`).
 
 A Python packer, `pack/pack`, is the reference, for makers written as Python modules; `pack/image`, `linux/pack.py` and `windows/pack.py` are the references of the core's section and the executables. They compress with liblzma, so their bytes differ from `flop-pack`'s by a few per stream. Build `flop-pack` with `-DHEDDLE_LIBLZMA` and `-llzma` and it makes the Python's bytes exactly.
 

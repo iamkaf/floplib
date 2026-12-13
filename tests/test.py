@@ -16,7 +16,9 @@ of them imported again with one shared texture file (glb -t): each walks
 as before, and the file holds each texture once. A model made here, the
 skinned one with a clip more whose channels hold their nodes' rest values,
 imports with each of those left out, as the reference leaves them out, and
-the one channel off its rest kept. The clip player
+the one channel off its rest kept. The MODL maker (pack/models.c), built
+by gcc and by clang, makes render/model.h's blob of a game's models, each
+as glb -t makes it. The clip player
 (model/clip.c, by tests/clip.c) loops, holds, ends and fades as clip.h
 says, the same from gcc and clang. model/flm.c and model/clip.c build freestanding for Linux and
 Windows with nothing undefined. Last, what each model costs: its .glb,
@@ -279,6 +281,52 @@ def check_shared(walked):
     print(f"  shared: {len(every)} textures once in {len(data)} bytes, beside {models} of models; {alone} alone")
 
 
+def check_maker():
+    """pack/models.c, the MODL maker, built by gcc and by clang and run as a game's packer runs it, in a game of three
+    models: the section is render/model.h's blob, the atlas first, then each model by name, each the bytes glb -t
+    makes, alike from both"""
+    game = os.path.join(OUT, "maker")
+    shutil.rmtree(game, ignore_errors=True)
+    os.makedirs(os.path.join(game, "content", "models"))
+    picks = {"wheel": "kit-wheel", "body": "kit-body", "aerial": "skinned"}
+    for name, src in picks.items():
+        shutil.copy(os.path.join(ROOT, "tests", "models", src + ".glb"), os.path.join(game, "content", "models", name + ".glb"))
+    lib = os.path.join(game, "atlas.flm")
+    want = {}
+    for name in sorted(picks):         # as the maker imports them: by name, into one shared file
+        run(f"{OUT}/glb-gcc", "-q", "-p", "12", "-t", lib, os.path.join(game, "content", "models", name + ".glb"),
+            os.path.join(game, name + ".flm"))
+        want[name] = open(os.path.join(game, name + ".flm"), "rb").read()
+    want["atlas"] = open(lib, "rb").read()
+    made = {}
+    for cc in ("gcc", "clang"):
+        exe = os.path.join(OUT, f"models-{cc}")
+        run(cc, "-O2", "-Wall", "-Wextra", "-Werror", "-o", exe, os.path.join(ROOT, "pack", "models.c"))
+        made[cc] = run(exe, cwd=game).stdout
+    if made["gcc"] != made["clang"]:
+        fail("pack/models.c: gcc's and clang's sections differ")
+    out = made["gcc"]
+    head, body = out.split(b"\n", 1)
+    tag, size = head.split()
+    n, at, files = int.from_bytes(body[:4], "little"), 4, []
+    for _ in range(n):
+        size_k = int.from_bytes(body[at:at + 4], "little")
+        end = body.index(b"\0", at + 4)
+        files.append((body[at + 4:end].decode(), size_k))
+        at = end + 1
+    names = [f for f, _ in files]
+    if tag != b"MODL" or int(size) != len(body) or names != ["atlas", "aerial", "body", "wheel"]:
+        fail(f"pack/models.c: a section {tag} of {size} bytes holding {names}")
+        return
+    for name, size_k in files:
+        if body[at:at + size_k] != want[name]:
+            fail(f"pack/models.c: {name} is not the bytes glb -t makes")
+        at += size_k
+    if at != len(body):
+        fail("pack/models.c: bytes after the last model")
+    print(f"  pack/models.c: MODL of {len(body)} bytes, {', '.join(names)}, as glb -t makes them")
+
+
 def main():
     winexe = build()
     print(f"models: {', '.join(MODELS)}" + ("" if winexe else " (no Windows' clang run)"))
@@ -289,6 +337,7 @@ def main():
     if not held or " channels 1 " not in held[0]:
         fail(f"rested: the clip of held channels is {held}, not one channel kept")
     check_shared(walked)
+    check_maker()
     if fails:
         print(f"{len(fails)} failed")
         sys.exit(1)
