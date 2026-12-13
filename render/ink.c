@@ -86,16 +86,24 @@ void ink_box(int x0, int y0, int x1, int y1, uint32_t rgb, int a)
    (bx, by) covers, of 256. */
 static inline int32_t stroke(int32_t ax, int32_t ay, int32_t bx, int32_t by, int32_t r, int32_t cx, int32_t cy)
 {
-    i64 dx = bx - ax, dy = by - ay, qx = cx - ax, qy = cy - ay, ll = dx * dx + dy * dy, t = 0;
+    i64 dx = bx - ax, dy = by - ay, qx = cx - ax, qy = cy - ay, ll = dx * dx + dy * dy, t = 0, R = r + 128, d2;
     int32_t d, c;
 
     if (ll) {
+        i64 cr = qx * dy - qy * dx;    /* the distance to the stroke's line, times its length: past R, nothing */
+        if ((unsigned __int128)((__int128)cr * cr) >= (unsigned __int128)((__int128)R * R * ll))
+            return 0;
         t = (qx * dx + qy * dy) * 65536 / ll;
         t = t < 0 ? 0 : t > 65536 ? 65536 : t;
     }
     qx -= dx * t >> 16;
     qy -= dy * t >> 16;
-    d = (int32_t)fx_sqrt((uint64_t)(qx * qx + qy * qy));
+    d2 = qx * qx + qy * qy;
+    if (d2 >= R * R)
+        return 0;
+    if (r >= 128 && d2 <= (r - 128) * (i64)(r - 128))
+        return 256;                    /* wholly inside: no root needed */
+    d = (int32_t)fx_sqrt((uint64_t)d2);
     c = r + 128 - d;
     c = c > 2 * r ? 2 * r : c;         /* a stroke thinner than a pixel covers only its width */
     return clampi(c, 0, 256);
