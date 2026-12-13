@@ -7,8 +7,12 @@
    The screen: the window opens on the monitor the pointer is on, as a
    borderless window over all of it, or framed at the size the settings ask
    for (floplib.h's flop_want), centred on its work area; Alt+Enter and F11
-   switch. The picture is centred at the largest whole scale the window
-   holds, on the class's black.
+   switch. The picture fills the window as far as its shape lets it,
+   centred on the class's black: at a whole scale, stretched straight;
+   between two, first to the whole scale above, pixel for pixel, into a
+   bitmap of that size, then down to the window's by GDI's halftone, which
+   averages, so that each picture pixel stays a sharp square and only the
+   seams between them are blended.
 
    The mouse: where the core turns the view by it, the pointer is clipped to
    the window and hidden, and raw input gives its motion: fullscreen at
@@ -85,6 +89,12 @@ API HANDLE   CreateIcon(HANDLE, int, int, uint8_t, uint8_t, const void *, const 
 API HANDLE   CreateIconIndirect(const ICONINFO *);
 API int      DestroyCursor(HANDLE);
 API HANDLE   CreateBitmap(int, int, UINT, UINT, const void *);
+API HANDLE   CreateCompatibleBitmap(HANDLE, int, int);
+API HANDLE   CreateCompatibleDC(HANDLE);
+API HANDLE   SelectObject(HANDLE, HANDLE);
+API int      SetBrushOrgEx(HANDLE, int, int, POINT *);
+API int      SetStretchBltMode(HANDLE, int);
+API int      StretchBlt(HANDLE, int, int, int, int, HANDLE, int, int, int, int, uint32_t);
 API int      DeleteObject(HANDLE);
 API int      EndPaint(HANDLE, const PAINTSTRUCT *);
 API int      SetCursorPos(int, int);
@@ -146,8 +156,9 @@ static uint8_t  tapped[32];    /* the same, pressed since the last tick: a tap
 static uint32_t button, btapped; /* FLOP_MOUSE_LEFT, _RIGHT and _MIDDLE: down; pressed since the last tick */
 static int      captured;
 static HANDLE   win, dc;      /* the window and its device context */
-static int      scale = 1;     /* window pixels per picture pixel */
+static int      scale = 1;     /* the whole scale, 1 to 8, at or above the picture's in the window */
 static int      ox, oy;        /* where the picture starts in the window */
+static int      pw = FLOP_W, ph = FLOP_H, two;   /* its size there; 1 between whole scales */
 static int      front = 1, mini; /* active, and minimized: the game runs while front and not mini */
 static int      arm;           /* a click in the window asks for the mouse */
 static int      wheel;         /* the wheel turned and not yet told, in 120ths of a notch, above 0 away */
@@ -679,6 +690,34 @@ static void lost(void)
     arm = wheel = 0;
 }
 
+/* The picture into the window's device context at its place: straight at
+   a whole scale; between two, through the bitmap at the whole scale above
+   (made again when that changes), then halftoned down. Without the
+   bitmap, straight. */
+static void paint(HANDLE to)
+{
+    static const BITMAPINFOHEADER bmi = { sizeof bmi, FLOP_W, -FLOP_H, 1, 32, 0, 0, 0, 0, 0, 0 };
+    static HANDLE mid, middc;
+    static int mids;
+    int w = FLOP_W * scale, h = FLOP_H * scale;
+    if (two && mids != scale) {
+        HANDLE b = middc || (middc = CreateCompatibleDC(to)) ? CreateCompatibleBitmap(to, w, h) : 0;
+        if (b) {
+            SelectObject(middc, b);
+            if (mid) DeleteObject(mid);
+            mid = b, mids = scale;
+        }
+    }
+    if (!two || mids != scale) {
+        StretchDIBits(to, ox, oy, pw, ph, 0, 0, FLOP_W, FLOP_H, pixels, &bmi, 0, 0x00CC0020);   /* DIB_RGB_COLORS, SRCCOPY */
+        return;
+    }
+    StretchDIBits(middc, 0, 0, w, h, 0, 0, FLOP_W, FLOP_H, pixels, &bmi, 0, 0x00CC0020);
+    SetStretchBltMode(to, 4);                       /* HALFTONE, which wants the brush origin set after */
+    SetBrushOrgEx(to, 0, 0, 0);
+    StretchBlt(to, ox, oy, pw, ph, middc, 0, 0, w, h, 0x00CC0020);
+}
+
 static LRESULT proc(HANDLE h, UINT m, WPARAM w, LPARAM l)
 {
     switch (m) {
@@ -699,21 +738,23 @@ static LRESULT proc(HANDLE h, UINT m, WPARAM w, LPARAM l)
         mini = w == 1;                              /* SIZE_MINIMIZED */
         if (!mini) {
             int cw = (int)(l & 0xffff), ch = (int)(l >> 16 & 0xffff);
-            scale = cw / FLOP_W < ch / FLOP_H ? cw / FLOP_W : ch / FLOP_H;
-            scale = scale < 1 ? 1 : scale;
-            ox = (cw - FLOP_W * scale) / 2;
-            oy = (ch - FLOP_H * scale) / 2;
+            if (cw * FLOP_H <= ch * FLOP_W) pw = cw, ph = cw * FLOP_H / FLOP_W;
+            else ph = ch, pw = ch * FLOP_W / FLOP_H;
+            if (pw < FLOP_W || ph < FLOP_H) pw = FLOP_W, ph = FLOP_H;   /* smaller: cropped, at 1x */
+            scale = (pw + FLOP_W - 1) / FLOP_W;
+            scale = scale > 8 ? 8 : scale;
+            two = pw != FLOP_W * scale || ph != FLOP_H * scale;
+            ox = (cw - pw) / 2;
+            oy = (ch - ph) / 2;
         }
         break;
     case 0x007E:                                    /* WM_DISPLAYCHANGE */
         display_changed = 1;
         return 0;
     case 0x000F: {                                  /* WM_PAINT: the last picture again */
-        static const BITMAPINFOHEADER bmi = { sizeof bmi, FLOP_W, -FLOP_H, 1, 32, 0, 0, 0, 0, 0, 0 };
         PAINTSTRUCT ps;
         HANDLE pd = BeginPaint(h, &ps);
-        StretchDIBits(pd, ox, oy, FLOP_W * scale, FLOP_H * scale, 0, 0, FLOP_W, FLOP_H,
-                      pixels, &bmi, 0, 0x00CC0020);
+        paint(pd);
         EndPaint(h, &ps);
         return 0;
     }
@@ -890,15 +931,12 @@ static void data_open(void)
 /* The picture as it stands, now. */
 static void show(void)
 {
-    static const BITMAPINFOHEADER bmi = { sizeof bmi, FLOP_W, -FLOP_H, 1, 32, 0, 0, 0, 0, 0, 0 };
     if (!dc) dc = GetDC(win);
-    if (dc) StretchDIBits(dc, ox, oy, FLOP_W * scale, FLOP_H * scale, 0, 0, FLOP_W, FLOP_H,
-                          pixels, &bmi, 0, 0x00CC0020);   /* DIB_RGB_COLORS, SRCCOPY */
+    if (dc) paint(dc);
 }
 
 void start(void)
 {
-    static const BITMAPINFOHEADER bmi = { sizeof bmi, FLOP_W, -FLOP_H, 1, 32, 0, 0, 0, 0, 0, 0 };
     HANDLE wo;
     int64_t freq, t0, now, due;
     uint64_t tick = 0;
@@ -1087,8 +1125,8 @@ void start(void)
             inside = known && GetClientRect(win, &cr) && pt.x >= 0 && pt.y >= 0 && pt.x < cr.right && pt.y < cr.bottom;
             if (!captured && want & FLOP_WANT_POINTER) {
                 in.mouse |= FLOP_MOUSE_AT | (arrow ? FLOP_MOUSE_SHOWN : 0);
-                in.x = pt.x < ox ? 0 : (pt.x - ox) / scale;
-                in.y = pt.y < oy ? 0 : (pt.y - oy) / scale;
+                in.x = pt.x < ox ? 0 : (pt.x - ox) * FLOP_W / pw;
+                in.y = pt.y < oy ? 0 : (pt.y - oy) * FLOP_H / ph;
                 in.x = !inside ? -1 : in.x >= FLOP_W ? FLOP_W - 1 : in.x;
                 in.y = in.y >= FLOP_H ? FLOP_H - 1 : in.y;
             }
@@ -1144,9 +1182,7 @@ void start(void)
             if (inside)
                 SetCursor(arrow);
         }
-        if (!dc) dc = GetDC(win);
-        if (dc) StretchDIBits(dc, ox, oy, FLOP_W * scale, FLOP_H * scale, 0, 0, FLOP_W, FLOP_H,
-                      pixels, &bmi, 0, 0x00CC0020); /* DIB_RGB_COLORS, SRCCOPY */
+        show();
         tick++;
     }
 }

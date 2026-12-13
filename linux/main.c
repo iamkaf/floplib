@@ -4,9 +4,16 @@
    DualSense's haptics over USB (hap.c).
 
    The window: the core's picture goes up as one PutImage into a pixmap of
-   its size; RENDER scales it to the window with a nearest-neighbour transform,
-   so a frame costs 900 KB on the socket whatever the window size. A request
-   that long needs BIG-REQUESTS.
+   its size; RENDER scales it to the window, so a frame costs 900 KB on the
+   socket whatever the window size. A request that long needs BIG-REQUESTS.
+   The picture fills the window as far as its shape lets it: at a whole
+   scale, by a nearest-neighbour transform; between two, first to the whole
+   scale above by nearest neighbour, into a pixmap of that size, then down
+   to the window's by a bilinear one, so that every picture pixel stays a
+   sharp square and only the seams between them are blended, less than a
+   window pixel wide. The margins
+   around it are filled black whenever the window changes size or shows
+   again: under Xwayland its own background is not painted for us.
 
    The screen: the window opens on the monitor the pointer is on
    (XINERAMA), fullscreen as the window manager does it (_NET_WM_STATE),
@@ -275,6 +282,7 @@ static u16 window_seq, frame_seq;
 static u16 seq;                   /* sequence number of the last request sent */
 static u8 rb[1 << 16];            /* replies during setup, events after */
 static u32 root, visual, wid, pix, gc, pic, wpic, render, xfixes, blank, state, full, closer;
+static u32 depth, fmt;            /* the root's depth, and RENDER's format for it */
 static u32 argb;                  /* RENDER's 32-bit format with alpha, for the arrow; 0 if none */
 
 /* ImageText8 uses the window GC to show the last failure even after a quit
@@ -342,39 +350,94 @@ static u32 atom(const char *name, int len)
     return *(u32 *)(named(16, name, len) + 8);
 }
 
-/* The frame: PutImage header, in BIG-REQUESTS form, the pixels, then a
-   RENDER Composite. */
+/* The frame: PutImage header, in BIG-REQUESTS form, the pixels, then one
+   RENDER Composite at a whole scale, or two between them (resize). */
 static struct {
     u32 put[7];
     u32 px[FLOP_W * FLOP_H];
-    u32 comp[9];
+    u32 comp[18];
 } fr;
 
 /* Picture state, set by the window size. */
-static u32 scale, cx, cy;
+static u32 scale, cx, cy;         /* scale: the whole one, 1 to 8, the picture is drawn at first */
+static u32 pw, ph, winw, winh;    /* the picture's size in the window, and the window's */
+static u32 two;                   /* 1 between whole scales: the second, bilinear, Composite */
+static u32 mids;                  /* the whole scale the pixmap between them is made for; 0, none */
 static int ox, oy;                /* negative when the window is smaller */
 static int mx, my;                /* the monitor the window opened on */
 static int rpx, rpy;              /* the pointer on it at the start */
 static u32 mw, mh;
 static int redraw;                /* the window needs the picture again */
+static int edge;                  /* and its margins black again */
+static u32 margins[13];           /* RENDER FillRectangles: the four margins, black */
 
+/* The picture as large as the window holds with its shape kept (never
+   below its own size: a smaller window shows it cropped, at 1x), the
+   requests that draw it there, and the margins round it. */
 static void resize(u32 w, u32 h)
 {
-    u32 s = w / FLOP_W < h / FLOP_H ? w / FLOP_W : h / FLOP_H;
-    if (s < 1) s = 1;
-    if (s > 8) s = 8;             /* the affine transform stays exact to 8x */
+    if (w == winw && h == winh) return;   /* moved, not resized */
+    winw = w, winh = h;
+    if ((u64)w * FLOP_H <= (u64)h * FLOP_W) pw = w, ph = w * FLOP_H / FLOP_W;
+    else ph = h, pw = h * FLOP_W / FLOP_H;
+    if (pw < FLOP_W || ph < FLOP_H) pw = FLOP_W, ph = FLOP_H;
+    u32 s = (pw + FLOP_W - 1) / FLOP_W;
+    if (s > 8) s = 8;             /* the nearest-neighbour transform stays exact to 8x */
     scale = s;
-    ox = ((int)w - FLOP_W * (int)s) / 2;
-    oy = ((int)h - FLOP_H * (int)s) / 2;
+    two = pw != FLOP_W * s || ph != FLOP_H * s;
+    ox = ((int)w - (int)pw) / 2;
+    oy = ((int)h - (int)ph) / 2;
     cx = w / 2;
     cy = h / 2;
-    u32 k = (65536 + s / 2) / s;
+    u32 k = (65536 + s / 2) / s, mid = blank + 14, midpic = blank + 15;
     u32 t[11] = { render | 28 << 8 | 11 << 16, pic, k, 0, 0, 0, k, 0, 0, 0, 65536 };
-    xsend(t, sizeof t);
-    fr.comp[0] = render | 8 << 8 | 9 << 16;
-    fr.comp[7] = (u16)ox | (u32)oy << 16;
-    fr.comp[8] = FLOP_W * s | FLOP_H * s << 16;
-    redraw = 1;
+    xsend(t, sizeof t);           /* SetPictureTransform: the picture to the whole scale */
+    if (two && s != mids) {       /* the pixmap between, at the whole scale: made again */
+        if (mids) {
+            u32 f1[2] = { render | 7 << 8 | 2 << 16, midpic }, f2[2] = { 54 | 2 << 16, mid };
+            xsend(f1, sizeof f1); /* FreePicture, FreePixmap */
+            xsend(f2, sizeof f2);
+        }
+        mids = s;
+        u32 cp[4] = { 53 | depth << 8 | 4 << 16, mid, root, FLOP_W * s | FLOP_H * s << 16 };
+        xsend(cp, sizeof cp);     /* CreatePixmap */
+        u32 c1[6] = { render | 4 << 8 | 6 << 16, midpic, mid, fmt, 1, 3 };
+        xsend(c1, sizeof c1);     /* CreatePicture, its edge repeated (CPRepeat, RepeatPad) */
+        u32 sf[5] = { render | 30 << 8 | 5 << 16, midpic, 8, 0, 0 };
+        __builtin_memcpy(sf + 3, "bilinear", 8);
+        xsend(sf, sizeof sf);     /* SetPictureFilter */
+    }
+    if (two) {                    /* and from it to the window's size: SetPictureTransform */
+        u32 b[11] = { render | 28 << 8 | 11 << 16, midpic, (u32)(((u64)FLOP_W * s << 16) / pw), 0, 0,
+                      0, (u32)(((u64)FLOP_H * s << 16) / ph), 0, 0, 0, 65536 };
+        xsend(b, sizeof b);
+    }
+    /* Composite, PictOpOver of an opaque picture: to the window, or to the
+       pixmap between and then from it to the window. */
+    u32 at = (u16)ox | (u32)oy << 16;
+    u32 c[18] = { render | 8 << 8 | 9 << 16, 3, pic, 0, two ? midpic : wpic, 0, 0, two ? 0 : at,
+                  FLOP_W * s | FLOP_H * s << 16,
+                  render | 8 << 8 | 9 << 16, 3, midpic, 0, wpic, 0, 0, at, pw | ph << 16 };
+    __builtin_memcpy(fr.comp, c, sizeof c);
+    /* The margins, PictOpSrc, opaque black: above, below, left and right. */
+    int r = ox + (int)pw, b = oy + (int)ph;
+    u32 m[13] = { render | 26 << 8 | 13 << 16, 1, wpic, 0, 0xffffu << 16,
+                  0, w | (u32)(oy > 0 ? oy : 0) << 16,
+                  (u32)(b > 0 ? b : 0) << 16, w | (u32)(b < (int)h ? (int)h - b : 0) << 16,
+                  (u32)(oy > 0 ? oy : 0) << 16, (u32)(ox > 0 ? ox : 0) | ph << 16,
+                  (u32)(r > 0 ? r : 0) | (u32)(oy > 0 ? oy : 0) << 16,
+                  (u32)(r < (int)w ? (int)w - r : 0) | ph << 16 };
+    __builtin_memcpy(margins, m, sizeof m);
+    redraw = edge = 1;
+}
+
+/* The window drawn again from the picture already up: the margins if
+   they need it, then the Composites. */
+static void again(void)
+{
+    if (edge) edge = 0, xsend(margins, sizeof margins);
+    seq += two;
+    xsend(fr.comp, two ? 72 : 36);
 }
 
 /* The core's arrow as the window's cursor (flop_pointer), at the picture's
@@ -574,7 +637,7 @@ static int xhave;
    under a still pointer is not taken for the mouse moving. */
 static void seen_xy(int x, int y)
 {
-    ax = (x - ox) / (int)scale, ay = (y - oy) / (int)scale;
+    ax = (x - ox) * FLOP_W / (int)pw, ay = (y - oy) * FLOP_H / (int)ph;
     ax = x < ox ? 0 : ax >= FLOP_W ? FLOP_W - 1 : ax;  /* on the border: its nearest pixel */
     ay = y < oy ? 0 : ay >= FLOP_H ? FLOP_H - 1 : ay;
     seen = 1;
@@ -657,7 +720,7 @@ static void events(void)
             ungrab();
             break;
         case 12:                  /* Expose */
-            redraw = 1;
+            redraw = edge = 1;
             break;
         case 33:                  /* ClientMessage: the window closed (WM_DELETE_WINDOW), so the game quits
                                      as from its menu, saving; a window manager that cannot ask kills us */
@@ -874,11 +937,12 @@ static int more(void)
     return 1;
 }
 
-/* The picture as it stands, now. */
+/* The picture as it stands, now: PutImage and the Composites in one write. */
 static void show(void)
 {
-    seq++;                        /* two requests in one write */
-    xsend(&fr, sizeof fr);
+    if (edge) edge = 0, xsend(margins, sizeof margins);
+    seq += 1 + two;
+    xsend(&fr, sizeof fr - (two ? 0 : 36));
     redraw = 0;
 }
 
@@ -1182,7 +1246,8 @@ static void run(void)
     root = *(u32 *)s;
     u32 sw = *(u16 *)(s + 20), sh = *(u16 *)(s + 22);
     visual = *(u32 *)(s + 32);
-    u32 depth = s[38], bpp = 0;
+    u32 bpp = 0;
+    depth = s[38];
     /* The pixels go up as 0x00RRGGBB in little-endian 32-bit words: refuse
        a root of any other depth, size or byte order. */
     for (; f < s; f += 8)
@@ -1191,7 +1256,8 @@ static void run(void)
     wid = base + 1, pix = base + 2, gc = base + 3, pic = base + 4, wpic = base + 5;
     blank = base + 6;             /* the blank cursor, and its pixmap and GC at +7 and +8; the
                                      arrow's two cursors at +9 and +10, its pixmap, GC and picture
-                                     at +11 to +13 */
+                                     at +11 to +13; the pixmap between whole scales and its
+                                     picture at +14 and +15 (resize) */
     mw = sw, mh = sh;
     /* The keyboard's layout, for what is typed: GetKeyboardMapping, from
        the setup's lowest keycode to its highest. */
@@ -1212,7 +1278,7 @@ static void run(void)
             argb = *(u32 *)a;
     }
     u8 *p = rb + 32 + *(u32 *)(rb + 8) * 28;
-    u32 fmt = 0, nd = *(u32 *)p;
+    u32 nd = *(u32 *)p;
     p += 8;
     while (nd--) {
         u32 nv = *(u16 *)(p + 2);
@@ -1335,9 +1401,6 @@ static void run(void)
     fr.put[3] = gc;
     fr.put[4] = FLOP_W | FLOP_H << 16;
     fr.put[6] = depth << 8;
-    fr.comp[1] = 3;               /* PictOpSrc */
-    fr.comp[2] = pic;
-    fr.comp[4] = wpic;
 
     show();
     data();
@@ -1393,7 +1456,7 @@ static void run(void)
             ungrab();
             if (redraw) {
                 redraw = 0;
-                xsend(fr.comp, sizeof fr.comp);
+                again();
             }
             if (!waited) __builtin_memset(au.s, 0, sizeof au.s);
             waited = 1;
@@ -1450,9 +1513,7 @@ static void run(void)
         if (t1 - second >= 1000000000) fps = frames, frames = 0, second = t1;
 #endif
 
-        redraw = 0;
-        seq++;                    /* two requests in one write */
-        xsend(&fr, sizeof fr);
+        show();
         if (chan != ~0u) psend(&au, 20 + sizeof au.s + sizeof au.q);
         if (done) quit(0);
 

@@ -1,6 +1,12 @@
 LIBRARY gdi32.dll
 EXPORTS
 CreateBitmap
+CreateCompatibleBitmap
+CreateCompatibleDC
 DeleteObject
 GetStockObject
+SelectObject
+SetBrushOrgEx
+SetStretchBltMode
+StretchBlt
 StretchDIBits
