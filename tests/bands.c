@@ -1,0 +1,208 @@
+/* bands.c: a sized picture (frame.h's bands), held to what the bands
+   promise: the test kit's body and car, with their images filtered, a
+   floor of chequers under them, the body's shadow cast on it, the sky,
+   and ink over it all (ink.h), drawn at three sizes, one of them odd
+   both ways; at each, the bands done in order, in reverse, on 3 threads
+   and on 8, and in order again, give the same picture, pixel for pixel;
+   every pixel is written; no job is dropped; and it prints a hash of the
+   pictures, which the same test built by gcc and by clang must print
+   alike.
+
+     cc -O2 -pthread -DGAME_MAX_W=1280 -DGAME_MAX_H=800 -include example/manifest.h \
+        -DRD_GROUND\(x,z\)=... -I tests -I . -o bands tests/bands.c render/cast.c \
+        render/draw.c render/frame.c render/view.c render/tex.c render/sky.c \
+        render/ink.c render/text.c base/fix.c model/flm.c -lm
+     bands ATLAS.flm BODY.flm WHEEL.flm CAR.flm      (tests/bands)
+
+   It prints what fails, and "bands: all held" with the hash. */
+
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "floplib.h"
+#include "render/draw.h"
+#include "render/frame.h"
+#include "render/cast.h"
+#include "render/ink.h"
+#include "render/scene.h"
+#include "picture.h"
+#include "render/place.h"
+#include "kit.h"
+#include "../render/model.c"
+
+struct rd_place pl;
+const struct rd_place *place = &pl;
+int32_t wd_height(int32_t x, int32_t z) { (void)x, (void)z; return -FX_M; }
+int sh_on, sh_off;
+void sh_dir(int32_t d[3]) { d[0] = 5000, d[1] = 14000, d[2] = -6000; }
+void sh_dark(uint32_t *g) { *g = (*g & ~0xff00u) | (*g >> 9 & 0x7f) << 8; }   /* the level halved */
+void sh_decal_now(const struct view *v, const int32_t (*w)[3], int n) { (void)v, (void)w, (void)n; }
+
+static uint32_t want[FR_MAX_W * FR_MAX_H + 1], got[FR_MAX_W * FR_MAX_H + 1];   /* and one past, to see it is left alone */
+static int fails;
+
+static void fail(const char *what, int w, int h)
+{
+    fails++;
+    printf("FAIL %s, at %d x %d\n", what, w, h);
+}
+
+/* the floor's image: 8 x 8 chequers of two greys */
+static const uint8_t chequer[64] = {
+    0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0,
+    0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0,
+};
+static uint32_t greys[2] = { 0xff4a4038u, 0xffc8b8a0u };
+static struct dr_img floor_img = { chequer, greys, 3, 3, 0, 0, 0 };
+
+static struct dv corner(const struct view *v, int32_t x, int32_t y, int32_t z, int32_t u, int32_t w)
+{
+    struct dv d;
+    d.c = vw_cam(v, x, y, z);
+    d.l = 200, d.f = 0, d.u = u, d.v = w;
+    return d;
+}
+
+/* the frame, w by h, kept as jobs */
+static void draw(int w, int h)
+{
+    struct view vw;
+    int32_t b[3][3] = { { 0, 0, -16384 }, { 0, 16384, 0 }, { 16384, 0, 0 } };   /* turned a quarter */
+    struct dv d[4];
+
+    fr_size(w, h);
+    vw_set(&vw, 0, 0, 0, 0, 0x0200);
+    fr_clear();
+    dr_begin();
+    sh_on = 1;
+    dr_img = &floor_img;
+    d[0] = corner(&vw, -4 * FX_M, -FX_M, 12 * FX_M, 0, 0);
+    d[1] = corner(&vw, 4 * FX_M, -FX_M, 12 * FX_M, 16 << 16, 0);
+    d[2] = corner(&vw, 4 * FX_M, -FX_M, 2 * FX_M, 16 << 16, 20 << 16);
+    d[3] = corner(&vw, -4 * FX_M, -FX_M, 2 * FX_M, 0, 20 << 16);
+    dr_poly(d, 4, RP_STONE, 0);
+    dr_img = 0;
+    md_draw(md_find("body"), &vw, -FX_M, -FX_M / 2, 5 * FX_M, (const int32_t (*)[3])b, 16, 0);
+    md_draw(md_find("car"), &vw, 2 * FX_M, -FX_M, 9 * FX_M, (const int32_t (*)[3])b, 16, 0);
+    if (cs_begin(-FX_M, -FX_M, 5 * FX_M, FX_M / 2, FX_M, 2 * FX_M * VW_F / (5 * FX_M))) {
+        md_cast(md_find("body"), -FX_M, -FX_M / 2, 5 * FX_M, (const int32_t (*)[3])b, 16, 0);
+        cs_end(&vw);
+    }
+    sky_draw(&vw);
+    fr_finish(0);
+    ink_begin();
+    ink_edges(60, 0x400000, 120);
+    ink_box(16, 16, 200, 44, 0x101018, 160);
+    ink_line(ink_w / 2 - 10, ink_h / 2, ink_w / 2 + 10, ink_h / 2, 2, 0xffffff, 256);
+    ink_line(ink_w / 2 - 7, ink_h / 2 - 7, ink_w / 2 + 7, ink_h / 2 + 7, 1, 0xffd890, 200);
+    ink_dot(ink_w - 30, 30, 9, 0xda8549, 256);
+    ink_text(22, 22, "BANDS: 0123 ?!", 2, 0xfff6dc);
+    ink_right(ink_w - 8, ink_h - 20, "WXYZ", 1, 0xffffff);
+}
+
+/* the bands on n threads, each taking the next band, or in order (n 1) or in reverse (n -1) */
+static int nbands;
+static atomic_int next;
+static uint32_t *to;
+
+static void *worker(void *stage)
+{
+    int b;
+    while ((b = atomic_fetch_add(&next, 1)) < nbands)
+        fr_band(to, b, (int)(intptr_t)stage);
+    return 0;
+}
+
+static void bands(uint32_t *px, int h, int n)
+{
+    pthread_t t[8];
+    nbands = (h + FR_BAND - 1) / FR_BAND;
+    for (int s = 0; s < FLOP_STAGES; s++) {
+        if (n == 1)
+            for (int b = 0; b < nbands; b++)
+                fr_band(px, b, s);
+        else if (n == -1)
+            for (int b = nbands - 1; b >= 0; b--)
+                fr_band(px, b, s);
+        else {
+            to = px, atomic_store(&next, 0);
+            for (int k = 0; k < n; k++)
+                pthread_create(&t[k], 0, worker, (void *)(intptr_t)s);
+            for (int k = 0; k < n; k++)
+                pthread_join(t[k], 0);
+        }
+    }
+}
+
+int main(int argc, char **argv)
+{
+    static const int sizes[][2] = { { 640, 360 }, { 1001, 707 }, { 1280, 800 } };
+    static const int ways[] = { -1, 3, 8, 1 };
+
+    if (argc != 5) {
+        fprintf(stderr, "usage: bands ATLAS.flm BODY.flm WHEEL.flm CAR.flm\n");
+        return 2;
+    }
+    for (int k = 0; k < FR_RAMPS; k++)
+        pl.look.ramp[k].n = 4, pl.look.ramp[k].e[0] = 1, pl.look.ramp[k].e[1] = 2, pl.look.ramp[k].e[2] = 4,
+        pl.look.ramp[k].e[3] = 6;
+    for (int k = 0; k < 16; k++)
+        pl.look.pal[k] = (uint32_t)(k * 15) << 16 | (uint32_t)(k * 13) << 8 | (uint32_t)(k * 11);
+    pl.look.flat = 1, pl.look.haze = 0xd0c0b0, pl.look.hazemax = 28;
+    pl.far = 150 * FX_M, pl.haze = 120 * FX_M;
+    pl.sun_yaw = 0x6b00, pl.sun_up = 0x1b00, pl.shade = 128;
+    pl.sky = (struct sky){ .top = 110, .low = 255, .climb = 0x3700 };
+    fr_look(&pl.look);
+    if (md_load(blob, make(argv + 1)) || md_n != 3)
+        fail("the kit did not load", 0, 0);
+    md_cast_sun = 1;
+    md_mipmap(3);
+    dr_img_aniso = 4;
+
+    for (unsigned i = 0; i < sizeof sizes / sizeof *sizes; i++) {
+        int w = sizes[i][0], h = sizes[i][1], n = w * h, unwritten = 0, differ = 0, covered = 0;
+        draw(w, h);
+        memset(want, 0xff, sizeof want);
+        bands(want, h, 1);
+        for (int k = 0; k < n; k++)
+            unwritten += want[k] >> 24 != 0;
+        for (int k = 0; k < n; k++)
+            covered += fr_z[k] != 0;
+        if (unwritten)
+            fail("pixels not written", w, h);
+        if (covered < n / 8)
+            fail("little drawn", w, h);
+        if (want[n] != 0xffffffffu)
+            fail("a pixel written past the picture", w, h);
+        for (unsigned j = 0; j < sizeof ways / sizeof *ways; j++) {
+            memset(got, 0xff, sizeof got);
+            bands(got, h, ways[j]);
+            differ = memcmp(got, want, (size_t)n * 4) != 0;
+            if (differ)
+                printf("FAIL the bands done %s give another picture, at %d x %d\n",
+                       ways[j] == -1 ? "in reverse" : ways[j] == 1 ? "again" : ways[j] == 3 ? "on 3 threads" : "on 8 threads",
+                       w, h),
+                    fails++;
+        }
+        /* drawn again from the start: the same frame */
+        draw(w, h);
+        memset(got, 0xff, sizeof got);
+        bands(got, h, 8);
+        if (memcmp(got, want, (size_t)n * 4))
+            fail("the frame drawn again gives another picture", w, h);
+        uint32_t hs = FLOP_FNV;
+        for (int k = 0; k < n; k++)
+            hs = flop_fnv(hs, want[k], 4);
+        pictures = flop_fnv(pictures, hs, 4);
+        printf("%d x %d: %08x, %d of %d pixels drawn\n", w, h, hs, covered, n);
+    }
+    if (fr_dropped)
+        fail("jobs dropped", 0, 0);
+    if (fails)
+        printf("bands: %d failed, hash %08x\n", fails, pictures);
+    else
+        printf("bands: all held, hash %08x\n", pictures);
+    return fails != 0;
+}

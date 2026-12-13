@@ -18,7 +18,8 @@ whether it plays as it was played; and the marks made in sessions
 SESSION is a session's directory, or any unique part of its name under
 TOP: $FLOP_SESSIONS, else ~/.local/share/GAME_ID/sessions (the game's
 manifest names GAME_ID). A hash kept as 0 is one not known (a dev build's
-sound, dev/dev.c), and is not compared. Standard library only."""
+sound, and a sized game's picture, drawn at the window's size: dev/dev.c),
+and is not compared. Standard library only."""
 
 import argparse
 import os

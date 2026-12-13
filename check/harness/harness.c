@@ -333,6 +333,24 @@ void flop_keep_end(void) __attribute__((weak));
 /* ---- a run */
 
 static uint32_t picture_hash(void) { return flop_fnv_picture(pixels); }
+
+/* A tick and its picture. A sized game draws at its least size, GAME_W by
+   GAME_H, its bands one after another on this thread, so its pictures hash
+   as any game's do: the bands of one tick draw the same pixels in any order,
+   on any thread. */
+static int tick(const struct flop_input *in)
+{
+#if FLOP_SIZED
+    flop_size(FLOP_W, FLOP_H);
+    int quit = flop_tick(in, pixels, audio);
+    for (uint32_t s = 0; s < FLOP_STAGES; s++)
+        for (uint32_t b = 0; b < FLOP_BANDS(FLOP_H); b++)
+            flop_band(pixels, b, s);
+    return quit;
+#else
+    return flop_tick(in, pixels, audio);
+#endif
+}
 static uint32_t sound_hash(void) { return flop_fnv_sound(audio); }
 
 static void load(const char *path)
@@ -377,7 +395,7 @@ static void bench(const struct line *lines, size_t nlines, long ticks, long reps
         for (long t = 0; t < ticks; t++) {
             struct flop_input in = input_at(lines, nlines, &at, (uint32_t)t);
             uint64_t i0 = flop_instructions(fd), n0 = flop_nanos();
-            flop_tick(&in, pixels, audio);
+            tick(&in);
             uint64_t n1 = flop_nanos(), i1 = flop_instructions(fd);
             if (i1 - i0 < ins[t]) ins[t] = i1 - i0;
             if (n1 - n0 < ns[t]) ns[t] = n1 - n0;
@@ -442,7 +460,7 @@ int main(int argc, char **argv)
         flop_keep_begin(keep);
     for (long t = 0; t < ticks; t++) {
         struct flop_input in = input_at(lines, nlines, &at, (uint32_t)t);
-        int quit = flop_tick(&in, pixels, audio);
+        int quit = tick(&in);
         uint32_t ph = picture_hash(), sh = sound_hash(), st = flop_hash();
         if (keep)
             flop_keep_tick(&in, ph, sh, st);

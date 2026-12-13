@@ -56,6 +56,8 @@ jobs:
         run: tests/model
       - name: A body's own shadow
         run: tests/cast
+      - name: A sized picture, a band at a time
+        run: tests/bands
       - name: The view that rolls
         run: tests/roll
       - name: The feel of a blow
