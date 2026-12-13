@@ -1034,30 +1034,32 @@ static void finish_job(const void *arg, uint32_t *px, int y0, int y1)
    Q8 of a pixel. */
 static const uint8_t reach[] = { 1, 1, 2, 2, 2, 2, 4, 8 };   /* the search's steps */
 
-static inline int L(int x, int y)
+static inline int L(const struct window *wn, int x, int y)
 {
-    x = x < 0 ? 0 : x >= fr_w ? fr_w - 1 : x;
-    y = y < 0 ? 0 : y >= fr_h ? fr_h - 1 : y;
+    x = x < wn->x0 ? wn->x0 : x >= wn->x1 ? wn->x1 - 1 : x;
+    y = y < wn->y0 ? wn->y0 : y >= wn->y1 ? wn->y1 - 1 : y;
     return lu[y * fr_w + x];
 }
 
 static inline int iabs(int a) { return a < 0 ? -a : a; }
 
 /* An edge's pixel (x, y), whose four neighbours' lightness are n, s, we
-   and e, and the range they span with it: its colour, blended. Away from
-   the frame's sides (by more than the search reaches) the lightness is
-   read directly; near them through L(), held to the frame. */
+   and e, and the range they span with it: its colour, blended. The
+   window (frame.h) is its frame: nothing outside it was drawn this frame,
+   and what lies there is an earlier frame's. Away from the window's sides
+   (by more than the search reaches) the lightness is read directly; near
+   them through L(), held to the window. */
 #define REACH 24                       /* past the search's 22 pixels and the side it reads */
-static uint32_t edge_px(int x, int y, int m, int n, int s, int we, int e, int range)
+static uint32_t edge_px(const struct window *wn, int x, int y, int m, int n, int s, int we, int e, int range)
 {
-    int w = fr_w, h = fr_h, i = y * w + x;
-    int inside = x >= REACH && x < w - REACH && y >= REACH && y < h - REACH;
+    int w = fr_w, i = y * w + x;
+    int inside = x >= wn->x0 + REACH && x < wn->x1 - REACH && y >= wn->y0 + REACH && y < wn->y1 - REACH;
     const uint8_t *c = lu + i;
     int nw, ne, sw, se;
     if (inside)
         nw = c[-w - 1], ne = c[-w + 1], sw = c[w - 1], se = c[w + 1];
     else
-        nw = L(x - 1, y - 1), ne = L(x + 1, y - 1), sw = L(x - 1, y + 1), se = L(x + 1, y + 1);
+        nw = L(wn, x - 1, y - 1), ne = L(wn, x + 1, y - 1), sw = L(wn, x - 1, y + 1), se = L(wn, x + 1, y + 1);
     /* a pixel alone: how far it stands from its neighbours' mean, eased */
     int sub = iabs(2 * (n + s + we + e) + nw + ne + sw + se - 12 * m) * 256 / (12 * range);
     sub = sub > 256 ? 256 : sub;
@@ -1079,22 +1081,22 @@ static uint32_t edge_px(int x, int y, int m, int n, int s, int we, int e, int ra
         if (!dn) {
             kn += reach[j];
             en = inside ? c[-along * kn] + c[-along * kn + across] - pair
-                        : L(x - ax * kn, y - ay * kn) + L(x - ax * kn + ox, y - ay * kn + oy) - pair;
-            dn = 2 * iabs(en) >= grad || (horz ? x - kn <= 0 : y - kn <= 0);
+                        : L(wn, x - ax * kn, y - ay * kn) + L(wn, x - ax * kn + ox, y - ay * kn + oy) - pair;
+            dn = 2 * iabs(en) >= grad || (horz ? x - kn <= wn->x0 : y - kn <= wn->y0);
         }
         if (!dp) {
             kp += reach[j];
             ep = inside ? c[along * kp] + c[along * kp + across] - pair
-                        : L(x + ax * kp, y + ay * kp) + L(x + ax * kp + ox, y + ay * kp + oy) - pair;
-            dp = 2 * iabs(ep) >= grad || (horz ? x + kp >= w - 1 : y + kp >= h - 1);
+                        : L(wn, x + ax * kp, y + ay * kp) + L(wn, x + ax * kp + ox, y + ay * kp + oy) - pair;
+            dp = 2 * iabs(ep) >= grad || (horz ? x + kp >= wn->x1 - 1 : y + kp >= wn->y1 - 1);
         }
     }
     int dst = kn < kp ? kn : kp, good = kn < kp ? (en < 0) != below : (ep < 0) != below;
     int off = good ? 128 - dst * 256 / (kn + kp) : 0;
     off = off > sub ? off : sub;
     int qx = x + ox, qy = y + oy;
-    qx = qx < 0 ? 0 : qx >= w ? w - 1 : qx;
-    qy = qy < 0 ? 0 : qy >= h ? h - 1 : qy;
+    qx = qx < wn->x0 ? wn->x0 : qx >= wn->x1 ? wn->x1 - 1 : qx;
+    qy = qy < wn->y0 ? wn->y0 : qy >= wn->y1 ? wn->y1 - 1 : qy;
     return mixc(out[i], out[qy * w + qx], (uint32_t)off);
 }
 
@@ -1105,14 +1107,14 @@ static inline bytes vmin(bytes a, bytes b) { return a ^ ((a ^ b) & (bytes)(b < a
 static void edges_job(const void *arg, uint32_t *px, int y0, int y1)
 {
     const struct window *wn = arg;
-    int w = fr_w, h = fr_h, xe = wn->x1, fast = xe < w ? xe : w - 1;
+    int w = fr_w, x0 = wn->x0, xe = wn->x1, fast = xe - 1;   /* the window is the frame: edge_px */
     for (int y = y0; y < y1; y++) {
-        const uint8_t *r = lu + y * w, *up = y ? r - w : r, *dn = y + 1 < h ? r + w : r;
+        const uint8_t *r = lu + y * w, *up = y > wn->y0 ? r - w : r, *dn = y + 1 < wn->y1 ? r + w : r;
         const uint32_t *o = out + y * w;
         uint32_t *d = px + y * w;
         for (int x = wn->x0; x < xe; x++) {
             /* sixteen at a time where none is an edge, away from the sides */
-            while (x > 0 && x + 16 <= fast) {
+            while (x > x0 && x + 16 <= fast) {
                 bytes m, n, s, we, e, hi, lo, range;
                 __builtin_memcpy(&m, r + x, 16), __builtin_memcpy(&n, up + x, 16), __builtin_memcpy(&s, dn + x, 16);
                 __builtin_memcpy(&we, r + x - 1, 16), __builtin_memcpy(&e, r + x + 1, 16);
@@ -1131,12 +1133,12 @@ static void edges_job(const void *arg, uint32_t *px, int y0, int y1)
             if (x >= xe)
                 break;
             int m = r[x], n = up[x], s = dn[x];
-            int we = x ? r[x - 1] : m, e = x + 1 < w ? r[x + 1] : m;
+            int we = x > x0 ? r[x - 1] : m, e = x + 1 < xe ? r[x + 1] : m;
             int hi = m > n ? m : n, lo = m < n ? m : n;
             hi = hi > s ? hi : s, hi = hi > we ? hi : we, hi = hi > e ? hi : e;
             lo = lo < s ? lo : s, lo = lo < we ? lo : we, lo = lo < e ? lo : e;
             /* no edge: 1/32 at least, and an eighth of the brightest */
-            d[x] = hi - lo < 8 || (hi - lo) * 8 < hi ? o[x] : edge_px(x, y, m, n, s, we, e, hi - lo);
+            d[x] = hi - lo < 8 || (hi - lo) * 8 < hi ? o[x] : edge_px(wn, x, y, m, n, s, we, e, hi - lo);
         }
     }
 }

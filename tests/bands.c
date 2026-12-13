@@ -70,6 +70,12 @@ static struct dv corner(const struct view *v, int32_t x, int32_t y, int32_t z, i
 }
 
 /* the frame, w by h, kept as jobs */
+static int windowed;                   /* draw() only in a window: check_window */
+#define WX0 150
+#define WY0 12
+#define WX1 490
+#define WY1 348
+
 static void draw(int w, int h)
 {
     struct view vw;
@@ -77,6 +83,8 @@ static void draw(int w, int h)
     struct dv d[4];
 
     fr_size(w, h);
+    if (windowed)
+        fr_window(WX0, WY0, WX1, WY1);
     vw_set(&vw, 0, 0, 0, 0, 0x0200);
     fr_clear();
     dr_begin();
@@ -211,6 +219,27 @@ static void check_paint(int z, int zoom)
         }
 }
 
+/* A frame drawn only in a window (frame.h's fr_window) is the same picture
+   there whatever frame came before it: what lies outside the window is an
+   earlier frame's, and nothing in the window may read it (the edges' pass
+   held to the window as to the frame). */
+static void check_window(void)
+{
+    static uint32_t a[640 * 360], b[640 * 360];
+    draw(640, 360);                    /* before it, the same scene, whole */
+    bands(a, 360, 1);
+    windowed = 1, draw(640, 360), windowed = 0;
+    bands(a, 360, 3);
+    check_paint(4 * FX_M, 256);        /* before it, another picture */
+    windowed = 1, draw(640, 360), windowed = 0;
+    bands(b, 360, 3);
+    for (int y = WY0; y < WY1; y++)
+        if (memcmp(a + y * 640 + WX0, b + y * 640 + WX0, (WX1 - WX0) * sizeof *a)) {
+            fail("a frame drawn in a window, after another frame", 640, 360);
+            return;
+        }
+}
+
 int main(int argc, char **argv)
 {
     static const int sizes[][2] = { { 640, 360 }, { 1001, 707 }, { 1280, 800 } };
@@ -282,6 +311,7 @@ int main(int argc, char **argv)
     }
     check_paint(4 * FX_M, 256);
     check_paint(8 * FX_M, 512);
+    check_window();
     if (fr_dropped)
         fail("jobs dropped", 0, 0);
     if (fails)
