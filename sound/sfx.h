@@ -185,7 +185,7 @@ static inline int32_t sfx_log2(uint32_t v)
     while (!(v >> n))
         n--;
     f = (uint32_t)(((uint64_t)v << 16 >> n) - 65536);   /* the mantissa's fraction, Q16 */
-    return ((n - 16) << 16) + (int32_t)((uint64_t)f * (88250 - ((uint64_t)f * 22714 >> 16)) >> 16);
+    return (n - 16) * 65536 + (int32_t)((uint64_t)f * (88250 - ((uint64_t)f * 22714 >> 16)) >> 16);
 }
 /* a phase's step a sample for hz_q8 (Hz, Q8) */
 static inline uint32_t sfx_step(int32_t hz_q8) { return (uint32_t)((uint64_t)(uint32_t)hz_q8 * (4294967296ull / FLOP_RATE) >> 8); }

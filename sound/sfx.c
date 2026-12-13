@@ -35,7 +35,6 @@ _Static_assert(SFX_LAYERS >= 1 && SFX_LAYERS <= 16, "a recipe has 1 to 16 layers
 #define COMB ((1617 + 23) * 2 * FLOP_RATE / 44100 + 1)
 #define AP   ((556 + 23) * FLOP_RATE / 44100 + 1)
 
-static const uint16_t combs[4] = { 1557, 1617, 1491, 1422 }, allpasses[2] = { 556, 441 };
 /* each class's soft knee, under its peak ceiling: near and what is as loud -6 dBFS, the rest -12, a bed -15, the wind -21 */
 static const int16_t knee[SFX_CLASSES] = { 16000, 7800, 7800, 5600, 2900, 7800, 7800, 16000, 16000 };
 
@@ -90,6 +89,8 @@ static uint32_t nrec;
 static uint32_t *rng;
 
 static uint32_t draw(void) { return sfx_lcg(rng ? rng : &s.seed); }
+/* a + b, wrapping as the machine does, never C's overflow: a mix of hot sounds may pass 32 bits */
+static int32_t add(int32_t a, int64_t b) { return (int32_t)((uint32_t)a + (uint32_t)b); }
 static uint32_t u16(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
 static uint32_t u32(const uint8_t *p) { return u16(p) | u16(p + 2) << 16; }
 
@@ -102,6 +103,8 @@ static void zero(void *p, uint32_t n)
 }
 
 #if SFX_ROOM
+static const uint16_t combs[4] = { 1557, 1617, 1491, 1422 }, allpasses[2] = { 556, 441 };
+
 static void room_size(int32_t size)
 {
     struct room *r = &s.room;
@@ -309,7 +312,7 @@ int sfx_start(int n, const int32_t p[3], const int32_t v[3], int32_t pitch, int3
         return -1;
     if (p && near) {
         sp_hear(&s.ear, p, v, (int32_t)near * FX_M, &h);
-        if ((h.gain[0] + h.gain[1]) * gain >> 12 < 24)
+        if ((int64_t)(h.gain[0] + h.gain[1]) * gain >> 12 < 24)
             return -1;                 /* too far to hear */
     } else
         p = 0;
@@ -465,7 +468,7 @@ static int recipe_block(struct voice *o, int32_t *mono, int m)
             continue;
         hz = (int32_t)((int64_t)sweep(l, t0 + (uint32_t)m / 2) * o->pitch >> 16);
         step = sfx_step(hz);
-        gl = (int32_t)((int64_t)l->gain * o->gain >> 12) * rc->vol >> 12;
+        gl = (int32_t)(((int64_t)l->gain * o->gain >> 12) * rc->vol >> 12);
         f = sfx_svf_f(hz >> 8), q = (int32_t)l->q * 1024;
         if (l->kind == SFX_FM)
             depth = (int64_t)l->index * 42722830 * (e0 + e1) / 2 >> 16;   /* /16 radians as phase, at this envelope */
@@ -491,7 +494,7 @@ static int recipe_block(struct voice *o, int32_t *mono, int m)
                 break;
             default: x = 0; break;
             }
-            mono[i] += (int32_t)(((int64_t)x * e >> 16) * gl >> 12);
+            mono[i] = add(mono[i], ((int64_t)x * e >> 16) * gl >> 12);
         }
     }
     for (int i = 0; i < m; i++)
@@ -519,7 +522,7 @@ static int recording_block(struct voice *o, int32_t *mono, int m)
         y = (y + 2 * w0 - 5 * w1 + 4 * w2 - w3) * x >> 16;
         y = (y + w2 - w0) * x >> 16;
         y = (y + 2 * w1) >> 1;
-        mono[i] += (int32_t)(y * gl >> 12);
+        mono[i] = add(mono[i], y * gl >> 12);
         to = r->frac + step;
         r->frac = (uint32_t)to;
         for (to >>= 32; to; to--) {
@@ -534,7 +537,7 @@ static int recording_block(struct voice *o, int32_t *mono, int m)
 static int32_t bus[2 * MOST], wet[MOST];
 
 /* a side's share (Q12) under its class's level (Q12) and its fade (Q16) */
-static int32_t gain_of(int32_t g, int32_t level, int32_t fade) { return (int32_t)((int64_t)(g * level >> 12) * fade >> 16); }
+static int32_t gain_of(int32_t g, int32_t level, int32_t fade) { return (int32_t)(((int64_t)g * level >> 12) * fade >> 16); }
 
 static void voice_play(struct voice *o, int m, int first)
 {
@@ -563,11 +566,11 @@ static void voice_play(struct voice *o, int m, int first)
         int alive = o->n >= SFX_RECORDING ? recording_block(o, mono, n) : recipe_block(o, mono, n);
         for (int i = 0; i < n; i++) {
             int32_t x = o->placed ? sp_low(&o->airlow, mono[i], o->air) : mono[i];
-            int32_t gl = g0[0] + (g1[0] - g0[0]) * i / n, gr = g0[1] + (g1[1] - g0[1]) * i / n;
-            bus[2 * (b + i)] += (int32_t)((int64_t)x * gl >> 12);
-            bus[2 * (b + i) + 1] += (int32_t)((int64_t)x * gr >> 12);
+            int32_t gl = (int32_t)(g0[0] + ((int64_t)g1[0] - g0[0]) * i / n), gr = (int32_t)(g0[1] + ((int64_t)g1[1] - g0[1]) * i / n);
+            bus[2 * (b + i)] = add(bus[2 * (b + i)], (int64_t)x * gl >> 12);
+            bus[2 * (b + i) + 1] = add(bus[2 * (b + i) + 1], (int64_t)x * gr >> 12);
             if (o->room)
-                wet[b + i] += (int32_t)((int64_t)x * (gl + gr) * o->room >> 21);
+                wet[b + i] = add(wet[b + i], (int64_t)x * ((int64_t)gl + gr) * o->room >> 21);
         }
         o->t += (uint32_t)n;
         g0[0] = g1[0], g0[1] = g1[1];
@@ -600,7 +603,7 @@ static void room_play(int m)
                 r->ai[a] = (uint16_t)(r->ai[a] + 1 == r->alen[a] ? 0 : r->ai[a] + 1);
                 y = o - y;
             }
-            bus[2 * i + side] += (int32_t)((int64_t)y * r->wet >> 12);
+            bus[2 * i + side] = add(bus[2 * i + side], (int64_t)y * r->wet >> 12);
         }
     }
 }
@@ -642,7 +645,7 @@ static void render(int32_t *lr, int m, int first)
     if (s.ceiling)
         sfx_limit(bus, m, s.ceiling, &s.limit);
     for (int i = 0; i < 2 * m; i++)
-        lr[i] += bus[i];
+        lr[i] = add(lr[i], bus[i]);
 }
 
 void sfx_render(int32_t *lr, int n)
@@ -658,14 +661,18 @@ void sfx_limit(int32_t *lr, int n, int32_t ceil, int32_t *gain)
         int32_t peak = 0, want;
         for (int i = 0; i < 2 * m; i++) {
             int32_t a = lr[2 * b + i];
-            a = a < 0 ? -a : a;
+            a = a < 0 ? (a == INT32_MIN ? INT32_MAX : -a) : a;
             peak = a > peak ? a : peak;
         }
         want = (int32_t)((int64_t)peak * *gain >> 16) > ceil ? (int32_t)((int64_t)ceil * 65536 / peak) : *gain;
         if (want < *gain)
             *gain = want;              /* at once */
-        else
+        else {
             *gain += (65536 - *gain) / 64 + (*gain < 65536);   /* back over about 40 ms */
+            *gain = *gain > 65536 ? 65536 : *gain;
+            if ((int32_t)((int64_t)peak * *gain >> 16) > ceil)
+                *gain = (int32_t)((int64_t)ceil * 65536 / peak);   /* but never back past the ceiling */
+        }
         *gain = *gain < 1 ? 1 : *gain > 65536 ? 65536 : *gain;
         for (int i = 0; i < 2 * m; i++)
             lr[2 * b + i] = (int32_t)((int64_t)lr[2 * b + i] * *gain >> 16);
