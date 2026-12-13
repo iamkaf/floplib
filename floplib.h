@@ -108,7 +108,7 @@
 #define FLOP_MAX_H FLOP_H
 #endif
 #define FLOP_BAND   16         /* rows in a band of a sized picture (flop_band) */
-#define FLOP_STAGES 2          /* and its stages */
+#define FLOP_STAGES 3          /* and its stages */
 #define FLOP_BANDS(h) (((h) + FLOP_BAND - 1) / FLOP_BAND)
 
 _Static_assert(FLOP_RATE % FLOP_HZ == 0, "a tick must hold a whole number of sample frames");

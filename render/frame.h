@@ -170,12 +170,21 @@ void fr_near(int32_t z);
      of each band that meets lo .. hi - 1, px the shell's picture. The
      arg is copied (size bytes, 0 to 65535); the copy is returned, or 0
      when the frame has no room left, and the job is then not done.
+   - fr_early keeps a job done before every other: fn(arg, px, y0, y1)
+     once, on one band, any band, its rows no matter. It is work the tick
+     would otherwise do alone, shared out over the threads: what it
+     writes is its arg's copy, or memory that copy points to, which
+     the jobs read after (a body's shadow's mask, cast.c). The arg is
+     copied (size bytes); the copy is returned, or 0 when the frame has
+     no room left. A frame drawn again does its early jobs again: each
+     does the same work again.
    - fr_stage: every job kept after it waits for every band of every job
-     before it (floplib.h's stages). fr_finish ends stage 0: the picture
-     is finished into a buffer of the frame's own, and stage 1 smooths
-     its edges into px (an edge's steps blended along it, FXAA's way, in
-     whole numbers); what the game lays over the picture after that (its
-     HUD, ink.h) is not smoothed.
+     before it (floplib.h's stages). Stage 0 is the early jobs. The
+     world is stage 1; fr_finish ends it: the picture is finished into a
+     buffer of the frame's own, and stage 2 smooths its edges into px
+     (an edge's steps blended along it, FXAA's way, in whole numbers);
+     what the game lays over the picture after that (its HUD, ink.h) is
+     not smoothed.
    - fr_band(px, band, stage) is flop_band's: it does that band's jobs
      of the stage. fr_size starts a frame: it forgets the last one's
      jobs.
@@ -187,6 +196,7 @@ void fr_near(int32_t z);
 typedef void fr_job(const void *arg, uint32_t *px, int y0, int y1);
 void  fr_size(int w, int h);
 void *fr_defer(fr_job *fn, int lo, int hi, uint32_t size);
+void *fr_early(fr_job *fn, uint32_t size);
 void  fr_stage(void);
 void  fr_band(uint32_t *px, int band, int stage);
 /* The window: the part of the picture the world is drawn in this frame,

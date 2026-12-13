@@ -849,8 +849,11 @@ uint8_t fr_irow[FR_MAX_H];             /* a row holds an image's pixel this fram
 #define ROOM (3 << 20)                 /* in 8-byte words */
 static struct { uint16_t lo, hi; uint32_t at; } job[JOBS];
 static uint64_t room[ROOM];
-static uint32_t njob, used, staged[FLOP_STAGES];
+static uint32_t njob, used, staged[FLOP_STAGES - 1];
 static int stage_now;
+/* The early jobs (fr_early): where each is kept, in order. */
+#define EARLY 4096
+static uint32_t early[EARLY], nearly;
 
 void fr_size(int w, int h)
 {
@@ -861,7 +864,7 @@ void fr_size(int w, int h)
     /* 90 degrees across at 16 by 9 (320 at 640 x 360), and never less
        either way: wider shows more across, taller more down */
     vw_f = w / 2 < h * 8 / 9 ? w / 2 : h * 8 / 9;
-    njob = used = 0;
+    njob = used = nearly = 0;
     stage_now = 0;
     fr_wx0 = fr_wy0 = 0, fr_wx1 = w, fr_wy1 = h;
 }
@@ -894,9 +897,23 @@ void *fr_defer(fr_job *fn, int lo, int hi, uint32_t size)
     return room + at + 1;
 }
 
+void *fr_early(fr_job *fn, uint32_t size)
+{
+    uint32_t need = 1 + (size + 7) / 8, at = used;
+
+    if (nearly == EARLY || size > ROOM * 8 || need > ROOM - used) {
+        fr_dropped++;
+        return 0;
+    }
+    early[nearly++] = at;
+    __builtin_memcpy(room + at, &fn, sizeof fn);
+    used += need;
+    return room + at + 1;
+}
+
 void fr_stage(void)
 {
-    if (stage_now + 1 < FLOP_STAGES)
+    if (stage_now + 2 < FLOP_STAGES)
         staged[++stage_now] = njob;
 }
 
@@ -905,7 +922,18 @@ void fr_band(uint32_t *px, int band, int stage)
     int y0 = band * FR_BAND, y1 = y0 + FR_BAND > fr_h ? fr_h : y0 + FR_BAND;
     uint32_t a, b, i;
 
-    if (stage > stage_now || y0 >= y1)
+    if (y0 >= y1)
+        return;
+    if (!stage) {                      /* the early jobs, shared out over the bands in turn */
+        uint32_t bands = (uint32_t)(fr_h + FR_BAND - 1) / FR_BAND;
+        for (i = (uint32_t)band; i < nearly; i += bands) {
+            fr_job *fn;
+            __builtin_memcpy(&fn, room + early[i], sizeof fn);
+            fn(room + early[i] + 1, px, y0, y1);
+        }
+        return;
+    }
+    if (--stage > stage_now)
         return;
     a = staged[stage];
     b = stage < stage_now ? staged[stage + 1] : njob;
@@ -951,7 +979,7 @@ void fr_near(int32_t z)
 }
 
 /* The finished picture, before its edges are smoothed, and each pixel's
-   lightness (FXAA's luma), for stage 1. */
+   lightness (FXAA's luma), for the smoothing's stage. */
 static uint32_t out[FR_MAX_W * FR_MAX_H];
 static uint8_t lu[FR_MAX_W * FR_MAX_H];
 

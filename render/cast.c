@@ -10,7 +10,10 @@
    casts it as if it stood at SH_UP, as every shadow is cast, and it takes
    the light's share off a pixel as every shadow does (shadow.h's rule:
    every shadow in a game alike).
-   What moves is cast here a frame at a time; what stands, by shadow.c. */
+   What moves is cast here a frame at a time; what stands, by shadow.c.
+   A sized picture keeps the outlines, and its mask is filled by the
+   bands, before the world is drawn (frame.h's fr_early), on as many
+   threads as the shell has: the same mask, out of the tick. */
 
 #include "game.h"
 #include "cast.h"
@@ -26,12 +29,10 @@ static int csh = 6;                    /* each 2^csh of Q12: 1.6 cm for a body n
 #define CELL (1 << csh)
 #define REACH (FX_M * 40)              /* the farthest its shadow is looked for */
 
-static uint8_t mask[MH][MW];
 static int32_t ox, oy, oz;             /* the body's feet */
 static int32_t top;                    /* how high over them it reaches */
 static int32_t L[3], E1[3], E2[3];     /* towards the sun, and the mask's across and up, Q14 */
 static int32_t c1, c2;                 /* the mask's middle, in its own measure, Q12 */
-static int32_t mu0 = 1 << 20, mu1 = -1, mw0 = 1 << 20, mw1 = -1;   /* the cells the outlines filled, a box round them */
 static int32_t reach;                  /* how far from the body, away from the sun, its shadow can lie */
 static int on;                         /* cs_begin found a sun to cast it */
 
@@ -58,12 +59,22 @@ static void cell(const int32_t *w, int32_t *u, int32_t *v)
 #define FULL 1
 #endif
 
-static void row_box(int32_t x0, int32_t x1, int32_t y)
+/* Some of the mask: its cells from (cu, cw), cn across and ch up, every
+   cell an outline can fill among them; and the cells the outlines filled,
+   a box round them. */
+struct region {
+    uint8_t *m;
+    int32_t cu, cw, cn, ch;
+    int32_t mu0, mu1, mw0, mw1;
+};
+#define AT(r, x, y) (r)->m[((y) - (r)->cw) * (r)->cn + ((x) - (r)->cu)]
+
+static void row_box(struct region *r, int32_t x0, int32_t x1, int32_t y)
 {
-    mu0 = x0 < mu0 ? x0 : mu0;
-    mu1 = x1 > mu1 ? x1 : mu1;
-    mw0 = y < mw0 ? y : mw0;
-    mw1 = y > mw1 ? y : mw1;
+    r->mu0 = x0 < r->mu0 ? x0 : r->mu0;
+    r->mu1 = x1 > r->mu1 ? x1 : r->mu1;
+    r->mw0 = y < r->mw0 ? y : r->mw0;
+    r->mw1 = y > r->mw1 ? y : r->mw1;
 }
 
 /* Where the outline crosses the row at yc (Q4 of a cell): its two ends, x0 > x1 when it does not. */
@@ -84,12 +95,12 @@ static void span(const int32_t *u, const int32_t *v, int n, int32_t yc, int32_t 
     }
 }
 
-void cs_fill(int32_t (*w)[3], int n)
+/* One outline, its corners in the mask's cells (Q4), filled into r. */
+static void fill(struct region *r, const int32_t *u, const int32_t *v, int n)
 {
-    int32_t u[8], v[8], lo = 1 << 30, hi = -(1 << 30), y, i, x;
+    int32_t lo = 1 << 30, hi = -(1 << 30), y, i, x;
 
     for (i = 0; i < n; i++) {
-        cell(w[i], u + i, v + i);
         lo = v[i] < lo ? v[i] : lo;
         hi = v[i] > hi ? v[i] : hi;
     }
@@ -97,7 +108,7 @@ void cs_fill(int32_t (*w)[3], int n)
     lo = lo < 0 ? 0 : lo >> 4;
     hi = hi >= MH * 16 ? MH - 1 : hi >> 4;
     for (y = lo; y <= hi; y++) {
-        static uint8_t got[MW];        /* this row's cover, of 64: four rows of 16 */
+        uint8_t got[MW];               /* this row's cover, of 64: four rows of 16 */
         int32_t s0[4], s1[4], a = MW, b = -1, k;
         for (k = 0; k < 4; k++) {
             span(u, v, n, y * 16 + 2 + k * 4, s0 + k, s1 + k);
@@ -116,10 +127,10 @@ void cs_fill(int32_t (*w)[3], int n)
             for (x = s0[k] >> 4; s0[k] < s1[k] && x <= (s1[k] - 1) >> 4; x++)
                 got[x] = (uint8_t)(got[x] + (x * 16 + 16 < s1[k] ? x * 16 + 16 : s1[k]) - (x * 16 > s0[k] ? x * 16 : s0[k]));
         for (x = a; x <= b; x++) {
-            int32_t m = mask[y][x] + (got[x] * FULL + 32) / 64;
-            mask[y][x] = (uint8_t)(m > FULL ? FULL : m);
+            int32_t m = AT(r, x, y) + (got[x] * FULL + 32) / 64;
+            AT(r, x, y) = (uint8_t)(m > FULL ? FULL : m);
         }
-        row_box(a, b, y);
+        row_box(r, a, b, y);
     }
 #else
     lo = lo < 0 ? 0 : (lo + 15) >> 4;
@@ -130,18 +141,68 @@ void cs_fill(int32_t (*w)[3], int n)
         x0 = x0 < 0 ? 0 : (x0 + 8) >> 4;
         x1 = x1 >= MW * 16 ? MW - 1 : (x1 - 8) >> 4;
         for (x = x0; x <= x1; x++)
-            mask[y][x] = 1;
+            AT(r, x, y) = 1;
         if (x0 <= x1)
-            row_box(x0, x1, y);
+            row_box(r, x0, x1, y);
     }
 #endif
+}
+
+#if RD_BANDS
+/* The body's outlines kept for the bands, each its count of corners and
+   then their u and v (Q4 of a cell); and a box round every corner. */
+#define KEPT (1 << 16)
+static int32_t kept[KEPT];
+static uint32_t nkept;
+static int32_t ku0, ku1, kv0, kv1;
+#else
+static uint8_t mask[MH][MW];
+static struct region whole = { &mask[0][0], 0, 0, MW, MH, 1 << 20, -1, 1 << 20, -1 };
+#endif
+
+void cs_fill(int32_t (*w)[3], int n)
+{
+    int32_t u[DR_MAXN], v[DR_MAXN], i;
+
+    n = n > DR_MAXN ? DR_MAXN : n;
+    for (i = 0; i < n; i++)
+        cell(w[i], u + i, v + i);
+#if RD_BANDS
+    if (nkept + 1 + 2 * (uint32_t)n > KEPT) {
+        fr_dropped++;                  /* more than a body holds: the outline is not cast */
+        return;
+    }
+    kept[nkept++] = n;
+    for (i = 0; i < n; i++) {
+        kept[nkept + i] = u[i], kept[nkept + n + i] = v[i];
+        ku0 = u[i] < ku0 ? u[i] : ku0, ku1 = u[i] > ku1 ? u[i] : ku1;
+        kv0 = v[i] < kv0 ? v[i] : kv0, kv1 = v[i] > kv1 ? v[i] : kv1;
+    }
+    nkept += 2 * (uint32_t)n;
+#else
+    fill(&whole, u, v, n);
+#endif
+}
+
+/* A body as its mask is laid: its feet, the mask's frame and middle, its
+   cells' size, how far its shadow reaches, and the cells filled. */
+struct caster {
+    int32_t ox, oy, oz, L[3], E1[3], E2[3], c1, c2, csh, reach;
+    int32_t mu0, mu1, mw0, mw1;
+};
+
+static struct caster this_caster(int32_t mu0, int32_t mu1, int32_t mw0, int32_t mw1)
+{
+    struct caster b = { ox, oy, oz, { L[0], L[1], L[2] }, { E1[0], E1[1], E1[2] }, { E2[0], E2[1], E2[2] },
+                      c1, c2, csh, reach, mu0, mu1, mw0, mw1 };
+    return b;
 }
 
 /* The box on the picture that the shadow can reach: the corners of what
    the outlines filled in the mask, at the body and as far as `reach` away
    from the sun, projected, an edge that passes behind the eye cut where
    it does. */
-static int box(const struct view *v, int *bx, int *by, int *ex, int *ey)
+static int box(const struct view *v, const struct caster *o, int *bx, int *by, int *ex, int *ey)
 {
     struct cam c[8];
     int32_t p[3], x0 = FR_W, y0 = FR_H, x1 = -1, y1 = -1;
@@ -151,11 +212,13 @@ static int box(const struct view *v, int *bx, int *by, int *ex, int *ey)
 
     for (i = 0; i < 8; i++) {
         /* round the cells the outlines filled, a cell more each side */
-        int32_t s1 = c1 + ((i & 1 ? mu1 + 2 : mu0 - 1) - MW / 2) * CELL, s2 = c2 + ((i & 2 ? mw1 + 2 : mw0 - 1) - MH / 2) * CELL;
-        int32_t back = i & 4 ? reach : 0;
+        int32_t cl = 1 << o->csh;
+        int32_t s1 = o->c1 + ((i & 1 ? o->mu1 + 2 : o->mu0 - 1) - MW / 2) * cl;
+        int32_t s2 = o->c2 + ((i & 2 ? o->mw1 + 2 : o->mw0 - 1) - MH / 2) * cl;
+        int32_t back = i & 4 ? o->reach : 0;
         for (k = 0; k < 3; k++)
-            p[k] = (int32_t)(((i64)E1[k] * s1 + (i64)E2[k] * s2 - (i64)L[k] * back) >> 14);
-        c[i] = vw_cam(v, ox + p[0], oy + p[1], oz + p[2]);
+            p[k] = (int32_t)(((i64)o->E1[k] * s1 + (i64)o->E2[k] * s2 - (i64)o->L[k] * back) >> 14);
+        c[i] = vw_cam(v, o->ox + p[0], o->oy + p[1], o->oz + p[2]);
     }
     for (i = 0; i < 12; i++) {
         struct cam a = c[edge[i][0]], b = c[edge[i][1]], q[2];
@@ -197,6 +260,7 @@ struct cast {
     int32_t bx, by, ex, ey;            /* box() */
     int32_t cu, cw, cn, ch;            /* the mask's cells kept: from (cu, cw), cn across and ch up */
     const uint8_t *mask;               /* its rows, each cn; or the whole mask, MW a row */
+    int ok;                            /* a sized picture's: its mask filled, and something in it (fill_job) */
 };
 
 static int shaded(const struct cast *c, int i, int j)
@@ -296,8 +360,47 @@ static void cast_rows(const struct cast *c, int ry0, int ry1)
 #if RD_BANDS
 static void cast_job(const void *arg, uint32_t *px, int y0, int y1)
 {
+    const struct cast *c = arg;
     (void)px;
-    cast_rows(arg, y0, y1);
+    if (c->ok)
+        cast_rows(c, y0, y1);
+}
+
+/* A body's mask, filled on a band before the world is drawn: its
+   outlines, then the cells they filled and the box on the picture its
+   shadow reaches, for its cast_job. The cells it may fill are cleared
+   first, so the bands drawn again fill it the same. */
+struct early {
+    struct cast *c;
+    struct view v;
+    struct caster b;
+    struct region r;
+    uint32_t n;                        /* the outlines kept, after it: then the cells */
+};
+
+static void fill_job(const void *arg, uint32_t *px, int y0, int y1)
+{
+    const struct early *e = arg;
+    const int32_t *k = (const int32_t *)(e + 1);
+    struct region r = e->r;
+    struct caster b = e->b;
+    struct cast *c = e->c;
+    uint32_t i;
+    int bx, by, ex, ey;
+
+    (void)px, (void)y0, (void)y1;
+    __builtin_memset(r.m, 0, (uint32_t)(r.cn * r.ch));
+    for (i = 0; i < e->n; i += 1 + 2 * (uint32_t)k[i])
+        fill(&r, k + i + 1, k + i + 1 + k[i], k[i]);
+    c->ok = 0;
+    if (r.mu1 < 0)
+        return;
+    b.mu0 = r.mu0, b.mu1 = r.mu1, b.mw0 = r.mw0, b.mw1 = r.mw1;
+    if (!box(&e->v, &b, &bx, &by, &ex, &ey))
+        return;
+    c->mu0 = r.mu0, c->mu1 = r.mu1, c->mw0 = r.mw0, c->mw1 = r.mw1;
+    c->bx = bx, c->by = by, c->ex = ex, c->ey = ey;
+    c->ok = 1;
 }
 #endif
 
@@ -488,11 +591,17 @@ int cs_begin(int32_t x, int32_t y, int32_t z, int32_t mid, int32_t high, int32_t
        feet, at most REACH: a step down, not a flight */
     reach = (int32_t)((i64)(top + FX_M / 2) * FX_ONE / (L[1] > 1 ? L[1] : 1));
     reach = reach > REACH ? REACH : reach;
-    for (j = mw0; j <= mw1; j++)       /* what the last body filled */
-        for (i = mu0; i <= mu1; i++)
+#if RD_BANDS
+    (void)i, (void)j;
+    nkept = 0;
+    ku0 = kv0 = 1 << 30, ku1 = kv1 = -(1 << 30);
+#else
+    for (j = whole.mw0; j <= whole.mw1; j++)   /* what the last body filled */
+        for (i = whole.mu0; i <= whole.mu1; i++)
             mask[j][i] = 0;
-    mu0 = mw0 = 1 << 20;
-    mu1 = mw1 = -1;
+    whole.mu0 = whole.mw0 = 1 << 20;
+    whole.mu1 = whole.mw1 = -1;
+#endif
     on = 1;
     return 1;
 }
@@ -501,17 +610,23 @@ void cs_end(const struct view *v)
 {
     int k;
     int bx, by, ex, ey;
-#if RD_BANDS
     struct cast c0, *c = &c0;
-#else
-    static struct cast c0;
-    struct cast *c = &c0;
-#endif
+    struct caster b;
 
-    if (!on || mu1 < 0)
+#if RD_BANDS
+    /* every cell an outline can fill: round its corners, within the mask */
+    int32_t u0 = (ku0 < 0 ? 0 : ku0 >= MW * 16 ? MW * 16 - 1 : ku0) >> 4, u1 = (ku1 < 0 ? 0 : ku1 >= MW * 16 ? MW * 16 - 1 : ku1) >> 4;
+    int32_t w0 = (kv0 < 0 ? 0 : kv0 >= MH * 16 ? MH * 16 - 1 : kv0) >> 4, w1 = (kv1 < 0 ? 0 : kv1 >= MH * 16 ? MH * 16 - 1 : kv1) >> 4;
+    if (!on || !nkept)
         return;
+    b = this_caster(u0, u1, w0, w1);     /* the box they reach, as far as or farther than the filled cells' */
+#else
+    if (!on || whole.mu1 < 0)
+        return;
+    b = this_caster(whole.mu0, whole.mu1, whole.mw0, whole.mw1);
+#endif
     on = 0;
-    if (!box(v, &bx, &by, &ex, &ey))
+    if (!box(v, &b, &bx, &by, &ex, &ey))
         return;
     rays_in(v, c->r0, c->rx, c->ry);
     {
@@ -523,26 +638,35 @@ void cs_end(const struct view *v)
         c->e[0] -= c1;
         c->e[1] -= c2;
     }
-    c->csh = csh, c->reach = reach, c->mu0 = mu0, c->mu1 = mu1, c->mw0 = mw0, c->mw1 = mw1;
+    c->csh = csh, c->reach = reach, c->mu0 = b.mu0, c->mu1 = b.mu1, c->mw0 = b.mw0, c->mw1 = b.mw1;
     c->bx = bx, c->by = by, c->ex = ex, c->ey = ey;
 #if RD_BANDS
     {
-        /* kept for the bands: the body's cells, and the cells round them
-           that shaded() can read, which are clear */
-        int32_t cu = mu0 - 3 < 0 ? 0 : mu0 - 3, cw = mw0 - 3 < 0 ? 0 : mw0 - 3;
-        int32_t cn = (mu1 + 5 > MW ? MW : mu1 + 5) - cu, ch = (mw1 + 5 > MH ? MH : mw1 + 5) - cw;
-        struct cast *p = fr_defer(cast_job, by, ey + 1, (uint32_t)(sizeof *p + (uint32_t)(cn * ch)));
+        /* kept for the bands: the cells the outlines can fill, and the
+           cells round them that shaded() can read, which are clear */
+        int32_t cu = u0 - 3 < 0 ? 0 : u0 - 3, cw = w0 - 3 < 0 ? 0 : w0 - 3;
+        int32_t cn = (u1 + 5 > MW ? MW : u1 + 5) - cu, ch = (w1 + 5 > MH ? MH : w1 + 5) - cw;
+        struct cast *p = fr_defer(cast_job, by, ey + 1, sizeof *p);
+        struct early *e;
         if (!p)
             return;
+        e = fr_early(fill_job, (uint32_t)(sizeof *e + nkept * sizeof *kept + (uint32_t)(cn * ch)));
         *p = *c;
         p->cu = cu, p->cw = cw, p->cn = cn, p->ch = ch;
-        p->mask = (const uint8_t *)(p + 1);
-        for (k = 0; k < ch; k++)
-            __builtin_memcpy((uint8_t *)(p + 1) + k * cn, mask[cw + k] + cu, (unsigned)cn);
+        p->ok = 0;
+        if (!e)
+            return;
+        e->c = p, e->v = *v, e->b = b, e->n = nkept;
+        __builtin_memcpy(e + 1, kept, nkept * sizeof *kept);
+        e->r.m = (uint8_t *)((int32_t *)(e + 1) + nkept);
+        e->r.cu = cu, e->r.cw = cw, e->r.cn = cn, e->r.ch = ch;
+        e->r.mu0 = e->r.mw0 = 1 << 20, e->r.mu1 = e->r.mw1 = -1;
+        p->mask = e->r.m;
     }
 #else
     c->cu = 0, c->cw = 0, c->cn = MW, c->ch = MH;
     c->mask = &mask[0][0];
+    c->ok = 1;
     cast_rows(c, 0, FR_H);
 #endif
 }
