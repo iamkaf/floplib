@@ -831,11 +831,10 @@ static void img_span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int x
    where a texel is smaller than a pixel, the two levels it lies between,
    each so, mixed by where between them it lies (trilinear), so a face far
    off neither shimmers nor changes level in a pattern. Where a texel is
-   larger than a pixel the mix is held to the pixel nearest each texel's
-   edge, each way (u and v) by the pixels a texel spans that way: flat
-   art stays flat and its edges sharp, as the art was drawn, and smooth,
-   never steps (sharp bilinear). Seen at a slant, two or four such taps
-   along the longer step, as img_span() takes them. The taps keep to the
+   larger than a pixel, the art's own colours are mixed by contour (below):
+   flat art stays flat and its edges sharp, as the art was drawn, and
+   smooth, never the texels' steps. Seen at a slant, two or four such
+   taps along the longer step, as img_span() takes them. The taps keep to the
    polygon's patch (dr_img_box) as img_span()'s do, or repeat. */
 static inline uint32_t lerp2(uint32_t a, uint32_t b, uint32_t k)   /* k of 256 of b, all four bytes */
 {
@@ -843,13 +842,33 @@ static inline uint32_t lerp2(uint32_t a, uint32_t b, uint32_t k)   /* k of 256 o
            | ((((a >> 8) & 0xff00ffu) * (256 - k) + ((b >> 8) & 0xff00ffu) * k) & 0xff00ff00u);
 }
 
-/* How far towards the next texel, of 256, from f, where the pixel's
-   centre falls between the two (of 256), k Q8 the pixels a texel spans:
-   all of the change within the pixel at the edge. */
-static inline uint32_t sharpen(uint32_t f, i64 k)
+/* Four texels of the art itself (level 0), mixed for a pixel whose centre
+   falls fx, fy of 256 between them, k Q8 the pixels a texel spans: each
+   colour weighs what bilinear gives the texels of it, and the two that
+   weigh most are mixed, all of the change within the pixel where they
+   weigh the same. So where a texel spans pixels, an edge in the art is
+   a line, smooth and sharp, along where bilinear would blur it, never the
+   texels' steps; where it spans one, the mix is bilinear's. */
+static inline uint32_t contour(uint32_t c00, uint32_t c10, uint32_t c01, uint32_t c11, uint32_t fx, uint32_t fy, i64 k)
 {
-    i64 t = (((i64)f - 128) * k >> 8) + 128;
-    return (uint32_t)(t < 0 ? 0 : t > 256 ? 256 : t);
+    uint32_t c[4] = { c00, c10, c01, c11 }, w[4], at[4];
+    w[0] = (256 - fx) * (256 - fy), w[1] = fx * (256 - fy), w[2] = (256 - fx) * fy, w[3] = fx * fy;
+    for (int i = 0; i < 4; i++) {
+        at[i] = 0;
+        for (int j = 0; j < 4; j++)
+            at[i] += c[j] == c[i] ? w[j] : 0;
+    }
+    int a = 0, b = -1;
+    for (int i = 1; i < 4; i++)
+        a = at[i] > at[a] ? i : a;
+    for (int i = 0; i < 4; i++)
+        if (c[i] != c[a] && (b < 0 || at[i] > at[b]))
+            b = i;
+    if (b < 0)
+        return c[a];
+    i64 t = ((i64)at[b] << 8) / (at[a] + at[b]);   /* towards b, of 256: at most half */
+    t = ((t - 128) * k >> 8) + 128;
+    return lerp2(c[a], c[b], (uint32_t)(t < 0 ? 0 : t));
 }
 
 /* One level's texel at (u, v), Q16 texels of level 0, its four nearest
@@ -860,7 +879,7 @@ static uint32_t bilinear(const struct dr_img *im, const uint32_t *m, int L, uint
     int wl = im->wlog - L;
     uint32_t wm = ((1u << im->wlog) - 1) >> L, hm = ((1u << im->hlog) - 1) >> L, x0, x1, y0, y1;
     i64 uu = (i64)(u >> L) - 32768, vv = (i64)(v >> L) - 32768;   /* the texels' centres at half */
-    uint32_t fx = sharpen((uint32_t)(uu >> 8) & 255, (i64)ku << L), fy = sharpen((uint32_t)(vv >> 8) & 255, (i64)kv << L);
+    uint32_t fx = (uint32_t)(uu >> 8) & 255, fy = (uint32_t)(vv >> 8) & 255;
     if (repeat) {
         x0 = (uint32_t)(uu >> 16) & wm, x1 = (x0 + 1) & wm;
         y0 = (uint32_t)(vv >> 16) & hm, y1 = (y0 + 1) & hm;
@@ -877,9 +896,11 @@ static uint32_t bilinear(const struct dr_img *im, const uint32_t *m, int L, uint
         const uint8_t *p = im->px;
         c00 = im->pal[p[y0 << wl | x0]], c10 = im->pal[p[y0 << wl | x1]];
         c01 = im->pal[p[y1 << wl | x0]], c11 = im->pal[p[y1 << wl | x1]];
-    } else {
-        c00 = m[y0 << wl | x0], c10 = m[y0 << wl | x1], c01 = m[y1 << wl | x0], c11 = m[y1 << wl | x1];
+        if (c00 == c10 && c00 == c01 && c00 == c11)
+            return c00;
+        return contour(c00, c10, c01, c11, fx, fy, ku < kv ? ku : kv);
     }
+    c00 = m[y0 << wl | x0], c10 = m[y0 << wl | x1], c01 = m[y1 << wl | x0], c11 = m[y1 << wl | x1];
     return lerp2(lerp2(c00, c10, fx), lerp2(c01, c11, fx), fy);
 }
 
