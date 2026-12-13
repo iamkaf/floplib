@@ -74,6 +74,10 @@ jobs:
         run: tests/synth
       - name: The effects player
         run: tests/sfx
+      - name: Opus, held to libopus's reference vectors
+        run: tests/opus
+      - name: The music player
+        run: tests/music
       - run: example/build
       - run: example/check/check
       - name: A mark in a dev build

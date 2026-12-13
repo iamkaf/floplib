@@ -1,0 +1,44 @@
+#!/bin/sh
+# tests/music: music (sound/music.h), by tests/music.c, built by gcc and by
+# clang, on a piece and a cue that pack/sounds.c makes of the test's own
+# WAVs and loop sheets; their traces alike. Then a build with
+# AddressSanitizer and UndefinedBehaviorSanitizer plays them again, and
+# sound/music.c is built freestanding for Linux and Windows, needing
+# nothing but sfx.c's section, opus.c and the compiler's own memset and
+# memcpy. Run from the repository's root; into build/music/.
+set -eu
+out=build/music
+mkdir -p "$out"
+src="sound/music.c sound/sfx.c sound/place.c sound/opus.c base/fix.c"
+cc -std=c11 -O2 -Wall -Wextra -Werror -o "$out/sounds" pack/sounds.c
+for cc in gcc clang; do
+    # shellcheck disable=SC2086
+    $cc -std=c11 -O2 -Wall -Wextra -Werror -include example/manifest.h -I . -DSFX_OPUS=1 -o "$out/music-$cc" tests/music.c $src -lm
+done
+"$out/music-gcc" wav "$out"
+printf 'fight fight.txt opus class=music kbps=48\ncue cue.txt opus class=music kbps=32\n' > "$out/sounds.txt"
+"$out/sounds" --sounds "$out/sounds.txt" > "$out/snds"
+for cc in gcc clang; do
+    "$out/music-$cc" run "$out/snds" > "$out/trace-$cc" || { grep FAIL "$out/trace-$cc" >&2; exit 1; }
+    tail -1 "$out/trace-$cc"
+done
+cmp -s "$out/trace-gcc" "$out/trace-clang" || { echo "FAIL tests/music: gcc's and clang's traces differ" >&2; exit 1; }
+san=
+for cc in clang gcc; do
+    # shellcheck disable=SC2086
+    if $cc -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -include example/manifest.h -I . \
+        -DSFX_OPUS=1 -o "$out/music-asan" tests/music.c $src -lm 2>/dev/null; then san=$cc; break; fi
+done
+[ -n "$san" ] || { echo "FAIL tests/music: neither gcc nor clang builds with AddressSanitizer here" >&2; exit 1; }
+"$out/music-asan" run "$out/snds" > "$out/trace-asan" || { grep FAIL "$out/trace-asan" >&2; exit 1; }
+cmp -s "$out/trace-gcc" "$out/trace-asan" || { echo "FAIL tests/music: the sanitized build's trace differs" >&2; exit 1; }
+flags="-std=c11 -ffreestanding -fno-builtin -nostdlib -Os -Wall -Wextra -Werror -include example/manifest.h -I . -DSFX_OPUS=1 -c"
+# shellcheck disable=SC2086
+gcc $flags sound/music.c -o "$out/free-gcc.o"
+# shellcheck disable=SC2086
+clang --target=x86_64-pc-windows-msvc $flags sound/music.c -o "$out/free-win.o"
+for o in "$out/free-gcc.o" "$out/free-win.o"; do
+    und=$(llvm-nm -u "$o" | awk '{print $NF}' | grep -v '^sfx_entry$\|^sfx_section$\|^op_seek$\|^op_more$\|^memset$\|^memcpy$' || true)
+    [ -z "$und" ] || { echo "FAIL tests/music: sound/music.c needs $und ($o)" >&2; exit 1; }
+done
+echo "ok: tests/music"

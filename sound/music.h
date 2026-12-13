@@ -1,0 +1,60 @@
+/* sound/music.h: music from Opus recordings, in integers, the same from gcc
+   and clang: pieces of layers, looping, faded and crossfaded, at a rate.
+
+   - A piece is what pack/sounds.c makes of a loop sheet (pack/sounds.py
+     says how one is written): its first layer, named as the sheet's line
+     is, and the layers that follow it, each an Opus recording of its own
+     length. A plain Opus recording is a piece of one layer.
+   - Its layers play on one clock: every layer starts at frame 0 together,
+     and each runs round its own loop (from its loop in to its loop out)
+     as the clock passes it, even while it is silent; one that plays once
+     ends at its end. So a 5 s drum loop and a 10 s brass cycle stay on the
+     beat of a 40 s bed for as long as the piece plays.
+   - Each layer has a gain the game fades (mu_fade): a combat loop's drums
+     come in as a fight heats up. A piece starts with its first layer at
+     full and the rest silent. A silent layer is not decoded at all, only
+     counted on; it is decoded again from where the clock has got to when
+     it is faded in, so a piece costs only what is heard.
+   - Two pieces at most play at once: mu_play fades the new one in and the
+     one playing out, over the ticks it is given.
+   - A rate (mu_rate) plays every piece faster or slower, its pitch with
+     it: 50/51 is a radio's late-night drag. Each layer is resampled to
+     the game's rate through a cubic (Catmull-Rom), as sfx.c's recordings
+     are; at a rate of 1 at 48 kHz it is the decoded samples exactly.
+
+   It plays the recordings of the section sfx_load took (sound/sfx.h), so
+   a game links sound/sfx.c, built with SFX_OPUS, and sound/opus.c with
+   it: each layer keeps a decoder (9.2 KB) beside the state. Every call
+   changes one struct, reset by mu_reset and hashed by mu_hash, and the
+   decoders, which hold a pointer and are not hashed; what they decode
+   is. A game sets MU_LAYERS in its manifest to change it. Gains are Q12
+   (4096 as recorded), the rate Q16 (65536 as recorded). */
+
+#ifndef MUSIC_H
+#define MUSIC_H
+
+#include <stdint.h>
+#include "../floplib.h"
+
+#ifndef MU_LAYERS
+#define MU_LAYERS 4                    /* layers a piece: those past it are not played */
+#endif
+#define MU_PIECES 2                    /* pieces at once: the one fading in and the one fading out */
+
+void mu_reset(void);                   /* silence: nothing playing, at a rate of 1 and a level of 4096 */
+/* Piece n (sfx_find's number of its first layer) faded in over ticks (0:
+   at once), and the one playing faded out as long: 0, or -1 if n is not
+   an Opus recording, when nothing changes. The piece playing already is
+   left as it is. */
+int  mu_play(int n, int ticks);
+void mu_stop(int ticks);               /* the piece playing faded out over ticks */
+void mu_fade(int layer, int32_t gain, int ticks);   /* layer 0 .. of the piece playing to gain over ticks */
+void mu_rate(int32_t rate, int ticks); /* every piece's rate eased to rate (Q16, 1/4 to 4) over ticks */
+void mu_level(int32_t gain);           /* the music's own level, under the meter's (each layer's vol) */
+int  mu_playing(void);                 /* the piece playing (its number), or -1 */
+/* This tick's music, n stereo frames, added into lr (left, right, ...).
+   Once a tick. */
+void mu_render(int32_t *lr, int n);
+uint32_t mu_hash(void);
+
+#endif
