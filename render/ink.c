@@ -324,7 +324,7 @@ static void edges_job(const void *arg, uint32_t *px, int y0, int y1)
             d = ex < ey ? ex : ey;
             if (d >= R)
                 continue;
-            a = (int32_t)((i64)e->a * (R - d) / R);
+            a = (int32_t)(e->a * (uint32_t)(R - d) / (uint32_t)R);   /* in 32 bits: the amount under 2^12, the reach 2^18 */
             put(row + x, e->rgb, (uint32_t)(a > 256 ? 256 : a));
         }
     }
@@ -384,8 +384,12 @@ static void side_job(const void *arg, uint32_t *px, int y0, int y1)
         for (int x = 0; x < fr_w; x++) {
             int32_t ex, d, w, a;
             int k = x / SIDE_GRID, fx = x - k * SIDE_GRID;
-            if (!band && x == xr && fr_w - xr > x)
+            if (!band && x >= xr && x < fr_w - xr)   /* the row's middle, out of reach */
                 x = fr_w - xr, k = x / SIDE_GRID, fx = x - k * SIDE_GRID;
+            if (!(top[k] | top[k + 1] | bot[k] | bot[k + 1])) {   /* a cell turned from the side: none of it */
+                x = k * SIDE_GRID + SIDE_GRID - 1;
+                continue;
+            }
             ex = x < fr_w / 2 ? x * 256 + 128 : (fr_w - 1 - x) * 256 + 128;
             d = ex < ey ? ex : ey;
             if (d >= R)
@@ -393,7 +397,7 @@ static void side_job(const void *arg, uint32_t *px, int y0, int y1)
             w = ((top[k] * (SIDE_GRID - fx) + top[k + 1] * fx) * (SIDE_GRID - fy) +
                  (bot[k] * (SIDE_GRID - fx) + bot[k + 1] * fx) * fy) / (SIDE_GRID * SIDE_GRID);
             a = (int32_t)((i64)s->a * w >> 8);
-            a = (int32_t)((i64)a * (R - d) / R);
+            a = (int32_t)((uint32_t)a * (uint32_t)(R - d) / (uint32_t)R);   /* both under 2^16 and 2^18: in 32 bits */
             if (a > 0)
                 put(line + x, s->rgb, (uint32_t)(a > 256 ? 256 : a));
         }
