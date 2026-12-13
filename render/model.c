@@ -1061,33 +1061,50 @@ static void pose(const struct md_model *o, const int32_t (*world)[12], int32_t x
     posed_held = 1;
 }
 
+/* posed vertex i's light, by its normal turned as the pose turns it; -1 without one */
+static int32_t posed_light(const struct md_model *o, int i, const int32_t basis[3][3], int mirror)
+{
+    const int8_t *n = mn[o->v0 + i];
+    i64 t[3], w[3];
+
+    if (!(n[0] | n[1] | n[2]))
+        return -1;
+    if (vnode[o->v0 + i] == SKINNED)
+        skin(o->v0 + i, 1, t);
+    else
+        turn(vnode[o->v0 + i], n[0], n[1], n[2], t);
+    if (mirror)
+        t[0] = -t[0];
+    for (int j = 0; j < 3; j++)
+        w[j] = (t[0] * basis[j][0] + t[1] * basis[j][1] + t[2] * basis[j][2]) >> 7;
+    return dr_light(w[0], w[1], w[2]);
+}
+
 int md_draw_posed(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3],
                   int32_t scale, int mirror, const int32_t (*world)[12], const uint8_t *hide)
 {
     static struct cam cam[MD_VERTS];
     static int32_t light[MD_VERTS], fog[MD_VERTS];
+    static uint8_t known[MD_VERTS];    /* 1 its fog worked out, 2 its light */
     const struct md_model *o;
-    int i, j, drawn = 0;
+    int i, j, drawn = 0, last = -1;
 
     if (k < 0 || k >= md_n || md[k].m.nodes > 256 || far_off(md + k, v, x, y, z, scale))
         return 0;
     o = md + k;
     pose(o, world, x, y, z, basis, scale, mirror);
+    /* Where each corner lands; its fog and light only when a face drawn
+       asks. Lighting leaves the light's share in dr_sun, which a face reads
+       after: the last corner with a normal is lit here, as when every
+       corner was, and a corner lit later keeps dr_sun as it was. */
     for (i = 0; i < o->nv; i++) {
         const int8_t *n = mn[o->v0 + i];
-        i64 t[3], w[3];
         cam[i] = vw_cam(v, wp[i][0], wp[i][1], wp[i][2]);
-        fog[i] = dr_fog(cam[i]);
-        if (vnode[o->v0 + i] == SKINNED)
-            skin(o->v0 + i, 1, t);
-        else
-            turn(vnode[o->v0 + i], n[0], n[1], n[2], t);
-        if (mirror)
-            t[0] = -t[0];
-        for (j = 0; j < 3; j++)
-            w[j] = (t[0] * basis[j][0] + t[1] * basis[j][1] + t[2] * basis[j][2]) >> 7;
-        light[i] = n[0] | n[1] | n[2] ? dr_light(w[0], w[1], w[2]) : -1;
+        known[i] = 0;
+        last = n[0] | n[1] | n[2] ? i : last;
     }
+    if (last >= 0)
+        light[last] = posed_light(o, last, basis, mirror), known[last] = 2;
     for (i = 0; i < o->nt; i++) {
         const struct tri *q = mt + o->t0 + i;
         i64 n[3], s;
@@ -1103,16 +1120,25 @@ int md_draw_posed(int k, const struct view *v, int32_t x, int32_t y, int32_t z, 
             unit14(n);
         for (j = 0; j < 3; j++) {
             int vi = q->v[j];
+            if (!(known[vi] & 1))
+                fog[vi] = dr_fog(cam[vi]), known[vi] |= 1;
             d[j].c = cam[vi];
             d[j].f = fog[vi];
             if (q->glow && glow_ramp >= 0)
                 d[j].l = 255;          /* it gives light: its full colour (md_light) */
-            else if (s <= 0 || light[vi] < 0) {
-                if (flat < 0)
-                    flat = s <= 0 ? dr_light(-n[0], -n[1], -n[2]) : dr_light(n[0], n[1], n[2]), fsun = dr_sun;
-                d[j].l = flat;
-            } else
-                d[j].l = light[vi];
+            else {
+                if (s > 0 && !(known[vi] & 2)) {
+                    int32_t keep = dr_sun;
+                    light[vi] = posed_light(o, vi, basis, mirror), known[vi] |= 2;
+                    dr_sun = keep;
+                }
+                if (s <= 0 || light[vi] < 0) {
+                    if (flat < 0)
+                        flat = s <= 0 ? dr_light(-n[0], -n[1], -n[2]) : dr_light(n[0], n[1], n[2]), fsun = dr_sun;
+                    d[j].l = flat;
+                } else
+                    d[j].l = light[vi];
+            }
             d[j].u = muv[o->v0 + vi][0] + (img_paint[q->img] ? md_paint * 8192 : 0), d[j].v = muv[o->v0 + vi][1];
         }
         if (md_level != 256 && !(q->glow && glow_ramp >= 0))
