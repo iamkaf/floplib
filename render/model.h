@@ -154,6 +154,15 @@ extern int md_glow_emissive;           /* 1: a material with an emissive colour 
 extern int md_far;                     /* pixels: a model narrower on the picture is not drawn; 0 draws every one */
 extern int md_cast_sun;                /* 1: md_cast hands the mask only what faces the sun, and what is double-sided */
 extern int md_normals;                 /* 1: the game lights the picture after it is drawn (below) */
+#if RD_TINT
+/* MD_BOUNCE in md_colour_light reads vertex alpha as the occlusion
+   multiplier instead, and RGB as extra light levels. md_fill supplies
+   extra levels at draw time (a light probe, 0xRRGGBB), including for
+   models without colours. Neither adds to the share a shadow takes.
+   Glowing faces and md_normals ignore both. */
+#define MD_BOUNCE 2
+extern uint32_t md_fill;
+#endif
 extern int md_colour_light;            /* 1: each vertex's colour scales its light (above): read at md_load */
 extern int md_level;                   /* each vertex's light times md_level / 256 at each draw (above); 256 at first */
 #define MD_SHARE 253                   /* md_normals: a face's share of the sun, all a shadow may take */

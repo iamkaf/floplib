@@ -240,7 +240,13 @@ int32_t dr_fog(struct cam c)
 /* A projected corner: SUB pixels, inverse depth (fr_z's), light and fog
    in Q16, and texture coordinates, in 1/256 texel, times the inverse
    depth over 256, so that they stay straight in perspective. */
-struct sv { int32_t x, y, z, l, f; i64 s, t; };
+struct sv {
+    int32_t x, y, z, l, f;
+#if RD_TINT
+    int32_t rg, bg;
+#endif
+    i64 s, t;
+};
 
 /* A textured polygon: its material's tile, and what picks a texel's
    level of detail. */
@@ -691,6 +697,36 @@ static void image_row(int y)
 }
 #endif
 
+/* The two differences ride together in a 64-bit step. The low
+   half is positive throughout the row (bias 64), so a negative
+   step there borrows back exactly what its sign extension took.
+   Round only at the pixel, with four levels added at the corner. */
+#if RD_TINT
+static int32_t difference(int d)
+{
+    return ((d < -64 ? -64 : d > 56 ? 56 : d) + 68) << 16;
+}
+
+static uint64_t pair(int32_t r, int32_t b)
+{
+    return ((uint64_t)r << 32) + (uint64_t)(i64)b;
+}
+
+static inline uint32_t tinted(uint32_t c, uint64_t tint)
+{
+    uint32_t bits = ((uint32_t)(tint >> 23) & 0xf0000000) | ((uint32_t)(tint << 5) & 0x0f000000);
+    return (c & 0xffffff) | (bits ^ 0x88000000u);
+}
+#define TINT_ARG , uint64_t tint, uint64_t step
+#define TINT_PASS , tint, step
+#define TINT_STEP , tint += step
+#else
+#define TINT_ARG
+#define TINT_PASS
+#define TINT_STEP
+#define tinted(c, tint) (c)
+#endif
+
 /* A row of an image on a face (dr_img): span()'s steps, a texel each
    pixel, its colour kept beside the word (frame.h's fr_ic), a cutout's
    clear texels passed over. dsy, dty and zqy are s's, t's and zq's steps a
@@ -699,7 +735,7 @@ static void image_row(int y)
 #if !RD_BANDS
 static void img_span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int xe, int y, uint32_t base,
                      uint32_t l, uint32_t f, i64 s, i64 t, uint32_t dl, uint32_t df, i64 ds, i64 dt, i64 zq, i64 zqx,
-                     i64 dsy, i64 dty, i64 zqy MODE_ARG)
+                     i64 dsy, i64 dty, i64 zqy TINT_ARG MODE_ARG)
 {
 #if RD_BANDS
     (void)by0, (void)by1;
@@ -766,7 +802,7 @@ static void img_span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int x
                 }
             }
         }
-        for (k = 0; k < n; k++, x++, zq += zqx, l += dl, f += df, u += (uint32_t)du, v += (uint32_t)dv) {
+        for (k = 0; k < n; k++, x++, zq += zqx, l += dl, f += df, u += (uint32_t)du, v += (uint32_t)dv TINT_STEP) {
             uint32_t c;
             int L;
             if (ZI(zq) <= zb[x])
@@ -807,7 +843,7 @@ static void img_span(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int x
                 continue;
             zb[x] = ZI(zq);
             g[x] = base | (l >> 16 & 255) << 8 | (f >> 16 & 255) << 16;
-            ic[x] = c;
+            ic[x] = tinted(c, tint);
             iz[x] = ZI(zq);
             if (nb)
                 nb[x] = nrm;
@@ -906,7 +942,7 @@ static uint32_t bilinear(const struct dr_img *im, const uint32_t *m, int L, uint
 
 static void img_smooth(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int xe, int y, uint32_t base,
                        uint32_t l, uint32_t f, i64 s, i64 t, uint32_t dl, uint32_t df, i64 ds, i64 dt, i64 zq, i64 zqx,
-                       i64 dsy, i64 dty, i64 zqy MODE_ARG)
+                       i64 dsy, i64 dty, i64 zqy TINT_ARG MODE_ARG)
 {
     const struct dr_img *im = tp->img;
     uint64_t S = (uint64_t)s, T = (uint64_t)t;
@@ -965,7 +1001,7 @@ static void img_smooth(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int
         L = lq >> 4, fr = (lq & 15) << 4;   /* the level below, and how far towards the next, of 256 */
         if (L >= top)
             fr = 0;
-        for (k = 0; k < n; k++, x++, zq += zqx, l += dl, f += df, u += (uint32_t)du, v += (uint32_t)dv) {
+        for (k = 0; k < n; k++, x++, zq += zqx, l += dl, f += df, u += (uint32_t)du, v += (uint32_t)dv TINT_STEP) {
             uint32_t c;
             if (ZI(zq) <= zb[x])
                 continue;
@@ -989,7 +1025,7 @@ static void img_smooth(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int
                 continue;
             zb[x] = ZI(zq);
             g[x] = base | (l >> 16 & 255) << 8 | (f >> 16 & 255) << 16;
-            ic[x] = c;
+            ic[x] = tinted(c, tint);
             iz[x] = ZI(zq);
             any = 1;
         }
@@ -1205,7 +1241,7 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
     struct edge L, S = { 0, 0 };
     i64 area, dx1, dy1, dx2, dy2, hx[2] = { 0, 0 }, hy[2] = { 0, 0 }, zx, zy;
     uint64_t kz;
-    int32_t gx[2], gy[2];
+    int32_t gx[4], gy[4];
     int y, mid, end;
     const struct dr_img *solid = MORE && tp && tp->img && !tp->img->wlog && !tp->img->hlog ? tp->img : 0;
 
@@ -1252,6 +1288,13 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
     gy[i] = (int32_t)(((i64)(c->A - a->A) * dx1 - (i64)(b->A - a->A) * dx2) * ONE / area)
     GRAD(0, l);
     GRAD(1, f);
+#if RD_TINT
+    if (tp && tp->img) {
+        GRAD(2, rg);
+        GRAD(3, bg);
+    } else
+        gx[2] = gy[2] = gx[3] = gy[3] = 0;
+#endif
 #undef GRAD
     if (tp && !solid) {
         hx[0] = uv_grad(b->s - a->s, dy2, c->s - a->s, dy1, area);
@@ -1397,6 +1440,11 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
         ey = y * ONE + HALF - a->y;
         l = (uint32_t)a->l + (uint32_t)((gx[0] * ex + gy[0] * ey) >> SUB);
         f = (uint32_t)a->f + (uint32_t)((gx[1] * ex + gy[1] * ey) >> SUB);
+#if RD_TINT
+        uint64_t tint = pair((uint32_t)a->rg + (uint32_t)((gx[2] * ex + gy[2] * ey) >> SUB),
+                             (uint32_t)a->bg + (uint32_t)((gx[3] * ex + gy[3] * ey) >> SUB));
+        uint64_t step = pair(gx[2], gx[3]);
+#endif
         /* A material without a texture is an image of one texel. It
            still has its own colour, depth and normal, but no coordinates
            to interpolate and divide by inverse depth. */
@@ -1404,7 +1452,7 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
             uint64_t z = kz + (uint64_t)zx * x;
             int i = y * FR_W + x, any = 0;
 
-            for (; x < xe; x++, i++, z += (uint64_t)zx, l += gx[0], f += gx[1])
+            for (; x < xe; x++, i++, z += (uint64_t)zx, l += gx[0], f += gx[1] TINT_STEP)
                 if (ZI(z) > fr_z[i]) {
                     /* The texel at each pixel drawn, as img_span() reads
                        it: the same picture even if what is drawn changes it. */
@@ -1413,7 +1461,7 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
                         continue;
                     fr_z[i] = fr_iz[i] = ZI(z);
                     fr_g[i] = base | (l >> 16 & 255) << 8 | (f & 0xff0000);
-                    fr_ic[i] = col;
+                    fr_ic[i] = tinted(col, tint);
                     if (M_NBUF)
                         M_NBUF[i] = dr_nrm;
                     any = 1;
@@ -1431,7 +1479,7 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
             i64 zq = (i64)((kz + (uint64_t)zx * x) & 0xffffffffffffu);
             if (MORE && tp->img)
                 IMG_SPAN(tp, fr_g + y * FR_W, fr_z + y * FR_W, x, xe, y, base, l, f, s0, t0, gx[0], gx[1], hx[0], hx[1], zq, zx,
-                         hy[0], hy[1], zy MODE_PASS);
+                         hy[0], hy[1], zy TINT_PASS MODE_PASS);
             else
                 span(tp, fr_g + y * FR_W, fr_z + y * FR_W, x, xe, y, base, l, f, s0, t0, gx[0], gx[1], hx[0], hx[1], zq, zx);
         }
@@ -1856,6 +1904,12 @@ void dr_poly_any(const struct dv *in, int n, int ramp, int cull, int any)
                 if (MORE && dr_img) {
                     o[m].u = mix(w->u, x->u, t);
                     o[m].v = mix(w->v, x->v, t);
+#if RD_TINT
+                    if (cull & DR_TINT) {
+                        o[m].rg = (int16_t)mix(w->rg, x->rg, t);
+                        o[m].bg = (int16_t)mix(w->bg, x->bg, t);
+                    }
+#endif
                 }
                 o[m++].f = mix(w->f, x->f, t);
             }
@@ -1889,6 +1943,10 @@ void dr_poly_any(const struct dv *in, int n, int ramp, int cull, int any)
         l -= below;
         /* Half a step up, so that rounding across the face never takes a
            level below 0 or above 255. */
+#if RD_TINT
+        s[i].rg = difference(dr_img && (cull & DR_TINT) ? v[i].rg : 0);
+        s[i].bg = difference(dr_img && (cull & DR_TINT) ? v[i].bg : 0);
+#endif
         s[i].l = (l < 0 ? 0 : l > 255 ? 255 : l) << 16 | 0x8000;
         s[i].f = (f < 0 ? 0 : f > 255 ? 255 : f) << 16 | 0x8000;
     }

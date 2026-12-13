@@ -56,11 +56,22 @@ static inline int32_t dr_floor(int32_t d, int32_t zoom)
                                           levels as given, and the room's light leaves it as it is (a shaft
                                           of light) */
 
+#if RD_TINT
+/* With DR_TINT an image carries two more light levels relative to
+   green (l). Clipped and interpolated like l, stored in the texel's
+   spare alpha byte after the cutout test: signed steps of 8 levels,
+   -64 .. +56. Shadows can then still take the sun from all three. */
+#define DR_TINT 16
+#endif
+
 struct dv {
     struct cam c;                      /* where, in the eye's frame */
     int32_t l, f;                      /* light and fog, 0 .. 255 */
     int32_t u, v;                      /* where on dr_img, Q16 of it across and down, (0, 0) its top left: read only
                                           while dr_img is set */
+#if RD_TINT
+    int16_t rg, bg;                    /* red and blue minus green, in light levels */
+#endif
 };
 
 /* An image on a face. While dr_img is set, dr_poly draws each polygon

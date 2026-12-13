@@ -35,6 +35,9 @@
      The hard finish (look.flat) and the sky's own patterns (place.h's
      arch.dither, sky.bands) are as they were. Default 0: the pattern, and
      the code compiled as it was.
+   - RD_TINT: 1 for RGB light on images (draw.h, model.h). Like
+     RD_ROLL, define it in the manifest so all files see the same
+     struct dv. Default 0, a single light level.
    - RD_ROLL: 1 for a view that rolls (view.h): an eye that faces any
      way, upside down included. It changes struct view, so it is defined
      where every file sees it before view.h, the game's manifest, not

@@ -49,6 +49,10 @@ int md_glow_emissive;
 int md_far, md_cast_sun;
 int md_normals;
 int md_colour_light;
+#if RD_TINT
+uint32_t md_fill;
+static uint8_t bounce[MD_VERTS][3];
+#endif
 int md_level = 256;
 static int glow_ramp = -1;             /* md_light's */
 
@@ -560,6 +564,12 @@ static int bake(struct md_model *o)
             for (j = 0; j < 3; j++)
                 mn[nv][j] = (int8_t)(len ? (i64)q[j] * 127 / len : 0);
             muv[nv][0] = v.t[0], muv[nv][1] = v.t[1];
+#if RD_TINT
+            if (md_colour_light == MD_BOUNCE && (mesh.has & FLM_HAS_COLOURS)) {
+                mlit[nv] = v.c[3];
+                for (int c = 0; c < 3; c++) bounce[nv][c] = v.c[c];
+            } else
+#endif
             mlit[nv] = (uint8_t)(md_colour_light && (mesh.has & FLM_HAS_COLOURS)
                                  ? (v.c[0] * 77 + v.c[1] * 150 + v.c[2] * 29 + 128) >> 8 : 255);
 #if MD_POSED
@@ -632,6 +642,9 @@ int md_load(const uint8_t *p, uint32_t size)
     uint32_t n, k, sizes[MD_MODELS + 1];
 
 #define U32(at) ((uint32_t)(at)[0] | (uint32_t)(at)[1] << 8 | (uint32_t)(at)[2] << 16 | (uint32_t)(at)[3] << 24)
+#if RD_TINT
+    __builtin_memset(bounce, 0, sizeof bounce);
+#endif
     md_n = 0, nv = 0, nt = 0, nimg = 0, ntex = 0, npx = 0, npiece = 0, glow_ramp = -1;
 #if MD_POSED
     nunrest = 0, njoint = 0;
@@ -738,21 +751,37 @@ static void lit_after(struct dv *d, const struct tri *q, const i64 *n, i64 seen)
 
 /* md_colour_light: each corner's light scaled by its vertex's grey (v0 the model's first vertex), and the
    share a shadow takes of the face scaled by their mean, so that a shadow leaves what the sky gave it */
-static void colour_light(struct dv *d, const struct tri *q, int v0, int32_t share)
+static int colour_light(struct dv *d, const struct tri *q, int v0, int32_t share)
 {
     int32_t sum = 0;
 
+#if RD_TINT
+    if (md_colour_light == MD_BOUNCE && !(q->glow && glow_ramp >= 0)) {
+        for (int j = 0; j < 3; j++) {
+            int v = v0 + q->v[j], k = mlit[v];
+            const uint8_t *rgb = bounce[v];
+            int g = rgb[1] + (int)(md_fill >> 8 & 255);
+            d[j].l = d[j].l * k / 255 + g;
+            d[j].rg = rgb[0] + (int)(md_fill >> 16 & 255) - g;
+            d[j].bg = rgb[2] + (int)(md_fill & 255) - g;
+            sum += k;
+        }
+        dr_s = sh_on ? share * sum / (3 * 255) : -1;
+        return DR_TINT;
+    }
+#endif
     if (!md_colour_light)
-        return;
+        return 0;
     dr_s = -1;
     if (q->glow && glow_ramp >= 0)
-        return;
+        return 0;
     for (int j = 0; j < 3; j++) {
         int32_t k = mlit[v0 + q->v[j]];
         d[j].l = d[j].l * k / 255, sum += k;
     }
     if (sh_on)
         dr_s = share * sum / (3 * 255);
+    return 0;
 }
 
 static void place_at(const struct md_model *o, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3],
@@ -818,14 +847,15 @@ int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const 
         }
         if (md_level != 256 && !(q->glow && glow_ramp >= 0))
             level(d);
+        int flags = 0;
         if (md_normals)
             lit_after(d, q, n, s);
         else
-            colour_light(d, q, o->v0, fsun);
+            flags = colour_light(d, q, o->v0, fsun);
         dr_img = &img[q->img];
         dr_img_lod = q->lod;
         img_box(d, &img[q->img]);
-        dr_poly(d, 3, q->glow && glow_ramp >= 0 ? glow_ramp : 0, 0);
+        dr_poly(d, 3, q->glow && glow_ramp >= 0 ? glow_ramp : 0, flags);
         drawn++;
     }
     dr_img = 0;
@@ -1043,14 +1073,15 @@ int md_draw_posed(int k, const struct view *v, int32_t x, int32_t y, int32_t z, 
         }
         if (md_level != 256 && !(q->glow && glow_ramp >= 0))
             level(d);
+        int flags = 0;
         if (md_normals)
             lit_after(d, q, n, s);
         else
-            colour_light(d, q, o->v0, fsun);
+            flags = colour_light(d, q, o->v0, fsun);
         dr_img = &img[q->img];
         dr_img_lod = q->lod;
         img_box(d, &img[q->img]);
-        dr_poly(d, 3, q->glow && glow_ramp >= 0 ? glow_ramp : 0, 0);
+        dr_poly(d, 3, q->glow && glow_ramp >= 0 ? glow_ramp : 0, flags);
         drawn++;
     }
     dr_img = 0;

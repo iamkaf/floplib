@@ -133,7 +133,9 @@ void fr_fig_ramp(int id, const uint32_t *rgb);                    /* 1 if ramp r
                                           a figure that marks what it draws, not its figures' ramp
                                           (a room's figures) */
 
-/* Images on faces (draw.h's dr_img). Where a polygon with an image is
+/* Images on faces (draw.h's dr_img).
+   With RD_TINT the texel alpha byte holds the light differences
+   (draw.h), 0 for neutral light. Where an image is
    drawn, its pixel keeps the image's texel in fr_ic and the depth it was
    drawn at in fr_iz, beside its word, and fr_iy0 .. fr_iy1 (the last past
    the end) hold the rows. The finish shows such a pixel, while it is still

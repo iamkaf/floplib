@@ -90,6 +90,10 @@ int fr_iy0 = FR_H, fr_iy1;
 static uint32_t img_dark = 96;
 static uint16_t img_k[256];            /* each level's share of the texel, of 256 */
 
+#if RD_TINT
+static uint16_t tint_k[256][16];       /* by green level and signed difference in steps of eight */
+#endif
+
 void fr_img_dark(int dark)
 {
     int i;
@@ -97,6 +101,13 @@ void fr_img_dark(int dark)
     img_dark = dark < 0 ? 0 : dark > 256 ? 256 : (uint32_t)dark;
     for (i = 0; i < 256; i++)
         img_k[i] = (uint16_t)(img_dark + ((256 - img_dark) * (uint32_t)i + 127) / 255);
+#if RD_TINT
+    for (i = 0; i < 256; i++)
+        for (int j = 0; j < 16; j++) {
+            int l = i + (j < 8 ? j : j - 16) * 8;
+            tint_k[i][j] = img_k[l < 0 ? 0 : l > 255 ? 255 : l];
+        }
+#endif
 }
 
 /* Colours of its own (fr_own_ramp): each ramp's, its haze as the flat
@@ -495,8 +506,14 @@ static void flat_look(const struct look *l)
 
 static inline uint32_t lit_texel(uint32_t v, uint32_t c)
 {
+#if RD_TINT
+    const uint16_t *k = tint_k[v >> 8 & 255];
+    return (((c >> 16 & 255) * k[c >> 28] >> 8) << 16) | (((c >> 8 & 255) * k[0]) & 0xff00)
+         | ((c & 255) * k[c >> 24 & 15] >> 8);
+#else
     uint32_t k = img_k[v >> 8 & 255];
     return ((c & 0xff00ff) * k >> 8 & 0xff00ff) | ((c & 0xff00) * k >> 8 & 0xff00);
+#endif
 }
 
 /* An image's pixel: its texel c lit by its word v's level, from img_dark
