@@ -12,7 +12,7 @@ rm -rf "$out"
 mkdir -p "$out"
 for cc in gcc clang; do
     $cc -O2 -Wall -Wextra -Werror -DFLOP_DEV -include example/manifest.h -I . -o "$out/marks-$cc" \
-        tests/marks.c dev/dev.c dev/keep.c dev/mark.c example/core.c base/data.c heddle/unpack.c
+        tests/marks.c dev/dev.c dev/keep.c dev/mark.c example/core.c base/data.c base/fix.c sound/sfx.c sound/place.c heddle/unpack.c
     FLOP_SESSIONS="$out/sessions-$cc" "$out/marks-$cc" "$out/clean-$cc.rgb" build/example/EXAMPLE.DAT > "$out/run-$cc.txt" ||
         { cat "$out/run-$cc.txt"; exit 1; }
     s=$(ls -d "$out/sessions-$cc"/*)
@@ -20,8 +20,10 @@ for cc in gcc clang; do
     check/replay/replay check "$s" --harness build/example/check/harness-gcc -d build/example/EXAMPLE.DAT > "$out/replay-$cc.txt" ||
         { echo "FAIL tests/marks: $(cat "$out/replay-$cc.txt")"; exit 1; }
 done
+gcc -std=c11 -Os -ffreestanding -nostdlib -Wall -Wextra -Werror -DFLOP_DEV -include example/manifest.h -I . \
+    -DGAME_MARK_KEY='FLOP_KEY_F(12)' -DGAME_MARK_NAME='"F12"' -c dev/mark.c -o "$out/mark-f12.o"
 mkdir -p "$out/core"
-for f in example/core base/rt base/data; do
+for f in example/core base/rt base/data sound/sfx sound/place base/fix; do
     gcc -std=c11 -Os -ffreestanding -nostdlib -fno-stack-protector -fno-pic -Wall -Wextra -Werror \
         -include example/manifest.h -c "$f.c" -o "$out/core/${f##*/}.o"
 done

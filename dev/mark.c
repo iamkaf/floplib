@@ -1,4 +1,6 @@
-/* dev/mark.c: marks, in a dev build: Tab holds the game and takes up to
+/* dev/mark.c: marks, in a dev build: Tab (or the key the game's manifest
+   names, GAME_MARK_KEY, with GAME_MARK_NAME to show, where its own
+   controls use Tab) holds the game and takes up to
    four lines of words over the picture as it stands; Enter keeps them,
    with the picture, in the session (keep.c), and Escape drops them. The
    dev build says so in a corner all the time, and plainly for its first
@@ -45,7 +47,10 @@
 const char *flop_keep_dir(void);
 uint32_t    flop_keep_ticks(void);
 
-#define KEY_TAB 0x2b                     /* its HID usage */
+#ifndef GAME_MARK_KEY
+#define GAME_MARK_KEY  FLOP_KEY_TAB      /* the key that marks */
+#define GAME_MARK_NAME "Tab"
+#endif
 #define BUTTONS (FLOP_MOUSE_LEFT | FLOP_MOUSE_RIGHT | FLOP_MOUSE_MIDDLE)
 #define LEFT    (FLOP_W / 16)            /* the box's margin */
 #define WRAP    ((FLOP_W - 2 * LEFT) / 6) /* letters a line of it holds */
@@ -204,13 +209,15 @@ int flop_mark_before(struct flop_input *in, const uint32_t *pixels)
     }
     buttons &= in->mouse;
     in->mouse &= (uint8_t)~buttons;
-    tab = flop_key(in, KEY_TAB);
+    tab = flop_key(in, GAME_MARK_KEY);
     if (!typing && tab && !was) {
         if (!dir)
             say("Marks are not kept: the session could not be written", 3);
         else {
-            typing = held = 1, n = 0, words[0] = 0;
+            typing = 1, n = 0, words[0] = 0;   /* what the key itself typed is not the words' */
             tick = flop_keep_ticks() ? flop_keep_ticks() - 1 : 0;
+            in->ntyped = 0;
+            return 1;
         }
     }
     if (!held)
@@ -292,7 +299,7 @@ void flop_mark_after(uint32_t *px)
     }
     if (frames < 15 * FLOP_HZ) {
         shade(px, 0, 4, FLOP_W, 15);
-        tx_centre(px, FLOP_W / 2, 8, "Press Tab to mark this moment for the agents", 1, GOLD);
+        tx_centre(px, FLOP_W / 2, 8, "Press " GAME_MARK_NAME " to mark this moment for the agents", 1, GOLD);
     }
-    tx_text(px, 4, FLOP_H - 11, "Tab: mark", 1, GOLD);
+    tx_text(px, 4, FLOP_H - 11, GAME_MARK_NAME ": mark", 1, GOLD);
 }
