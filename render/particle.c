@@ -377,7 +377,15 @@ static void mist_job(const void *arg, uint32_t *px, int y0, int y1)
             int i = y * FR_W + x;
             if ((unsigned)u >= 128 << 14 || (unsigned)v >= 128 << 14 || fr_z[i] >= m->front)
                 continue;
-            int a = m->mask[(v >> 14) * 128 + (u >> 14)] * m->alpha >> 8;
+            const uint8_t *p = m->mask + (v >> 14) * 128 + (u >> 14);
+            int a = *p;
+            if (m->r > 64 && u < 127 << 14 && v < 127 << 14) {
+                int l = (u >> 6) & 255, t = (v >> 6) & 255;
+                int top = a * (256 - l) + p[1] * l;
+                int bottom = p[128] * (256 - l) + p[129] * l;
+                a = (top * (256 - t) + bottom * t) >> 16;
+            }
+            a = a * m->alpha >> 8;
             /* Fade through a surface instead of cutting the sprite
                along a sharp line at its centre. */
             if (a && fr_z[i] > m->back)

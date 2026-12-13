@@ -13,6 +13,6 @@
 #include "view.h"
 
 void decal_draw(const struct view *v, const int32_t p[3], int axis, int32_t r, int32_t depth,
-              const uint32_t *image, int side, int turns, int opacity);
+                const uint32_t *image, int side, int turns, int opacity);
 
 #endif

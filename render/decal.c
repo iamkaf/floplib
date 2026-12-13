@@ -14,49 +14,47 @@ static void paint(const void *arg, uint32_t *px, int y0, int y1)
     const struct stamp *s = arg;
     int n = s->axis, u = n == 0 ? 2 : 0, v = n == 1 ? 2 : 1;
     const struct vw_rays *d = &s->rays;
-    int scale = VW_F * (128 << VW_FINE);
+    int w = s->side;
+    i64 texels = ((i64)w << 29) / s->r;
     (void)px;
     for (int y = y0; y < y1; y++) {
-        i64 ray[3];
-        for (int k = 0; k < 3; k++)
-            ray[k] = d->o[k] + d->y[k] * y + d->x[k] * s->x0;
-        for (int x = s->x0; x < s->x1; x++) {
+        i64 rn = d->o[n] + d->y[n] * y, ru = d->o[u] + d->y[u] * y, rv = d->o[v] + d->y[v] * y;
+        for (int x = s->x0; x < s->x1; x++, rn += d->x[n], ru += d->x[u], rv += d->x[v]) {
             int i = y * FR_W + x;
-            /* A depth along the ray gives its point in the box. Reject
-               outside the thin axis before finding texture coordinates. */
-            if (fr_z[i] > 1) {
-                i64 a = FR_ZK / fr_z[i];
-                i64 z = s->offset[n] + ray[n] * a / scale;
-                if (z >= -s->depth && z <= s->depth) {
-                    i64 dx = s->offset[u] + ray[u] * a / scale;
-                    i64 dy = s->offset[v] + ray[v] * a / scale;
-                    if (dx >= -s->r && dx < s->r && dy >= -s->r && dy < s->r) {
-                        int w = s->side;
-                        int tx = (int)((dx + s->r) * w / (2 * s->r));
-                        int ty = (int)((dy + s->r) * w / (2 * s->r));
-                        if (v == 1)
-                            ty = w - 1 - ty;
-                        if (s->turns & 1) {
-                            int t = tx;
-                            tx = ty, ty = w - 1 - t;
-                        }
-                        if (s->turns & 2)
-                            tx = w - 1 - tx, ty = w - 1 - ty;
-                        uint32_t c = s->image[ty * w + tx];
-                        unsigned alpha = (c >> 24) * s->opacity / 255;
-                        if (alpha)
-                            fr_blend(i, c, alpha);
-                    }
-                }
+            int32_t z = fr_z[i];
+            if (z <= 1)
+                continue;
+            /* The ray is Q30 and FR_ZK is 2^38. Compare in inverse
+               depth first: a wall or a floor seen edge-on can have a
+               very large bounding box with almost no paint in it. */
+            i64 h = (i64)s->offset[n] * z + rn * 256, limit = (i64)s->depth * z;
+            if (h < -limit || h > limit)
+                continue;
+            i64 a = FR_ZK / z;
+            i64 dx = s->offset[u] + ((ru * a) >> 30);
+            i64 dy = s->offset[v] + ((rv * a) >> 30);
+            if (dx < -s->r || dx >= s->r || dy < -s->r || dy >= s->r)
+                continue;
+            int tx = (int)(((dx + s->r) * texels) >> 30);
+            int ty = (int)(((dy + s->r) * texels) >> 30);
+            if (v == 1)
+                ty = w - 1 - ty;
+            if (s->turns & 1) {
+                int t = tx;
+                tx = ty, ty = w - 1 - t;
             }
-            for (int k = 0; k < 3; k++)
-                ray[k] += d->x[k];
+            if (s->turns & 2)
+                tx = w - 1 - tx, ty = w - 1 - ty;
+            uint32_t c = s->image[ty * w + tx];
+            unsigned alpha = (c >> 24) * s->opacity / 255;
+            if (alpha)
+                fr_blend(i, c, alpha);
         }
     }
 }
 
 void decal_draw(const struct view *v, const int32_t p[3], int axis, int32_t r, int32_t depth,
-              const uint32_t *image, int side, int turns, int opacity)
+                const uint32_t *image, int side, int turns, int opacity)
 {
     if (axis < 0 || axis > 2 || r <= 0 || depth < 0 || !image || side <= 0 || opacity <= 0)
         return;
@@ -88,6 +86,14 @@ void decal_draw(const struct view *v, const int32_t p[3], int axis, int32_t r, i
     struct stamp *s = fr_defer(paint, y0, y1, sizeof *s);
     if (s) {
         vw_depth_rays(v, &s->rays);
+        /* Normalize the rays once, starting at the first column.
+           Carry enough fractional bits for the full width of a frame. */
+        for (int k = 0; k < 3; k++) {
+            struct vw_rays *d = &s->rays;
+            d->o[k] = (d->o[k] + d->x[k] * x0) * 32768 / VW_F;
+            d->x[k] = d->x[k] * 32768 / VW_F;
+            d->y[k] = d->y[k] * 32768 / VW_F;
+        }
         s->offset[0] = v->x - p[0], s->offset[1] = v->y - p[1], s->offset[2] = v->z - p[2];
         s->x0 = x0, s->x1 = x1, s->r = r, s->depth = depth, s->axis = axis;
         s->side = side, s->turns = turns, s->image = image, s->opacity = opacity > 256 ? 256 : opacity;
