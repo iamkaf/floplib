@@ -58,27 +58,42 @@ void decal_draw(const struct view *v, const int32_t p[3], int axis, int32_t r, i
 {
     if (axis < 0 || axis > 2 || r <= 0 || depth < 0 || !image || side <= 0 || opacity <= 0)
         return;
+    /* The box's corners on the picture, and where its edges cross the
+       nearest plane drawn when a corner lies nearer: only what is drawn
+       is painted, and that lies ahead of the plane, inside the box. */
     int x0 = FR_W, y0 = FR_H, x1 = 0, y1 = 0, behind = 0;
+    struct cam c[8];
     for (int j = 0; j < 8; j++) {
         int32_t q[3];
         for (int k = 0; k < 3; k++)
             q[k] = p[k] + (j & (1 << k) ? 1 : -1) * (axis == k ? depth : r);
-        struct cam c = vw_cam(v, q[0], q[1], q[2]);
-        if (c.a < VW_NEAR) {
-            behind++;
-            continue;
-        }
-        int x = FR_W / 2 + (int)((i64)c.r * VW_F / c.a);
-        int y = FR_H / 2 - (int)((i64)c.u * VW_F / c.a);
-        if (x - 2 < x0) x0 = x - 2;
-        if (y - 2 < y0) y0 = y - 2;
-        if (x + 3 > x1) x1 = x + 3;
-        if (y + 3 > y1) y1 = y + 3;
+        c[j] = vw_cam(v, q[0], q[1], q[2]);
+        behind += c[j].a < VW_NEAR;
     }
     if (behind == 8)
         return;
-    if (behind)
-        x0 = y0 = 0, x1 = FR_W, y1 = FR_H;
+    for (int j = 0; j < 8 + 24; j++) {
+        i64 cr, cu, ca;
+        if (j < 8) {
+            if (c[j].a < VW_NEAR)
+                continue;
+            cr = c[j].r, cu = c[j].u, ca = c[j].a;
+        } else {                       /* edge e of the twelve: from corner i along bit b, each way */
+            int e = (j - 8) >> 1, b = e >> 2, lo = e & 3, i = (lo & ((1 << b) - 1)) | (lo >> b << (b + 1));
+            const struct cam *m = &c[(j & 1) ? i : i | 1 << b], *o = &c[(j & 1) ? i | 1 << b : i];
+            if (m->a >= VW_NEAR || o->a < VW_NEAR)
+                continue;
+            i64 t = ((i64)(VW_NEAR - m->a) << 16) / (o->a - m->a);
+            cr = m->r + (((i64)o->r - m->r) * t >> 16), cu = m->u + (((i64)o->u - m->u) * t >> 16), ca = VW_NEAR;
+        }
+        i64 x = FR_W / 2 + cr * VW_F / ca, y = FR_H / 2 - cu * VW_F / ca;
+        x = x < -4 ? -4 : x > FR_W + 4 ? FR_W + 4 : x;
+        y = y < -4 ? -4 : y > FR_H + 4 ? FR_H + 4 : y;
+        if (x - 2 < x0) x0 = (int)x - 2;
+        if (y - 2 < y0) y0 = (int)y - 2;
+        if (x + 3 > x1) x1 = (int)x + 3;
+        if (y + 3 > y1) y1 = (int)y + 3;
+    }
     if (x0 < 0) x0 = 0;
     if (x1 > FR_W) x1 = FR_W;
     if (x0 >= x1)
