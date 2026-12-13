@@ -916,20 +916,38 @@ static inline uint32_t contour(uint32_t c00, uint32_t c10, uint32_t c01, uint32_
     return lerp2(c[a], c[b], (uint32_t)(t < 0 ? 0 : t));
 }
 
-/* One level's texel at (u, v), Q16 texels of level 0, its four nearest
-   mixed; ku and kv the pixels a level 0 texel spans across and down, Q8. */
-static uint32_t bilinear(const struct dr_img *im, const uint32_t *m, int L, uint32_t u, uint32_t v, int repeat,
-                         const uint32_t *box, int32_t ku, int32_t kv)
+/* One level's measures, worked out once a span: where its texels are
+   (level 0's are the art's own, through its palette), its masks and row,
+   and the patch held to at this level. */
+struct lvl {
+    const uint32_t *m;
+    int L, wl;
+    uint32_t wm, hm;
+    i64 lx, hx, ly, hy;
+};
+
+static inline void lvl_of(struct lvl *o, const struct dr_img *im, const uint32_t *m, int L, const uint32_t *box)
 {
-    int wl = im->wlog - L;
-    uint32_t wm = ((1u << im->wlog) - 1) >> L, hm = ((1u << im->hlog) - 1) >> L, x0, x1, y0, y1;
+    o->m = m, o->L = L, o->wl = im->wlog - L;
+    o->wm = ((1u << im->wlog) - 1) >> L, o->hm = ((1u << im->hlog) - 1) >> L;
+    o->lx = box[0] >> (16 + L), o->hx = box[2] >> (16 + L), o->ly = box[1] >> (16 + L), o->hy = box[3] >> (16 + L);
+}
+
+/* One level's texel at (u, v), Q16 texels of level 0, its four nearest
+   mixed; k the pixels a level 0 texel spans, the less of across and
+   down, Q8. */
+static inline __attribute__((always_inline)) uint32_t bilinear(const struct lvl *o, const uint32_t *pal, const uint8_t *px,
+                                                               uint32_t u, uint32_t v, int repeat, int32_t k)
+{
+    int L = o->L, wl = o->wl;
+    uint32_t wm = o->wm, hm = o->hm, x0, x1, y0, y1;
     i64 uu = (i64)(u >> L) - 32768, vv = (i64)(v >> L) - 32768;   /* the texels' centres at half */
     uint32_t fx = (uint32_t)(uu >> 8) & 255, fy = (uint32_t)(vv >> 8) & 255;
     if (repeat) {
         x0 = (uint32_t)(uu >> 16) & wm, x1 = (x0 + 1) & wm;
         y0 = (uint32_t)(vv >> 16) & hm, y1 = (y0 + 1) & hm;
     } else {                           /* held to the patch at this level */
-        i64 lx = box[0] >> (16 + L), hx = box[2] >> (16 + L), ly = box[1] >> (16 + L), hy = box[3] >> (16 + L);
+        i64 lx = o->lx, hx = o->hx, ly = o->ly, hy = o->hy;
         i64 a = uu >> 16, b = vv >> 16;
         x0 = (uint32_t)(a < lx ? lx : a > hx ? hx : a) & wm;
         x1 = (uint32_t)(a + 1 < lx ? lx : a + 1 > hx ? hx : a + 1) & wm;
@@ -938,13 +956,13 @@ static uint32_t bilinear(const struct dr_img *im, const uint32_t *m, int L, uint
     }
     uint32_t c00, c10, c01, c11;
     if (!L) {
-        const uint8_t *p = im->px;
-        c00 = im->pal[p[y0 << wl | x0]], c10 = im->pal[p[y0 << wl | x1]];
-        c01 = im->pal[p[y1 << wl | x0]], c11 = im->pal[p[y1 << wl | x1]];
+        c00 = pal[px[y0 << wl | x0]], c10 = pal[px[y0 << wl | x1]];
+        c01 = pal[px[y1 << wl | x0]], c11 = pal[px[y1 << wl | x1]];
         if (c00 == c10 && c00 == c01 && c00 == c11)
             return c00;
-        return contour(c00, c10, c01, c11, fx, fy, ku < kv ? ku : kv);
+        return contour(c00, c10, c01, c11, fx, fy, k);
     }
+    const uint32_t *m = o->m;
     c00 = m[y0 << wl | x0], c10 = m[y0 << wl | x1], c01 = m[y1 << wl | x0], c11 = m[y1 << wl | x1];
     return lerp2(lerp2(c00, c10, fx), lerp2(c01, c11, fx), fy);
 }
@@ -1033,22 +1051,31 @@ static void img_smooth(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int
         L = lq >> 4, fr = (lq & 15) << 4;   /* the level below, and how far towards the next, of 256 */
         if (L >= top)
             fr = 0;
+        /* what every pixel of the span reads, read once: the stores below
+           could be to it, as far as the compiler knows */
+        struct lvl l0, l1;
+        const uint32_t *pal = im->pal, b0 = M_BOX[0], b1 = M_BOX[1], b2 = M_BOX[2], b3 = M_BOX[3];
+        const uint8_t *ipx = im->px;
+        int32_t kk = ku < kv ? ku : kv;
+        lvl_of(&l0, im, lev[L], L, M_BOX);
+        if (fr)
+            lvl_of(&l1, im, lev[L + 1], L + 1, M_BOX);
         for (k = 0; k < n; k++, x++, zq += zqx, l += dl, f += df, u += (uint32_t)du, v += (uint32_t)dv TINT_STEP) {
             uint32_t c;
             if (ZI(zq) <= zb[x])
                 continue;
             if (nt == 1) {
-                c = bilinear(im, lev[L], L, u, v, repeat, M_BOX, ku, kv);
+                c = bilinear(&l0, pal, ipx, u, v, repeat, kk);
                 if (fr)
-                    c = lerp2(c, bilinear(im, lev[L + 1], L + 1, u, v, repeat, M_BOX, ku, kv), (uint32_t)fr);
+                    c = lerp2(c, bilinear(&l1, pal, ipx, u, v, repeat, kk), (uint32_t)fr);
             } else {                   /* at a slant: the taps' mean, each as above */
                 uint32_t rb = 0x10001u << (shift - 1), green = 0x100u << (shift - 1);
                 for (int q = 0; q < nt; q++) {
-                    uint32_t tu = repeat ? u + (uint32_t)ou[q] : tap(u, ou[q], M_BOX[0], M_BOX[2]);
-                    uint32_t tv = repeat ? v + (uint32_t)ov[q] : tap(v, ov[q], M_BOX[1], M_BOX[3]);
-                    uint32_t qc = bilinear(im, lev[L], L, tu, tv, repeat, M_BOX, ku, kv);
+                    uint32_t tu = repeat ? u + (uint32_t)ou[q] : tap(u, ou[q], b0, b2);
+                    uint32_t tv = repeat ? v + (uint32_t)ov[q] : tap(v, ov[q], b1, b3);
+                    uint32_t qc = bilinear(&l0, pal, ipx, tu, tv, repeat, kk);
                     if (fr)
-                        qc = lerp2(qc, bilinear(im, lev[L + 1], L + 1, tu, tv, repeat, M_BOX, ku, kv), (uint32_t)fr);
+                        qc = lerp2(qc, bilinear(&l1, pal, ipx, tu, tv, repeat, kk), (uint32_t)fr);
                     rb += qc & 0xff00ff, green += qc & 0xff00;
                 }
                 c = 0xff000000u | (rb >> shift & 0xff00ff) | (green >> shift & 0xff00);
