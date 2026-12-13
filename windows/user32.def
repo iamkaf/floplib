@@ -32,3 +32,4 @@ SetProcessDPIAware
 SetWindowLongA
 SetWindowPos
 TranslateMessage
+InvalidateRect

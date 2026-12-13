@@ -64,6 +64,14 @@ API int      FlushInstructionCache(HANDLE, const void *, uintptr_t);
 API int      CloseHandle(HANDLE);
 API HANDLE   CreateFileW(const uint16_t *, uint32_t, uint32_t, void *, uint32_t, uint32_t, HANDLE);
 API HANDLE   CreateThread(void *, uintptr_t, uint32_t (*)(void *), void *, uint32_t, uint32_t *);
+#if FLOP_SIZED
+API HANDLE   CreateSemaphoreW(void *, int32_t, int32_t, const uint16_t *);
+API int      ReleaseSemaphore(HANDLE, int32_t, int32_t *);
+API HANDLE   CreateEventW(void *, int, int, const uint16_t *);
+API int      SetEvent(HANDLE);
+API uint32_t WaitForSingleObject(HANDLE, uint32_t);
+API int      GetProcessAffinityMask(HANDLE, uintptr_t *, uintptr_t *);
+#endif
 API int      TerminateProcess(HANDLE, UINT);
 API uint32_t GetModuleFileNameW(HANDLE, uint16_t *, uint32_t);
 API int      ReadFile(HANDLE, void *, uint32_t, uint32_t *, void *);
@@ -111,6 +119,9 @@ API HANDLE   CreateWindowExA(uint32_t, const char *, const char *, uint32_t, int
                              int, int, HANDLE, HANDLE, HANDLE, void *);
 API LRESULT  DefWindowProcA(HANDLE, UINT, WPARAM, LPARAM);
 API LRESULT  DispatchMessageA(const MSG *);
+#if FLOP_SIZED
+API int      InvalidateRect(HANDLE, const RECT *, int);
+#endif
 API int      GetClientRect(HANDLE, RECT *);
 API HANDLE   GetDC(HANDLE);
 API UINT     GetRawInputData(HANDLE, UINT, void *, UINT *, UINT);
@@ -145,7 +156,7 @@ extern char __ImageBase;       /* the HINSTANCE, from the linker */
 #define INQUEUE 0x10u          /* WHDR_INQUEUE */
 #include "hap.c"               /* a DualSense's haptics over USB, by winmm */
 
-static uint32_t pixels[FLOP_W * FLOP_H];
+static uint32_t pixels[FLOP_MAX_W * FLOP_MAX_H];
 #define TICK   (FLOP_SAMPLES * FLOP_CHANNELS)   /* samples a tick */
 static int16_t  sound[(NBUF + 1) * TICK];   /* buffers; the last is for dropped ticks */
 static WAVEHDR  hdr[NBUF];
@@ -157,8 +168,14 @@ static uint32_t button, btapped; /* FLOP_MOUSE_LEFT, _RIGHT and _MIDDLE: down; p
 static int      captured;
 static HANDLE   win, dc;      /* the window and its device context */
 static int      scale = 1;     /* the whole scale, 1 to 8, at or above the picture's in the window */
+#if FLOP_SIZED
+static int      pw = FLOP_W, ph = FLOP_H;   /* the last picture's size */
+static int      cw = FLOP_W, ch = FLOP_H;   /* the window's inside: a sized game's picture is the
+                                               size of the last drawn, pw by ph, stretched to it */
+#else
 static int      ox, oy;        /* where the picture starts in the window */
 static int      pw = FLOP_W, ph = FLOP_H, two;   /* its size there; 1 between whole scales */
+#endif
 static int      front = 1, mini; /* active, and minimized: the game runs while front and not mini */
 static int      arm;           /* a click in the window asks for the mouse */
 static int      wheel;         /* the wheel turned and not yet told, in 120ths of a notch, above 0 away */
@@ -694,6 +711,102 @@ static void lost(void)
    a whole scale; between two, through the bitmap at the whole scale above
    (made again when that changes), then halftoned down. Without the
    bitmap, straight. */
+#if FLOP_SIZED
+/* A sized game's picture into the window: the window's own size, straight;
+   else (resized since it was drawn, or a window past the game's most)
+   stretched to fill it, halftoned. Never a margin. */
+static void paint(HANDLE to)
+{
+    BITMAPINFOHEADER bmi = { sizeof bmi, pw, -ph, 1, 32, 0, 0, 0, 0, 0, 0 };
+    if (pw != cw || ph != ch) {
+        SetStretchBltMode(to, 4);                   /* HALFTONE, which wants the brush origin set after */
+        SetBrushOrgEx(to, 0, 0, 0);
+    }
+    StretchDIBits(to, 0, 0, cw, ch, 0, 0, pw, ph, pixels, &bmi, 0, 0x00CC0020);   /* DIB_RGB_COLORS, SRCCOPY */
+}
+
+/* The size the core draws the next picture at: the window's, up to the
+   game's most; past it, the largest of the window's shape within. */
+static void fit(int *w, int *h)
+{
+    int a = cw > 0 ? cw : 1, b = ch > 0 ? ch : 1;
+    if (a <= FLOP_MAX_W && b <= FLOP_MAX_H) *w = a, *h = b;
+    else if ((int64_t)a * FLOP_MAX_H > (int64_t)b * FLOP_MAX_W) *w = FLOP_MAX_W, *h = (int)((int64_t)b * FLOP_MAX_W / a);
+    else *h = FLOP_MAX_H, *w = (int)((int64_t)a * FLOP_MAX_H / b);
+    *w = *w < 16 ? 16 : *w, *h = *h < 16 ? 16 : *h;
+}
+
+/* Before a tick: the core told the size to draw at, if it changed. */
+static void layout(void)
+{
+    int w, h;
+    fit(&w, &h);
+    if (w == pw && h == ph) return;
+    pw = w, ph = h;
+    scale = (ph + FLOP_H / 2) / FLOP_H;             /* the arrow's */
+    scale = scale < 1 ? 1 : scale;
+    flop_size((uint32_t)w, (uint32_t)h);
+}
+
+/* ---- the bands: a sized game's picture drawn on every thread (floplib.h) ----
+   As the Linux shell's: each band of a stage taken from the ticket, whose
+   top half is the stage's number, set before the workers are let go (a
+   semaphore); the thread that does the stage's last band sets an event. */
+#define THREADS 32
+static uint32_t nbands, band_stage, workers, ticket, wake, finished;
+static HANDLE   go, last;
+
+static void bands_take(uint32_t stage)
+{
+    for (;;) {
+        uint32_t t = __atomic_fetch_add(&ticket, 1, __ATOMIC_ACQ_REL), b = t & 0xffff;
+        if (t >> 16 != (stage & 0xffff) || b >= nbands) return;
+        flop_band(pixels, b, band_stage);
+        if (__atomic_add_fetch(&finished, 1, __ATOMIC_ACQ_REL) == nbands) SetEvent(last);
+    }
+}
+
+static uint32_t worker(void *p)
+{
+    (void)p;
+    for (;;) {
+        WaitForSingleObject(go, 0xFFFFFFFF);
+        bands_take(__atomic_load_n(&wake, __ATOMIC_ACQUIRE));
+    }
+}
+
+static void bands_start(void)
+{
+    uintptr_t mine = 0, all = 0;
+    uint32_t cpus = 0;
+    go = CreateSemaphoreW(0, 0, 1 << 20, 0);
+    last = CreateEventW(0, 0, 0, 0);                /* auto-reset */
+    if (!go || !last || !GetProcessAffinityMask((HANDLE)-1, &mine, &all)) return;
+    for (; mine; mine &= mine - 1) cpus++;
+    cpus = cpus > THREADS ? THREADS : cpus;
+    for (uint32_t i = 1; i < cpus; i++) {
+        HANDLE t = CreateThread(0, 1 << 20, worker, 0, 0, 0);
+        if (!t) break;
+        CloseHandle(t);
+        workers++;
+    }
+}
+
+static void bands(void)
+{
+    nbands = FLOP_BANDS((uint32_t)ph);
+    for (uint32_t st = 0; st < FLOP_STAGES; st++) {
+        uint32_t w = __atomic_load_n(&wake, __ATOMIC_RELAXED) + 1;
+        band_stage = st;
+        __atomic_store_n(&finished, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&ticket, (w & 0xffff) << 16, __ATOMIC_RELEASE);
+        __atomic_store_n(&wake, w, __ATOMIC_RELEASE);
+        if (workers) ReleaseSemaphore(go, (int32_t)workers, 0);
+        bands_take(w);
+        while (__atomic_load_n(&finished, __ATOMIC_ACQUIRE) < nbands) WaitForSingleObject(last, 0xFFFFFFFF);
+    }
+}
+#else
 static void paint(HANDLE to)
 {
     static const BITMAPINFOHEADER bmi = { sizeof bmi, FLOP_W, -FLOP_H, 1, 32, 0, 0, 0, 0, 0, 0 };
@@ -717,6 +830,7 @@ static void paint(HANDLE to)
     SetBrushOrgEx(to, 0, 0, 0);
     StretchBlt(to, ox, oy, pw, ph, middc, 0, 0, w, h, 0x00CC0020);
 }
+#endif
 
 static LRESULT proc(HANDLE h, UINT m, WPARAM w, LPARAM l)
 {
@@ -736,6 +850,12 @@ static LRESULT proc(HANDLE h, UINT m, WPARAM w, LPARAM l)
         break;
     case 0x0005:                                    /* WM_SIZE: the picture's scale and place */
         mini = w == 1;                              /* SIZE_MINIMIZED */
+#if FLOP_SIZED
+        if (!mini) {
+            cw = (int)(l & 0xffff), ch = (int)(l >> 16 & 0xffff);
+            InvalidateRect(h, 0, 0);                /* all of it painted again, stretched till the next */
+        }
+#else
         if (!mini) {
             int cw = (int)(l & 0xffff), ch = (int)(l >> 16 & 0xffff);
             if (cw * FLOP_H <= ch * FLOP_W) pw = cw, ph = cw * FLOP_H / FLOP_W;
@@ -747,6 +867,7 @@ static LRESULT proc(HANDLE h, UINT m, WPARAM w, LPARAM l)
             ox = (cw - pw) / 2;
             oy = (ch - ph) / 2;
         }
+#endif
         break;
     case 0x007E:                                    /* WM_DISPLAYCHANGE */
         display_changed = 1;
@@ -1027,6 +1148,9 @@ void start(void)
     uint32_t opened = want;
     flop_screen(most);
     flop_init();
+#if FLOP_SIZED
+    bands_start();
+#endif
     icons();
 #ifdef FLOP_DEV
     /* The tools begin; and whatever they re-enter is ticked through unseen
@@ -1034,7 +1158,11 @@ void start(void)
     flop_dev_begin();
     started = 1;
     while (flop_dev_ahead()) {
+#if FLOP_SIZED
+        flop_dev_before_sized(&in, pixels, (uint32_t)pw, (uint32_t)ph, 0, 0);
+#else
         flop_dev_before(&in, pixels, 0, 0);
+#endif
         flop_tick(&in, pixels, sound + NBUF * TICK);
     }
     int64_t second, d0, d1;
@@ -1125,20 +1253,37 @@ void start(void)
             inside = known && GetClientRect(win, &cr) && pt.x >= 0 && pt.y >= 0 && pt.x < cr.right && pt.y < cr.bottom;
             if (!captured && want & FLOP_WANT_POINTER) {
                 in.mouse |= FLOP_MOUSE_AT | (arrow ? FLOP_MOUSE_SHOWN : 0);
+#if FLOP_SIZED                                      /* in the picture the core draws next */
+                int fw, fh;
+                fit(&fw, &fh);
+                in.x = pt.x < 0 ? 0 : (int32_t)((int64_t)pt.x * fw / (cw > 0 ? cw : 1));
+                in.y = pt.y < 0 ? 0 : (int32_t)((int64_t)pt.y * fh / (ch > 0 ? ch : 1));
+                in.x = !inside ? -1 : in.x >= fw ? fw - 1 : in.x;
+                in.y = in.y >= fh ? fh - 1 : in.y;
+#else
                 in.x = pt.x < ox ? 0 : (pt.x - ox) * FLOP_W / pw;
                 in.y = pt.y < oy ? 0 : (pt.y - oy) * FLOP_H / ph;
                 in.x = !inside ? -1 : in.x >= FLOP_W ? FLOP_W - 1 : in.x;
                 in.y = in.y >= FLOP_H ? FLOP_H - 1 : in.y;
+#endif
             }
         }
         in.wheel = (int8_t)(wheel / 120 < -127 ? -127 : wheel / 120 > 127 ? 127 : wheel / 120);   /* whole notches */
         wheel -= in.wheel * 120;
         pad_poll(&in);
 #ifdef FLOP_DEV
+#if FLOP_SIZED
+        int hold = flop_dev_before_sized(&in, pixels, (uint32_t)pw, (uint32_t)ph, ns, fps);   /* before the clock starts */
+        if (!hold) layout();                        /* held, the bands draw the last tick's picture again */
+#else
         int hold = flop_dev_before(&in, pixels, ns, fps);   /* before the clock starts */
+#endif
         QueryPerformanceCounter(&d0);
         int done = hold ? 0 : flop_tick(&in, pixels, out);
         if (hold) __builtin_memset(out, 0, TICK * sizeof *out);   /* held by the tools: silence */
+#if FLOP_SIZED
+        bands();                                    /* the picture the tick kept, on every thread */
+#endif
         QueryPerformanceCounter(&d1);
         ns = (uint32_t)((d1 - d0) * 1000000000 / freq);
         frames++;
@@ -1146,8 +1291,16 @@ void start(void)
         if (done)
             quit(0);
 #else
+#if FLOP_SIZED
+        layout();                                   /* the window's size, for this tick's picture */
+        int done = flop_tick(&in, pixels, out);
+        bands();                                    /* the picture the tick kept, on every thread */
+        if (done)
+            quit(0);
+#else
         if (flop_tick(&in, pixels, out))
             quit(0);
+#endif
 #endif
         keep(0);                                    /* an arrival's save, written as the game goes on */
         in.dx = in.dy = 0;
@@ -1184,7 +1337,11 @@ void start(void)
                 SetCursor(arrow);
         }
 #ifdef FLOP_DEV
+#if FLOP_SIZED
+        flop_dev_after_sized(pixels, (uint32_t)pw, (uint32_t)ph);   /* what the tools draw over it */
+#else
         flop_dev_after(pixels);                     /* what the tools draw over it */
+#endif
 #endif
         show();
         tick++;

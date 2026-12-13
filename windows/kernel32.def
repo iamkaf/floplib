@@ -26,3 +26,9 @@ GetProcAddress
 GetCurrentProcessId
 GetSystemTimeAsFileTime
 VirtualFree
+CreateSemaphoreW
+ReleaseSemaphore
+CreateEventW
+SetEvent
+WaitForSingleObject
+GetProcessAffinityMask
