@@ -187,6 +187,11 @@ void  fr_size(int w, int h);
 void *fr_defer(fr_job *fn, int lo, int hi, uint32_t size);
 void  fr_stage(void);
 void  fr_band(uint32_t *px, int band, int stage);
+/* Inside a band job before fr_finish, blend rgb over the pixel at i
+   (alpha 0 .. 256). Draw the sky first if painting over it: a painted
+   sky pixel takes depth 1. fr_colour samples the clean ramp, level 0 .. 255. */
+void fr_blend(int i, uint32_t rgb, unsigned alpha);
+uint32_t fr_colour(int ramp, int level);
 extern uint32_t fr_dropped;            /* jobs a frame had no room for, since the start: a harness's */
 #endif
 

@@ -905,8 +905,15 @@ static void near_job(const void *arg, uint32_t *px, int y0, int y1)
 {
     int32_t z = *(const int32_t *)arg, *p = fr_z + y0 * fr_w, *e = fr_z + y1 * fr_w;
     (void)px;
-    for (; p < e; p++)
-        *p = *p > z ? z : *p;
+    for (; p < e; p++) {
+        if (*p <= z)
+            continue;
+        /* Keep a visible image attached to the surface as its depth
+           changes. An image hidden behind it must stay hidden. */
+        int i = (int)(p - fr_z);
+        fr_iz[i] = fr_iz[i] == *p ? z : 0;
+        *p = z;
+    }
 }
 
 void fr_near(int32_t z)
@@ -935,6 +942,26 @@ static inline uint32_t word_rgb(uint32_t v)
 static inline uint32_t image_rgb(uint32_t v, uint32_t c)
 {
     return flat ? img_px(v, c, 128) : fogged(lit_texel(v, c), v);
+}
+
+/* Resolve just the pixels that receive translucent paint. Keep their
+   colour as a fully lit image at the same depth. The sky has no depth,
+   so use 1, behind any drawable surface. */
+void fr_blend(int i, uint32_t rgb, unsigned alpha)
+{
+    uint32_t v = fr_g[i];
+    uint32_t c = fr_iz[i] && fr_iz[i] == fr_z[i] ? image_rgb(v, fr_ic[i]) : word_rgb(v);
+    fr_ic[i] = mixc(c, rgb, alpha);
+    if (!fr_z[i])
+        fr_z[i] = 1;
+    fr_iz[i] = fr_z[i];
+    fr_irow[i / fr_w] = 1;
+    fr_g[i] = FR_WORD(0, 255, 0, 0);
+}
+
+uint32_t fr_colour(int ramp, int level)
+{
+    return lut[ramp][level];
 }
 
 static void finish_job(const void *arg, uint32_t *px, int y0, int y1)

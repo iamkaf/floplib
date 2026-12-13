@@ -23,6 +23,8 @@
 #include <string.h>
 #include "floplib.h"
 #include "render/draw.h"
+#include "render/decal.h"
+#include "render/particle.h"
 #include "render/frame.h"
 #include "render/cast.h"
 #include "render/ink.h"
@@ -84,6 +86,9 @@ static void draw(int w, int h)
     d[3] = corner(&vw, -4 * FX_M, -FX_M, 2 * FX_M, 0, 20 << 16);
     dr_poly(d, 4, RP_STONE, 0);
     dr_img = 0;
+    static const uint32_t paint[] = { 0x88ff1144, 0x00000000, 0xffff66ff, 0xccffdd55 };
+    int32_t centre[] = { 0, -FX_M, 3 * FX_M };
+    decal_draw(&vw, centre, 1, FX_M, 32, paint, 2, 1, 256);
     md_draw(md_find("body"), &vw, -FX_M, -FX_M / 2, 5 * FX_M, (const int32_t (*)[3])b, 16, 0);
     md_draw(md_find("car"), &vw, 2 * FX_M, -FX_M, 9 * FX_M, (const int32_t (*)[3])b, 16, 0);
     if (cs_begin(-FX_M, -FX_M, 5 * FX_M, FX_M / 2, FX_M, 2 * FX_M * VW_F / (5 * FX_M))) {
@@ -134,6 +139,37 @@ static void bands(uint32_t *px, int h, int n)
                 pthread_join(t[k], 0);
         }
     }
+}
+
+/* A white mark across the centre of a blank wall must stay the
+   same size under a change of distance and the matching zoom. */
+static void check_paint(int z, int zoom)
+{
+    struct view v;
+    static const uint32_t white = 0xffffffff, red = 0xffff0000;
+    int32_t p[3] = { 0, 0, z };
+    fr_size(640, 360);
+    vw_set(&v, 0, 0, 0, 0, 0);
+    vw_zoom(&v, zoom);
+    for (int i = 0; i < 640 * 360; i++) {
+        fr_g[i] = FR_WORD(0, 0, 0, 0);
+        fr_z[i] = (int32_t)(FR_ZK / z);
+    }
+    decal_draw(&v, p, 2, FX_M / 2, 8, &white, 1, 0, 256);
+    p[2] += FX_M;
+    decal_draw(&v, p, 2, FX_M / 2, 8, &red, 1, 0, 256);
+    fr_near((int32_t)(FR_ZK / (6 * FX_M)));
+    fr_finish(got);
+    bands(got, 360, 3);
+    for (int y = 0; y < 360; y++)
+        for (int x = 0; x < 640; x++) {
+            int d = abs(x - 320) > abs(y - 180) ? abs(x - 320) : abs(y - 180);
+            int lit = got[y * 640 + x] == 0xffffff;
+            if ((d < 38 && !lit) || (d > 42 && lit)) {
+                fail("paint on a wall", 640, 360);
+                return;
+            }
+        }
 }
 
 int main(int argc, char **argv)
@@ -198,6 +234,8 @@ int main(int argc, char **argv)
         pictures = flop_fnv(pictures, hs, 4);
         printf("%d x %d: %08x, %d of %d pixels drawn\n", w, h, hs, covered, n);
     }
+    check_paint(4 * FX_M, 256);
+    check_paint(8 * FX_M, 512);
     if (fr_dropped)
         fail("jobs dropped", 0, 0);
     if (fails)

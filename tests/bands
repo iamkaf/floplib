@@ -10,12 +10,12 @@ tests/kit "$out"
 sized="-DGAME_MAX_W=1280 -DGAME_MAX_H=800 -include example/manifest.h"
 ground='-DRD_GROUND(x,z)=((x) * 0 + (z) * 0 - FX_M)'
 for cc in gcc clang; do
-    for f in render/draw.c render/frame.c render/view.c render/cast.c render/sky.c render/ink.c render/model.c; do
+    for f in render/decal.c render/particle.c render/draw.c render/frame.c render/view.c render/cast.c render/sky.c render/ink.c render/model.c; do
         $cc -std=c11 -Os -ffreestanding -fno-builtin -Wall -Wextra -Werror $sized "$ground" -I tests -I . \
             -c "$f" -o "$out/$(basename "$f" .c)-$cc.o"
     done
     $cc -O2 -pthread -Wall -Wextra -Werror $sized "$ground" -I tests -I . -o "$out/bands-$cc" tests/bands.c \
-        render/cast.c render/draw.c render/frame.c render/view.c render/tex.c render/sky.c render/ink.c \
+        render/cast.c render/decal.c render/particle.c render/draw.c render/frame.c render/view.c render/tex.c render/sky.c render/ink.c \
         render/text.c base/fix.c model/flm.c -lm
     "$out/bands-$cc" "$out/atlas.flm" "$out/body.flm" "$out/wheel.flm" "$out/car.flm" > "$out/$cc.txt" || { cat "$out/$cc.txt"; exit 1; }
     cat "$out/$cc.txt"
