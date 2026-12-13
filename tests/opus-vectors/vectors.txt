@@ -1,0 +1,13 @@
+# tests/opus's vectors: NAME CHANNELS and the FNV-1a, 64 bits, of what libopus's opus_decode makes of NAME.ops
+sweep 1 4e9a95a0a89a10e7
+clicks 1 3018de67f1daccca
+chord 1 f5270acca81f39c7
+low 1 de9eb0a016554004
+phone 1 b58ad90771a17bb6
+wide 1 8b5d2108a5f0ecd1
+loud 1 de7c789e4afe35ad
+quiet 1 a140f4f49f1e80a6
+loop 1 ab291a83390f56c4
+stereo96 2 746e99e60014c44a
+stereo24 2 f0b5ac92687d90de
+monolib 1 a55731daa1cc5d1a

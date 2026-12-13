@@ -1,0 +1,95 @@
+#!/bin/sh
+# tests/opus [--write] [LIBOPUS]: Opus (sound/opus.h) against the reference
+# vectors in tests/opus-vectors/: streams of CELT packets, each with the hash of
+# what libopus's own decoder makes of it (vectors.txt). tests/opus.c makes
+# the test's signals; pack/opusenc.c, built by gcc and by clang, codes nine
+# of them again and must make the vectors' bytes (the other three were
+# coded by libopus's own encoder, stereo among them); then sound/opus.c,
+# built by gcc and by clang at -O2, and freestanding at -Os as a core
+# builds it, must decode every vector to libopus's hash, and its reader
+# to the same frames. A build with AddressSanitizer and
+# UndefinedBehaviorSanitizer decodes a hundred thousand damaged packets
+# and streams. LIBOPUS, a checkout of libopus (github.com/xiph/opus) at the
+# commit opus/pin names, is built fixed point and decodes the vectors
+# itself, to hold the hashes to it; with --write it makes the vectors and
+# their hashes again. Without it, the committed hashes are the reference.
+# Run from the repository's root; into build/opus/.
+set -eu
+out=build/opus
+vec=tests/opus-vectors
+mkdir -p "$out"
+write=
+[ "${1:-}" = --write ] && { write=1; shift; }
+lib=${1:-}
+[ -z "$write" ] || [ -n "$lib" ] || { echo "tests/opus: --write needs LIBOPUS" >&2; exit 2; }
+# ours: NAME SIGNAL RATE KBPS LOOP; libopus's: NAME SIGNAL CHANNELS KBPS
+ours="sweep sweep.raw 48000 64 -1
+clicks clicks.raw 48000 48 -1
+chord chord.raw 48000 16 -1
+low low22.raw 22050 24 -1
+phone phone8.raw 8000 12 -1
+wide wide16.raw 16000 20 -1
+loud loud.raw 48000 255 -1
+quiet quiet.raw 48000 6 -1
+loop chord.raw 48000 32 24000"
+theirs="stereo96 stereo.raw 2 96
+stereo24 stereo.raw 2 24
+monolib chord.raw 1 32"
+for cc in gcc clang; do
+    $cc -std=c11 -O2 -Wall -Wextra -Werror -I . -o "$out/opus-$cc" tests/opus.c sound/opus.c
+    $cc -std=c11 -O2 -Wall -Wextra -Werror -o "$out/opusenc-$cc" pack/opusenc.c
+    $cc -std=c11 -Os -ffreestanding -fno-builtin -Wall -Wextra -Werror -c sound/opus.c -o "$out/free-$cc.o"
+    $cc -std=c11 -O2 -Wall -Wextra -Werror -I . -o "$out/opus-free-$cc" tests/opus.c "$out/free-$cc.o"
+done
+"$out/opus-gcc" signals "$out"
+if [ -n "$lib" ]; then              # libopus, fixed point, as its own build makes it
+    list() { sed -n "/^$1 = /,/^\$/p" "$lib/$2" | grep -o '[A-Za-z0-9_/]*\.c'; }
+    srcs="$(list OPUS_SOURCES opus_sources.mk) $(list OPUS_SOURCES_FLOAT opus_sources.mk) $(list SILK_SOURCES silk_sources.mk)
+$(list SILK_SOURCES_FIXED silk_sources.mk) $(list CELT_SOURCES celt_sources.mk)"
+    inc="-I $lib/include -I $lib/celt -I $lib/silk -I $lib/silk/fixed -I $lib/src"
+    # shellcheck disable=SC2086
+    cc -O2 -w -DFIXED_POINT -DOPUS_BUILD -DVAR_ARRAYS -DHAVE_LRINTF -DHAVE_LRINT $inc -o "$out/opus-ref" tests/opus-ref.c \
+        $(for f in $srcs; do printf '%s ' "$lib/$f"; done) -lm
+fi
+[ -z "$write" ] || : > "$out/vectors.txt"
+echo "$ours" | while read -r name sig rate kbps loop; do
+    for cc in gcc clang; do "$out/opusenc-$cc" "$rate" "$kbps" "$loop" < "$out/$sig" > "$out/$name-$cc.ops"; done
+    cmp -s "$out/$name-gcc.ops" "$out/$name-clang.ops" || { echo "FAIL tests/opus: gcc's and clang's opusenc code $name apart" >&2; exit 1; }
+    if [ -n "$write" ]; then
+        cp "$out/$name-gcc.ops" "$vec/$name.ops"
+        echo "$name 1 $("$out/opus-ref" decode "$vec/$name.ops" 1)" >> "$out/vectors.txt"
+    else
+        cmp -s "$out/$name-gcc.ops" "$vec/$name.ops" || { echo "FAIL tests/opus: pack/opus.h codes $name otherwise than its vector" >&2; exit 1; }
+    fi
+done
+echo "$theirs" | while read -r name sig ch kbps; do
+    if [ -n "$write" ]; then
+        "$out/opus-ref" encode "$out/$sig" "$ch" "$kbps" "$vec/$name.ops"
+        echo "$name $ch $("$out/opus-ref" decode "$vec/$name.ops" "$ch")" >> "$out/vectors.txt"
+    elif [ -n "$lib" ]; then
+        "$out/opus-ref" encode "$out/$sig" "$ch" "$kbps" "$out/$name-ref.ops"
+        cmp -s "$out/$name-ref.ops" "$vec/$name.ops" || { echo "FAIL tests/opus: libopus codes $name otherwise than its vector" >&2; exit 1; }
+    fi
+done
+if [ -n "$write" ]; then
+    { echo "# tests/opus's vectors: NAME CHANNELS and the FNV-1a, 64 bits, of what libopus's opus_decode makes of NAME.ops"
+      cat "$out/vectors.txt"; } > "$vec/vectors.txt"
+elif [ -n "$lib" ]; then
+    grep -v '^#' "$vec/vectors.txt" | while read -r name ch hash; do
+        [ "$("$out/opus-ref" decode "$vec/$name.ops" "$ch")" = "$hash" ] || { echo "FAIL tests/opus: libopus decodes $name to another hash" >&2; exit 1; }
+    done
+    echo "libopus: every vector's hash its own"
+fi
+for b in opus-gcc opus-clang opus-free-gcc opus-free-clang; do
+    "$out/$b" check "$vec" > "$out/check-$b" || { grep FAIL "$out/check-$b" >&2; exit 1; }
+    tail -1 "$out/check-$b"
+done
+san=
+for cc in clang gcc; do             # whichever has its sanitizers' libraries here
+    if $cc -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -I . -o "$out/opus-asan" \
+        tests/opus.c sound/opus.c 2>/dev/null; then san=$cc; break; fi
+done
+[ -n "$san" ] || { echo "FAIL tests/opus: neither gcc nor clang builds with AddressSanitizer here" >&2; exit 1; }
+"$out/opus-asan" check "$vec" > "$out/check-asan" || { grep FAIL "$out/check-asan" >&2; exit 1; }
+"$out/opus-asan" fuzz "$vec" "${OPUS_FUZZ:-100000}"
+echo "ok: tests/opus"
