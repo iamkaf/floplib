@@ -54,7 +54,7 @@ uint32_t md_fill;
 static uint8_t bounce[MD_VERTS][3];
 #endif
 int md_level = 256;
-static int posed_held;                 /* wp holds the pose kept (pose(), below) */
+static int posed_held;                 /* wp holds the pose kept (pose_kept(), below) */
 static int glow_ramp = -1;             /* md_light's */
 
 static int32_t mv[MD_VERTS][3];        /* Q12 m, the renderer's frame */
@@ -1041,23 +1041,24 @@ static struct {
     const struct md_model *o;
     int32_t at[3], basis[3][3], scale, mirror;
     int32_t world[256][12];
-} held;
+} kept_pose;
 
-static void pose(const struct md_model *o, const int32_t (*world)[12], int32_t x, int32_t y, int32_t z,
-                 const int32_t basis[3][3], int32_t scale, int mirror)
+static void pose_kept(const struct md_model *o, const int32_t (*world)[12], int32_t x, int32_t y, int32_t z,
+                      const int32_t basis[3][3], int32_t scale, int mirror)
 {
     int n = o->m.nodes < 256 ? o->m.nodes : 256;
-    uint32_t bytes = (uint32_t)n * sizeof held.world[0];
+    uint32_t bytes = (uint32_t)n * sizeof kept_pose.world[0];
 
-    if (posed_held && held.o == o && held.at[0] == x && held.at[1] == y && held.at[2] == z && held.scale == scale
-        && held.mirror == mirror && !__builtin_memcmp(held.basis, basis, sizeof held.basis)
-        && !__builtin_memcmp(held.world, world, bytes))
+    if (posed_held && kept_pose.o == o && kept_pose.at[0] == x && kept_pose.at[1] == y && kept_pose.at[2] == z
+        && kept_pose.scale == scale && kept_pose.mirror == mirror
+        && !__builtin_memcmp(kept_pose.basis, basis, sizeof kept_pose.basis) && !__builtin_memcmp(kept_pose.world, world, bytes))
         return;
     moves(o, world);
     place_posed(o, x, y, z, basis, scale, mirror);
-    held.o = o, held.at[0] = x, held.at[1] = y, held.at[2] = z, held.scale = scale, held.mirror = mirror;
-    __builtin_memcpy(held.basis, basis, sizeof held.basis);
-    __builtin_memcpy(held.world, world, bytes);
+    kept_pose.o = o, kept_pose.at[0] = x, kept_pose.at[1] = y, kept_pose.at[2] = z;
+    kept_pose.scale = scale, kept_pose.mirror = mirror;
+    __builtin_memcpy(kept_pose.basis, basis, sizeof kept_pose.basis);
+    __builtin_memcpy(kept_pose.world, world, bytes);
     posed_held = 1;
 }
 
@@ -1092,7 +1093,7 @@ int md_draw_posed(int k, const struct view *v, int32_t x, int32_t y, int32_t z, 
     if (k < 0 || k >= md_n || md[k].m.nodes > 256 || far_off(md + k, v, x, y, z, scale))
         return 0;
     o = md + k;
-    pose(o, world, x, y, z, basis, scale, mirror);
+    pose_kept(o, world, x, y, z, basis, scale, mirror);
     /* Where each corner lands; its fog and light only when a face drawn
        asks. Lighting leaves the light's share in dr_sun, which a face reads
        after: the last corner with a normal is lit here, as when every
@@ -1171,7 +1172,7 @@ void md_cast_posed(int k, int32_t x, int32_t y, int32_t z, const int32_t basis[3
     if (k < 0 || k >= md_n || md[k].m.nodes > 256)
         return;
     o = md + k;
-    pose(o, world, x, y, z, basis, scale, mirror);
+    pose_kept(o, world, x, y, z, basis, scale, mirror);
     if (md_cast_sun)
         sh_dir(sun);
     for (i = 0; i < o->nt; i++) {
