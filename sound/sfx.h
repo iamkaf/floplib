@@ -14,7 +14,8 @@
    - A recording is a sound of the data file's section that pack/sounds.c
      makes from WAVs: mono, 8-bit mu-law (G.711) for a sharp attack or
      4-bit IMA ADPCM where that holds, at the rate it was made at (22,050
-     Hz is what floplib's measurements chose), played once or looped,
+     Hz is what floplib's measurements chose), or Opus at 48 kHz (opus.h:
+     a quarter of mu-law's bytes or less), played once or looped,
      resampled to FLOP_RATE at the pitch it is started at, through a cubic
      (Catmull-Rom) between its samples. sfx_load takes the section,
      checked whole before anything is read from it; sfx_find gives a
@@ -45,12 +46,16 @@
    The units are place.h's: places Q12 m, speeds Q16 m/s; a pitch Q16
    (65536 as it is); a gain and a level Q12 (4096 as it is). Every call
    changes one struct, reset by sfx_reset and hashed by sfx_hash, and
-   nothing else: no allocation, no clock, no floating point. Random draws
+   nothing else but each voice's Opus decoder (whose state holds a
+   pointer, so it is not hashed; what it decodes is): no allocation, no
+   clock, no floating point. Random draws
    (a start's noise, its pitch spread, a scatter's interval and place)
    come from the state that sfx_random names, sfx's own unless the game
    gives its own. A game sets SFX_VOICES, SFX_LAYERS and SFX_ROOM in its
-   manifest to change them. The core compiles sound/sfx.c and
-   sound/place.c.
+   manifest to change them, and SFX_OPUS to play Opus recordings. The core
+   compiles sound/sfx.c and sound/place.c, and with SFX_OPUS sound/opus.c
+   too (about 35 KB packed), with a decoder of 9.2 KB a voice beside the
+   state; without it, a section with Opus in it is refused.
 
    The helpers that recipes are made of (a sine, exponentials, a
    state-variable filter, a soft knee) are here too, for a game's own
@@ -71,6 +76,9 @@
 #endif
 #ifndef SFX_ROOM
 #define SFX_ROOM 1                     /* the room: 0 leaves it out, and its 57 KB of state at 48 kHz */
+#endif
+#ifndef SFX_OPUS
+#define SFX_OPUS 0                     /* 1: Opus recordings play (sound/opus.c) */
 #endif
 #define SFX_BLOCK     32               /* envelopes and sweeps are worked out a block of frames at a time */
 #define SFX_SCATTERS  4
@@ -111,6 +119,8 @@ void sfx_recipes(const struct sfx_recipe *table, int n);   /* the game's recipes
    damaged, when no recording plays. Kept, not copied. */
 int  sfx_load(const uint8_t *p, uint32_t n);
 int  sfx_find(const char *name);       /* a recording's number, SFX_RECORDING + its place; -1 if none */
+const uint8_t *sfx_entry(int n);       /* recording n's entry in the section (sfx.c says its bytes), for music.c; 0 if none */
+const uint8_t *sfx_section(void);      /* the section sfx_load kept, or 0 */
 void sfx_random(uint32_t *state);      /* where random draws come from: the game's own state, or 0 for sfx's own */
 void sfx_ear(const struct sp_ear *e);  /* where the ear is: before the tick's starts, and each tick */
 void sfx_class(int cls, int32_t q12);  /* a class's level, Q12: under a voice, as the standard says */

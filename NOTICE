@@ -1,0 +1,22 @@
+floplib is under the MIT licence (LICENSE). It carries code of other
+projects, each under its own licence, beside it:
+
+- opus/ is libopus's CELT layer, from https://github.com/xiph/opus
+  (opus/pin names the commit), copyright 2001-2023 Xiph.Org, Skype
+  Limited, Octasic, Jean-Marc Valin, Timothy B. Terriberry, CSIRO, Gregory
+  Maxwell, Mark Borgerding, Erik de Castro Lopo, Mozilla and Amazon, under
+  the BSD licence in opus/COPYING. A game whose core compiles
+  sound/opus.c, or whose build runs pack/opus.h, carries it: that licence
+  asks that its notice, conditions and disclaimer go with the game's
+  documentation.
+- heddle/ is Heddle, https://github.com/iamkaf/heddle, under the MIT
+  licence (heddle/LICENSE); its lzma/ is from the LZMA SDK 9.20 by Igor
+  Pavlov, in the public domain (heddle/lzma/LICENSE).
+- ds5/ is from ds5-native, https://github.com/iamkaf/ds5-native, under the
+  MIT licence (ds5/LICENSE).
+- yapper/ is Yapper, https://github.com/tyrannyme/yapper, under the MIT
+  licence (yapper/LICENSE); puddle and pond hold data from the works
+  yapper/NOTICE names, under their own licences.
+- tools/glb/stb_image.h is stb_image by Sean Barrett,
+  https://github.com/nothings/stb, in the public domain or under the MIT
+  licence, as its own text says.

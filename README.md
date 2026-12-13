@@ -159,9 +159,10 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request: it has t
 
 ## License
 
-floplib is under the MIT license, in [LICENSE](LICENSE).
+floplib is under the MIT license, in [LICENSE](LICENSE). [NOTICE](NOTICE) lists the code of other projects it carries:
 
 - `heddle/` is [Heddle](https://github.com/iamkaf/heddle), under the MIT license ([heddle/LICENSE](heddle/LICENSE)). Its `lzma/` is from the LZMA SDK 9.20 by Igor Pavlov, in the public domain ([heddle/lzma/LICENSE](heddle/lzma/LICENSE)).
 - `ds5/` is from [ds5-native](https://github.com/iamkaf/ds5-native), under the MIT license ([ds5/LICENSE](ds5/LICENSE)).
 - `yapper/` is [Yapper](https://github.com/tyrannyme/yapper) 2.0.1's three smallest sizes, drop, puddle and pond with pond's speakers, and its phrase compiler, under the MIT license ([yapper/LICENSE](yapper/LICENSE)); puddle and pond hold data from the works [yapper/NOTICE](yapper/NOTICE) names, under their own licenses.
+- `opus/` is [libopus](https://github.com/xiph/opus)'s CELT layer, under the BSD license ([opus/COPYING](opus/COPYING)); a game that ships `sound/opus.c` carries that notice with its documentation.
 - `tools/glb/stb_image.h` is [stb_image](https://github.com/nothings/stb) v2.34 by Sean Barrett, in the public domain or under the MIT license, as its own text says.

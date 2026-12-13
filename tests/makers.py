@@ -298,10 +298,13 @@ def sounds_text(rnd, files):
     sp = lambda: rnd.choice(SPACES)                     # noqa: E731
     lines = [f"# sounds at random{sp()}# and a comment"]
     for i in range(rnd.randint(1, 8)):
-        w = [f"s{i}", rnd.choice(files), rnd.choice(["mulaw", "adpcm"])]
-        for k in rnd.sample(["class", "vol", "pri", "near", "vary", "room", "loop"], rnd.randint(0, 7)):
+        w = [f"s{i}", rnd.choice(files), rnd.choice(["mulaw", "adpcm", "opus"])]
+        for k in rnd.sample(["class", "vol", "pri", "near", "vary", "room", "loop", "kbps"], rnd.randint(0, 8)):
             if k == "class":
                 w.append("class=" + rnd.choice(sounds.CLASSES))
+            elif k == "kbps":
+                if w[2] == "opus" or rnd.random() < 0.05:
+                    w.append(f"kbps={rnd.randint(6, 255) if rnd.random() < 0.95 else rnd.choice([5, 256])}")
             else:
                 n = str(rnd.randint(0, sounds.MOST[k]))
                 w.append(f"{k}={rnd.choice([n, '+' + n, n.zfill(len(n) + 1)])}")
@@ -336,6 +339,20 @@ def check_sounds(made):
     os.makedirs(sub, exist_ok=True)
     count += alike("a WAV from the text's folder", sounds, made, "sounds",
                    sounds=write(os.path.join(sub, "s.txt"), "a ../mono22.wav mulaw\n"))
+    count += alike("tests' WAVs in Opus, at every kbps, looping and not", sounds, made, "sounds", sounds=write(
+        os.path.join(OUT, "sounds-opus.txt"), "".join(f"{os.path.splitext(f)[0]} {f} opus kbps={6 + i * 31} loop={i & 1}\n"
+                                                      for i, f in enumerate(files))))
+    for f, frames in (("layer-a.wav", 9600), ("layer-b.wav", 4800), ("layer-mix.wav", 9600), ("cue.wav", 7000)):
+        wavfile(f, 48000, frames, seed=frames)
+    sheet = "master=layer-mix.wav\nsample_rate=48000\nloop_out_exclusive=true\nfile start loop_in loop_out length\n"
+    rows = "layer-mix.wav 0 0 9600 9600\nlayer-a.wav 0 0 9600 9600\nlayer-b.wav 0 960 4800 4800\n"
+    write(os.path.join(OUT, "piece.txt"), sheet + rows)
+    write(os.path.join(sub, "cue.txt"), "# a cue\nmaster=../cue.wav\nsample_rate=48000\nloop_out_exclusive=true\n"
+          "file start loop_in loop_out length\n../cue.wav 100 -1 -1 6000\n")
+    write(os.path.join(OUT, "trail.txt"), sheet.replace("layer-mix", "layer-a") + "layer-a.wav 480 960 9000 9600\n")
+    count += alike("loop sheets: a piece of layers, a cue and a loop with a lead-in", sounds, made, "sounds", sounds=write(
+        os.path.join(OUT, "sounds-sheets.txt"), "piece piece.txt opus class=music vol=900 kbps=24/12\n"
+        "cue sub/cue.txt opus kbps=20\nlead trail.txt opus\nshot mono22.wav opus class=gun kbps=64\n"))
     rnd, made_some = random.Random(2), 0
     for i in range(60):
         path = write(os.path.join(OUT, f"sounds-random-{i % 4}.txt"), sounds_text(rnd, files), rnd.choice(["\n", "\r\n"]))
@@ -345,7 +362,12 @@ def check_sounds(made):
     check("most sounds at random are made", made_some >= 55, f"{made_some} of 60")
     bad = {"a key it does not know": "a mono22.wav mulaw colour=red\n", "a key twice": "a mono22.wav mulaw vol=1 vol=2\n",
            "a class twice": "a mono22.wav mulaw class=far class=ui\n", "a class it does not know": "a mono22.wav mulaw class=loud\n",
-           "a codec it does not know": "a mono22.wav opus\n", "no codec": "a mono22.wav\n",
+           "a codec it does not know": "a mono22.wav flac\n", "no codec": "a mono22.wav\n",
+           "kbps= on mu-law": "a mono22.wav mulaw kbps=32\n", "a kbps of 5": "a mono22.wav opus kbps=5\n",
+           "a kbps of 256": "a mono22.wav opus kbps=256\n", "two kbps for one sound": "a mono22.wav opus kbps=20/30\n",
+           "a kbps of nothing": "a mono22.wav opus kbps=\n", "three kbps for two layers": "a piece.txt opus kbps=8/9/10\n",
+           "a sheet in mu-law": "a piece.txt mulaw\n", "loop= on a sheet": "a piece.txt opus loop=1\n",
+           "a layer named as another sound": "layer-b one.wav mulaw\na piece.txt opus\n",
            "a name twice": "a mono22.wav mulaw\na one.wav adpcm\n", "a vol past 65535": "a mono22.wav mulaw vol=65536\n",
            "a pri past 255": "a mono22.wav mulaw pri=256\n", "a vary past 100": "a mono22.wav mulaw vary=101\n",
            "a loop of 2": "a mono22.wav mulaw loop=2\n", "a value under 0": "a mono22.wav mulaw near=-1\n",
@@ -355,6 +377,23 @@ def check_sounds(made):
            "1025 sounds": "".join(f"s{i} one.wav mulaw\n" for i in range(1025)),
            "a text that is not UTF-8": b"a\xff mono22.wav mulaw\n"}
     bad.update({what: f"a {f} mulaw\n" for what, f in bad_wavs.items()})
+    bad_sheets = {"a sheet at 44,100 Hz": sheet.replace("48000", "44100") + rows,
+                  "a sheet whose loop outs are inclusive": sheet.replace("=true", "=false") + rows,
+                  "a sheet with no master": sheet.replace("master=layer-mix.wav\n", "") + rows,
+                  "a sheet with no rows": sheet, "a row before the heading": rows + sheet,
+                  "a sheet key it does not know": "tempo=120\n" + sheet + rows,
+                  "a row of four": sheet + "layer-a.wav 0 0 9600\n", "a row that is no number": sheet + "layer-a.wav 0 0 x 9600\n",
+                  "a loop out past the WAV": sheet + "layer-a.wav 0 0 9601 9601\n",
+                  "a loop in at its loop out": sheet + "layer-a.wav 0 9600 9600 9600\n",
+                  "a start past its loop in": sheet + "layer-a.wav 961 960 9600 9600\n",
+                  "a once with a loop out": sheet + "layer-a.wav 0 -1 9600 9600\n",
+                  "a once past the WAV": sheet + "layer-a.wav 0 -1 -1 9601\n",
+                  "a layer at 22,050 Hz": sheet + "mono22.wav 0 0 4000 4000\n",
+                  "a layer that is not there": sheet + "gone.wav 0 0 10 10\n",
+                  "seventeen layers": sheet + "".join(f"layer-{c}.wav 0 0 100 100\n" for c in "ab" * 9)}
+    for what, text in bad_sheets.items():
+        write(os.path.join(OUT, "bad-sheet.txt"), text)
+        bad[what] = "a bad-sheet.txt opus\n"
     for what, text in bad.items():
         path = os.path.join(OUT, "bad-sounds.txt")
         with open(path, "wb") as f:

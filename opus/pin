@@ -1,0 +1,48 @@
+#!/bin/sh
+# opus/pin [REV | DIR]: floplib's copy of libopus's CELT layer (BSD,
+# github.com/xiph/opus), made again from one commit: the files that decode
+# and encode CELT, fixed point (celt/*.c and the headers they include),
+# libopus's three public headers they need (include/opus_types.h,
+# opus_defines.h, opus_custom.h), its licence (COPYING), and
+# opus/opus.sha256, which names the commit and each file's hash. REV is a
+# tag, a branch or a whole commit hash, fetched from GitHub (v1.5.2 when
+# none is given); DIR, a checkout, gives its last commit instead.
+#
+# Every file lands in opus/ itself, so its quoted includes find each other
+# without a flag. One change is made to each, by the sed below and nothing
+# else: an include of the C library's math.h, string.h, stdlib.h or stdio.h
+# becomes one of opus/libc.h (floplib's, not libopus's), which declares the
+# three functions the decoder calls (memcpy, memmove, memset) and abs, so a
+# core builds the decoder freestanding with no flags. Run it from floplib's
+# root.
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+celt="arch.h bands.c bands.h celt.c celt_decoder.c celt_encoder.c celt.h celt_lpc.c celt_lpc.h cpu_support.h cwrs.c
+cwrs.h ecintrin.h entcode.c entcode.h entdec.c entdec.h entenc.c entenc.h fixed_generic.h float_cast.h kiss_fft.c
+_kiss_fft_guts.h kiss_fft.h laplace.c laplace.h mathops.c mathops.h mdct.c mdct.h mfrngcod.h modes.c modes.h
+os_support.h pitch.c pitch.h quant_bands.c quant_bands.h rate.c rate.h stack_alloc.h static_modes_fixed.h vq.c vq.h"
+include="opus_types.h opus_defines.h opus_custom.h"
+if [ -d "${1:-}" ]; then
+    src=$1
+    commit=$(git -C "$src" rev-parse HEAD)
+else
+    src=$tmp/src
+    git init -q "$src"
+    git -C "$src" fetch -q --depth 1 https://github.com/xiph/opus.git "${1:-v1.5.2}"
+    commit=$(git -C "$src" rev-parse "FETCH_HEAD^{commit}")
+fi
+# Every file is fetched whole before any replaces floplib's copy, so a failed
+# fetch leaves the copy as it was.
+mkdir -p "$tmp/out"
+for f in $celt; do
+    git -C "$src" show "$commit:celt/$f" | sed -E 's@^#include <(math|string|stdlib|stdio)\.h>@#include "libc.h"@' > "$tmp/out/$f"
+done
+for f in $include; do git -C "$src" show "$commit:include/$f" > "$tmp/out/$f"; done
+git -C "$src" show "$commit:COPYING" > "$tmp/out/COPYING"
+for f in $celt $include COPYING; do cp "$tmp/out/$f" "opus/$f"; done
+{
+    echo "# Copied from libopus (github.com/xiph/opus) commit $commit (BSD; COPYING beside these, opus/pin): its CELT layer, fixed point, which sound/opus.c decodes with and pack/opus.h encodes with; each include of the C library's headers made one of opus/libc.h."
+    for f in $celt $include; do sha256sum "opus/$f"; done
+} > opus/opus.sha256
+echo "opus: libopus $commit"

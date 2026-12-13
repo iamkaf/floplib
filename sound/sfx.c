@@ -4,32 +4,41 @@
    The recordings' section, as pack/sounds.c makes it, little-endian:
 
      u16 count                          at most 1024
-     count entries, 24 bytes each:
+     count entries, 28 bytes each:
        u32 offset                       of its data, from the section's start
        u32 frames                       1 to 2^24
-       u32 rate                         Hz, 4,000 to 96,000
+       u32 rate                         Hz, 4,000 to 96,000; Opus 48,000
        u16 vol                          its level, /4096
        u16 near                         m; 0 never placed
-       u8  codec                        0 mu-law, 1 IMA ADPCM
-       u8  flags                        1: it loops
+       u8  codec                        0 mu-law, 1 IMA ADPCM, 2 Opus
+       u8  flags                        bit 0: it loops; bits 4 to 7: the
+                                        layers of its piece that follow it
+                                        (sound/music.c)
        u8  class, pri, vary (%), room (/256)
        u16 0
+       u32 loop                         the frame it loops from: 0 but
+                                        for Opus, under frames
      count names, each ending in a NUL, in the entries' order
      the data: mu-law, a byte a frame (G.711); IMA ADPCM, the first frame
        whole (i16), its step's index (0 to 88) and a 0, then a nibble a
-       frame, the low nibble first: 4 + frames / 2 bytes
+       frame, the low nibble first: 4 + frames / 2 bytes; Opus, a stream
+       of sound/opus.h's, mono, op_packets(frames) packets
 
-   sfx_load checks every entry against the section before it keeps it, so
-   no play reads outside it, whatever the bytes. */
+   sfx_load checks every entry against the section before it keeps it, and
+   every packet of a stream against it and the decoder, so no play reads
+   outside it, whatever the bytes. */
 
 #include "sfx.h"
+#if SFX_OPUS
+#include "opus.h"
+#endif
 #include "../base/fix.h"
 
 _Static_assert(SFX_VOICES >= 1 && SFX_VOICES <= 256, "a voice's number holds its place in a byte");
 _Static_assert(SFX_LAYERS >= 1 && SFX_LAYERS <= 16, "a recipe has 1 to 16 layers");
 
 #define MOST     FLOP_SAMPLES          /* frames rendered at a time */
-#define ENTRY    24
+#define ENTRY    28
 #define MOST_REC 1024                  /* recordings a section */
 /* the room's lines, the longest each may be: Freeverb's, at 44.1 kHz, its size at most 2 */
 #define COMB ((1617 + 23) * 2 * FLOP_RATE / 44100 + 1)
@@ -45,6 +54,9 @@ struct rec {
     uint32_t at;                       /* w[1]'s frame, counted on through every loop */
     int32_t w[4];                      /* the frames around it: at - 1 .. at + 2 */
     int32_t pred, index;               /* ADPCM's */
+#if SFX_OPUS
+    struct op_play op;                 /* Opus's: the packet decoded last */
+#endif
 };
 struct voice {
     uint8_t live, gen, placed, cls, pri, room, loops, codec;
@@ -87,6 +99,15 @@ static int nrecipes;
 static const uint8_t *sec;
 static uint32_t nrec;
 static uint32_t *rng;
+#if SFX_OPUS
+/* each voice's Opus decoder: it holds a pointer, so it is kept apart from
+   the hashed state; what it decodes is hashed, in the voice */
+static struct op_dec1 dec[SFX_VOICES];
+#define DEC(o) (dec + ((o) - s.v))
+#else
+struct op_dec1 { int unused; };        /* none: an Opus recording is refused at load */
+#define DEC(o) ((struct op_dec1 *)0)
+#endif
 
 static uint32_t draw(void) { return sfx_lcg(rng ? rng : &s.seed); }
 /* a + b, wrapping as the machine does, never C's overflow: a mix of hot sounds may pass 32 bits */
@@ -185,6 +206,7 @@ void sfx_room(int32_t feedback, int32_t damp, int32_t size, int32_t wet)
 
 static const uint8_t *entry(uint32_t i) { return sec + 2 + ENTRY * i; }
 static uint32_t stored(uint32_t codec, uint32_t frames) { return codec ? 4 + frames / 2 : frames; }
+static uint32_t loop_of(const uint8_t *e) { return u32(e + 24); }
 
 int sfx_load(const uint8_t *p, uint32_t n)
 {
@@ -202,15 +224,28 @@ int sfx_load(const uint8_t *p, uint32_t n)
     }
     for (uint32_t i = 0; i < count; i++) {
         const uint8_t *e = p + 2 + ENTRY * i;
-        uint32_t off = u32(e), frames = u32(e + 4), rate = u32(e + 8), codec = e[16];
-        if (frames < 1 || frames > 1u << 24 || rate < 4000 || rate > 96000 || codec > 1 || e[17] > 1
-            || e[18] >= SFX_CLASSES || off < at || (uint64_t)off + stored(codec, frames) > n
-            || (codec && p[off + 2] > 88))
+        uint32_t off = u32(e), frames = u32(e + 4), rate = u32(e + 8), codec = e[16], loop = loop_of(e);
+        if (frames < 1 || frames > 1u << 24 || rate < 4000 || rate > 96000 || codec > 2 || (e[17] & 0x0e)
+            || i + (e[17] >> 4) >= count || e[18] >= SFX_CLASSES || off < at || off >= n)
+            return 1;
+#if SFX_OPUS
+        if (codec == 2 ? rate != OP_RATE || loop >= frames || !op_check(p + off, n - off, op_packets(frames), 1)
+                       : loop || (uint64_t)off + stored(codec, frames) > n || (codec && p[off + 2] > 88))
+#else
+        if (codec == 2 || loop || (uint64_t)off + stored(codec, frames) > n || (codec && p[off + 2] > 88))
+#endif
             return 1;
     }
     sec = p, nrec = count;
     return 0;
 }
+
+const uint8_t *sfx_entry(int n)
+{
+    return sec && n >= SFX_RECORDING && (uint32_t)(n - SFX_RECORDING) < nrec ? entry((uint32_t)(n - SFX_RECORDING)) : 0;
+}
+
+const uint8_t *sfx_section(void) { return sec; }
 
 int sfx_find(const char *name)
 {
@@ -248,8 +283,9 @@ static const int16_t steps[89] = {
 };
 static const int8_t moves[8] = { -1, -1, -1, -1, 2, 4, 6, 8 };
 
-/* the next frame of recording e for voice o: past the end, silence, or round again if it loops */
-static int32_t frame(struct rec *r, const uint8_t *e, int loops)
+/* the next frame of recording e for a voice, by its decoder od: past the
+   end, silence, or round again from its loop if it loops */
+static int32_t frame(struct rec *r, struct op_dec1 *od, const uint8_t *e, int loops)
 {
     uint32_t k = r->next, frames = u32(e + 4), codec = e[16];
     const uint8_t *d = sec + u32(e);
@@ -258,8 +294,19 @@ static int32_t frame(struct rec *r, const uint8_t *e, int loops)
     if (k >= frames) {
         if (!loops)
             return 0;
-        k = 0;
+        k = loop_of(e);
+#if SFX_OPUS
+        if (codec == 2)                /* the decoder started again at the loop */
+            op_seek(&r->op, od, d, op_packets(frames), 1, k);
+#endif
     }
+#if SFX_OPUS
+    if (codec == 2)
+        x = op_next(&r->op, od, d, op_packets(frames), 0);
+    else
+#else
+    (void)od;
+#endif
     if (!codec)
         x = mulaw(d[k]);
     else if (!k) {
@@ -346,8 +393,12 @@ int sfx_start(int n, const int32_t p[3], const int32_t v[3], int32_t pitch, int3
             o->u.l[k].seed = draw();
     else {
         o->loops = e[17] & 1, o->codec = e[16];
+#if SFX_OPUS
+        if (o->codec == 2)
+            op_seek(&o->u.r.op, DEC(o), sec + u32(e), op_packets(u32(e + 4)), 1, 0);
+#endif
         for (int k = 1; k < 4; k++)
-            o->u.r.w[k] = frame(&o->u.r, e, o->loops);
+            o->u.r.w[k] = frame(&o->u.r, DEC(o), e, o->loops);
     }
     return (int)(o - s.v) | gen << 8;
 }
@@ -527,7 +578,7 @@ static int recording_block(struct voice *o, int32_t *mono, int m)
         r->frac = (uint32_t)to;
         for (to >>= 32; to; to--) {
             r->w[0] = r->w[1], r->w[1] = r->w[2], r->w[2] = r->w[3];
-            r->w[3] = frame(r, e, o->loops);
+            r->w[3] = frame(r, DEC(o), e, o->loops);
             r->at++;
         }
     }

@@ -11,7 +11,10 @@
 
    What run holds sfx to:
    - a recording at the game's rate plays its samples exactly, decoded as
-     the test's own mu-law and IMA ADPCM decoders decode them;
+     the test's own mu-law and IMA ADPCM decoders decode them, and Opus as
+     sound/opus.c's own reader decodes it, a sine through it within 20 dB;
+     an Opus recording made at 22,050 Hz keeps its pitch, and one that
+     loops runs round its loop with no click;
    - one at 22,050 Hz keeps its pitch at the game's rate, and an octave
      higher at a pitch of 2; a sine through ADPCM keeps 30 dB;
    - a recording that loops plays on until stopped, and one that does not
@@ -28,7 +31,9 @@
      the muffle darkens; the effects' ceiling holds a pile of hot sounds;
    - a scatter starts its sound every lo to hi ticks;
    - a damaged section is refused: every shorter copy, and each field out
-     of its range.
+     of its range, an Opus stream's too.
+   Built without SFX_OPUS, "sfx plain" holds only that a section with Opus
+   in it is refused and one without it is taken.
    It prints what fails, and "sfx: all held" with a hash of all it heard. */
 
 #include <stdio.h>
@@ -36,6 +41,10 @@
 #include <string.h>
 #include "base/fix.h"
 #include "sound/sfx.h"
+#if SFX_OPUS
+#include "sound/opus.h"
+#endif
+#define E 28                           /* an entry's bytes */
 
 #define TICK FLOP_SAMPLES
 static int fails;
@@ -120,7 +129,7 @@ static int load_file(const char *path)
 /* recording i's frames as G.711 and IMA's reference decoders give them */
 static long decode(int i, int16_t *out)
 {
-    const uint8_t *e = sec + 2 + 24 * i, *d = sec + rd32(e);
+    const uint8_t *e = sec + 2 + E * i, *d = sec + rd32(e);
     long frames = (long)rd32(e + 4);
     static const int idx[16] = { -1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8 };
     static const int st[89] = { 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55,
@@ -240,6 +249,56 @@ static void kinds(void)
 
 /* ---------------------------------------------------------------- the checks */
 
+#if SFX_OPUS
+/* Opus: what sfx plays is what sound/opus.c's reader decodes; a sine keeps
+   20 dB through it; one made at 22,050 Hz keeps its pitch; a loop runs
+   round with no click */
+static void opus(void)
+{
+    static struct op_dec1 d;
+    static struct op_play st;
+    const uint8_t *e = sec + 2 + E * (sfx_find("sing") - SFX_RECORDING);
+    uint32_t frames = rd32(e + 4), packets = op_packets(frames);
+    double sig = 0, err = 0;
+    long n;
+    int ok, id;
+    fresh();
+    id = sfx_start(sfx_find("sing"), 0, 0, 65536, 4096);
+    n = play(40);
+    op_seek(&st, &d, sec + rd32(e), packets, 1, 0);
+    ok = id >= 0 && frames == 24000;
+    for (uint32_t i = 0; i < frames && ok; i++) {
+        int16_t x = op_next(&st, &d, sec + rd32(e), packets, 0), orig = tone((uint32_t)(i * (4294967296ll * 600 / 48000)), 20000);
+        ok = lr[2 * i] == x && lr[2 * i + 1] == x;
+        sig += (double)orig * orig, err += (double)(orig - x) * (orig - x);
+    }
+    for (long i = frames + 1; i < n && ok; i++)
+        ok = lr[2 * i] == 0;
+    check(ok, "Opus at the game's rate: what sound/opus.c's reader decodes, and then silence");
+    check(!sfx_playing(id), "an Opus recording that does not loop ends");
+    printf("opus sine at 64 kbps: %.1f dB\n", 10 * __builtin_log10(sig / (err + 1)));
+    check(sig > err * 100, "a sine through Opus keeps 20 dB");
+    fresh();                                   /* made at 22,050 Hz: 1 kHz still, round its loop */
+    id = sfx_start(sfx_find("hum"), 0, 0, 65536, 4096);
+    n = play(150);
+    printf("1 kHz through Opus: %ld crossings in 0.2 s\n", crossings(2400, 12000));
+    check(labs(crossings(2400, 12000) - 400) <= 2, "an Opus recording made at 22,050 Hz keeps its pitch");
+    check(sfx_playing(id) && energy(n - TICK, n, 0) > 0, "an Opus loop plays on past its end");
+    {                                          /* at each turn of the loop (every 24,000 frames), no step bigger than the tone's */
+        int32_t most = 0, seam = 0;
+        for (long i = 1; i < n; i++) {
+            int32_t step = abs(lr[2 * i] - lr[2 * i - 2]);
+            if (i % 24000 < 48 || i % 24000 > 24000 - 48)
+                seam = step > seam ? step : seam;
+            else if (i > 2400)
+                most = step > most ? step : most;
+        }
+        printf("opus loop: steps %d at the seams, %d elsewhere\n", seam, most);
+        check(seam <= most + most / 8, "an Opus loop runs round with no click");
+    }
+}
+#endif
+
 static void recordings(void)
 {
     static int16_t ref[48000];
@@ -300,6 +359,9 @@ static void recordings(void)
     check(sfx_playing(id) && energy(0, TICK, 0) > energy(n - TICK, n, 0), "a stop fades");
     n = play(2);
     check(!sfx_playing(id) && energy(n - TICK, n, 0) == 0, "and is over after its ticks");
+#if SFX_OPUS
+    opus();
+#endif
 }
 
 static void recipes(void)
@@ -502,13 +564,14 @@ static void refusals(void)
         ok = sfx_load(sec, k) != 0;
     check(ok, "every shorter copy of the section is refused");
     struct { uint32_t at, size, v; const char *what; } bad[] = {
-        { 0, 2, 1025, "1025 recordings" }, { 0, 2, 7, "a count past its entries" },
+        { 0, 2, 1025, "1025 recordings" }, { 0, 2, rd16(sec) + 1, "a count past its entries" },
         { 2, 4, 3, "a recording in the header" }, { 2, 4, 0xfffffff0u, "a recording past the end" },
         { 6, 4, 0, "a recording of no frames" }, { 6, 4, (1u << 24) + 1, "a recording too long" },
         { 6, 4, nsec, "a recording longer than the section" },
         { 10, 4, 0, "a rate of 0" }, { 10, 4, 3999, "a rate of 3,999" }, { 10, 4, 96001, "a rate of 96,001" },
-        { 18, 1, 2, "a codec it does not know" }, { 19, 1, 2, "a flag it does not know" },
-        { 20, 1, SFX_CLASSES, "a class it does not know" },
+        { 18, 1, 3, "a codec it does not know" }, { 19, 1, 2, "a flag it does not know" },
+        { 19, 1, 0xf0, "more layers than follow it" }, { 20, 1, SFX_CLASSES, "a class it does not know" },
+        { 26, 4, 1, "a loop that is not from the start, not in Opus" },
     };
     for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         memcpy(c, sec, nsec);
@@ -517,12 +580,30 @@ static void refusals(void)
         check(sfx_load(c, nsec) != 0, bad[i].what);
     }
     memcpy(c, sec, nsec);                      /* an ADPCM step index past 88 */
-    c[rd32(sec + 2 + 24 * 2) + 2] = 89;
+    c[rd32(sec + 2 + E * 2) + 2] = 89;
     check(sfx_load(c, nsec) != 0, "an ADPCM step index past 88");
     memcpy(c, sec, nsec);                      /* a name that never ends */
-    for (uint32_t k = 2 + 24 * rd16(sec); k < nsec; k++)
+    for (uint32_t k = 2 + E * rd16(sec); k < nsec; k++)
         c[k] = 'a';
     check(sfx_load(c, nsec) != 0, "a name that never ends");
+#if SFX_OPUS
+    {                                          /* an Opus stream's fields, and its packets */
+        uint32_t i = (uint32_t)(sfx_load(sec, nsec), sfx_find("sing") - SFX_RECORDING), at = 2 + E * i, off = rd32(sec + at);
+        struct { uint32_t at, size, v; const char *what; } op[] = {
+            { at + 8, 4, 44100, "Opus not at 48 kHz" }, { at + 24, 4, rd32(sec + at + 4), "a loop past its end" },
+            { at + 4, 4, rd32(sec + at + 4) + 48000, "more frames than its packets" },
+            { off + 1, 1, 0x08, "a packet that is not CELT" }, { off + 1, 1, 0xfb, "a packet of 10 ms" },
+            { off + 1, 1, 0xfd, "a packet of two frames" }, { off + 1, 1, 0xfc, "a stereo packet in a mono stream" },
+            { off, 1, 1, "a packet of one byte" }, { off, 1, 251, "a packet run into the next" },
+        };
+        for (unsigned k = 0; k < sizeof op / sizeof op[0]; k++) {
+            memcpy(c, sec, nsec);
+            for (uint32_t b = 0; b < op[k].size; b++)
+                c[op[k].at + b] = (uint8_t)(op[k].v >> 8 * b);
+            check(sfx_load(c, nsec) != 0, op[k].what);
+        }
+    }
+#endif
     check(sfx_load(0, 0) != 0 && sfx_find("exact") == -1 && sfx_start(SFX_RECORDING, 0, 0, 65536, 4096) < 0,
           "with no section, no recording");
     free(c);
@@ -551,7 +632,7 @@ static int fuzz(long rounds)
 {
     uint32_t seed = 7, taken = 0;
     for (long r = 0; r < rounds; r++) {
-        uint32_t n = nsec, hot = 2 + 24 * (nsec >= 2 ? rd16(sec) : 0) + 64;
+        uint32_t n = nsec, hot = 2 + E * (nsec >= 2 ? rd16(sec) : 0) + 64;
         uint8_t *c;
         if (sfx_lcg(&seed) % 8 == 0)
             n = sfx_lcg(&seed) % (nsec + 1);
@@ -568,7 +649,7 @@ static int fuzz(long rounds)
             for (int k = 0; k < 8; k++) {
                 int32_t p[3] = { (int32_t)(sfx_lcg(&seed) >> 12) - (1 << 19), 0, (int32_t)(sfx_lcg(&seed) >> 12) - (1 << 19) };
                 int32_t pitch = (int32_t)(sfx_lcg(&seed) >> 11);
-                id[k] = sfx_start(SFX_RECORDING + (int)(sfx_lcg(&seed) % 6), k & 1 ? p : 0, 0, pitch, 4096);
+                id[k] = sfx_start(SFX_RECORDING + (int)(sfx_lcg(&seed) % 8), k & 1 ? p : 0, 0, pitch, 4096);
             }
             sfx_find("exact"), sfx_find("");
             for (int t = 0; t < 20; t++) {
@@ -596,6 +677,16 @@ int main(int argc, char **argv)
         return run();
     if (argc == 4 && !strcmp(argv[1], "fuzz"))
         return fuzz(atol(argv[3]));
-    fprintf(stderr, "usage: sfx wav DIR | run SECTION | fuzz SECTION N\n");
+    if (argc == 4 && !strcmp(argv[1], "plain")) {   /* built without SFX_OPUS: SECTION has Opus, refused; argv[3] has none, taken */
+        int refused = sfx_load(sec, nsec) != 0;
+        free(sec);
+        if (load_file(argv[3]))
+            return 2;
+        check(refused && !SFX_OPUS, "without SFX_OPUS, a section with Opus in it is refused");
+        check(!sfx_load(sec, nsec), "and one without it is taken");
+        printf("sfx plain: %s\n", fails ? "FAILED" : "all held");
+        return fails != 0;
+    }
+    fprintf(stderr, "usage: sfx wav DIR | run SECTION | fuzz SECTION N | plain SECTION PLAIN\n");
     return 2;
 }

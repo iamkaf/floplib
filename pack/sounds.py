@@ -1,7 +1,8 @@
-"""pack/sounds.py: SNDS, a game's recordings for sound/sfx.c, from WAVs a
-text names (--sounds, content/sounds/sounds.txt by default). Each is kept
-mono, at the rate it was made at, in 8-bit mu-law (G.711) or 4-bit IMA
-ADPCM; sound/sfx.c's header comment says the section's bytes.
+"""pack/sounds.py: SNDS, a game's recordings for sound/sfx.c and its music
+for sound/music.c, from WAVs a text names (--sounds,
+content/sounds/sounds.txt by default). Each is kept mono: in 8-bit mu-law
+(G.711) or 4-bit IMA ADPCM at the rate it was made at, or in Opus at 48 kHz;
+sound/sfx.c's header comment says the section's bytes.
 
 The text, '#' to the end of a line a comment, a sound a line:
 
@@ -10,11 +11,14 @@ The text, '#' to the end of a line a comment, a sound a line:
         FILE       a WAV of 16-bit samples, mono or stereo (its two sides
                    averaged), at the rate it should be kept at: 22,050 Hz
                    keeps a gun's top and a casing's shimmer, at full scale;
-                   a path from the text's folder
+                   a path from the text's folder. Or, for Opus, a loop
+                   sheet (a .txt, below): a piece of music, its layers
         CODEC      mulaw (a byte a sample) for anything with a sharp
                    attack: IMA ADPCM's step lags a sudden edge and smears
                    it; adpcm (half that) where its noise stays 30 dB under
-                   the sound: voices, roars, a heartbeat
+                   the sound: voices, roars, a heartbeat; opus (pack/opus.h:
+                   resampled to 48 kHz and coded by CELT at kbps=), a
+                   quarter of mu-law's bytes or less, for anything long
         class=C    the sound standard's class (tools/loud/standard.txt):
                    near, far, ui, bed, wind, music, voice, gun, foley
                    (default near)
@@ -27,12 +31,32 @@ The text, '#' to the end of a line a comment, a sound a line:
                    start (default 0)
         room=N     its send to the room, /256 (default 0)
         loop=1     it loops (default 0: once)
+        kbps=N     Opus's rate, 6 to 255 kbps (default 32); for a sheet,
+                   one for every layer or one a layer, split by / (26/18/20)
+
+A loop sheet, as a music desk hands a piece over: key=value lines, a
+heading, and a row a layer, every number a frame at 48 kHz:
+
+    master=court.wav
+    sample_rate=48000
+    loop_out_exclusive=true
+    file start loop_in loop_out length
+    court.wav 0 0 1920000 1920000
+    court-base.wav 0 0 1920000 1920000
+    court-drums.wav 0 0 240000 240000
+
+Each row is a WAV beside the sheet, at 48 kHz, played from start, round
+from loop_in to loop_out (exclusive), or once to length if both are -1.
+The master is a mix of the rest, for reference: when the sheet has other
+rows, it is left out. The first layer takes NAME, and each other its
+file's name without .wav; the first's entry says how many follow it.
 
 ADPCM starts at the step index, of the 89, that follows the sound's first
 256 samples best. sounds.c is the same maker in C, which a game needs no
 Python for, and this is its reference, byte for byte (tests/makers.py)."""
 import os
 import struct
+import subprocess
 import sys
 
 OPTIONS = [("--sounds", "content/sounds/sounds.txt")]
@@ -40,7 +64,9 @@ C = ["sounds.c"]
 CLASSES = ["near", "far", "ui", "bed", "wind", "music", "voice", "gun", "foley"]
 MOST = {"vol": 65535, "pri": 255, "near": 65535, "vary": 100, "room": 255, "loop": 1}
 DEFAULT = {"vol": 4096, "pri": 128, "near": 0, "vary": 0, "room": 0, "loop": 0}
-SOUNDS, FRAMES = 1024, 1 << 24
+SOUNDS, FRAMES, LAYERS, KBPS = 1024, 1 << 24, 16, 32
+TOOL = "build/tools/opusenc"
+PACK = os.path.dirname(os.path.abspath(__file__))
 STEPS = [7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88,
          97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658,
          724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660,
@@ -138,6 +164,87 @@ def adpcm(x):
     return struct.pack("<hBB", x[0], best[1], 0) + bytes(nibs[i] | nibs[i + 1] << 4 for i in range(0, len(nibs), 2))
 
 
+def opusenc():
+    """pack/opusenc.c, built once: pack/opus.h, which codes Opus for sounds.c too."""
+    src = os.path.join(PACK, "opusenc.c")
+    deps = [src, os.path.join(PACK, "opus.h"), os.path.join(PACK, "maker.h")]
+    if not os.path.exists(TOOL) or any(os.path.getmtime(TOOL) < os.path.getmtime(d) for d in deps):
+        os.makedirs(os.path.dirname(TOOL), exist_ok=True)
+        subprocess.run(["cc", "-O2", "-o", TOOL, src], check=True)
+    return TOOL
+
+
+def at48(n, rate):
+    return (n * 48000 + rate // 2) // rate
+
+
+def opus(x, rate, loop, kbps):
+    """x at rate, looping from frame loop (None: once), as an Opus stream: its bytes, frames and loop at 48 kHz."""
+    out = subprocess.run([opusenc(), str(rate), str(kbps), str(-1 if loop is None else loop)],
+                         input=struct.pack(f"<{len(x)}h", *x), capture_output=True, check=True).stdout
+    return out, at48(len(x), rate), 0 if loop is None else at48(loop, rate)
+
+
+def sheet(path):
+    """A loop sheet's rows to play: (file, start, loop in, loop out, length), the master left out beside others."""
+    master, rate, head, rows = None, None, False, []
+    with open(path, encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            where = f"{path}:{n}"
+            w = line.split("#")[0].split()
+            if not w:
+                continue
+            if len(w) == 1 and "=" in w[0]:
+                k, _, v = w[0].partition("=")
+                if k == "master":
+                    master = v
+                elif k == "sample_rate":
+                    try:
+                        rate = int(v)
+                    except ValueError:
+                        die(f"{where}: sample_rate is a number")
+                elif k == "loop_out_exclusive":
+                    if v != "true":
+                        die(f"{where}: loop outs must be exclusive")
+                else:
+                    die(f"{where}: {k}= is not master=, sample_rate= or loop_out_exclusive=")
+                continue
+            if len(w) == 5 and not head and w[0] == "file":
+                head = True
+                continue
+            if len(w) != 5 or not head or len(rows) >= LAYERS + 1:
+                die(f"{where}: a row is FILE START LOOP_IN LOOP_OUT LENGTH, after their heading, {LAYERS + 1} at most")
+            v = []
+            for x in w[1:]:
+                try:
+                    v.append(int(x))
+                except ValueError:
+                    v.append(None)
+                if v[-1] is None or not -1 <= v[-1] <= FRAMES:
+                    die(f"{where}: {x} is not a frame")
+            rows.append((w[0], *v))
+    if master is None or rate != 48000 or not rows:
+        die(f"{path}: a sheet names its master, a sample_rate of 48000 and its rows")
+    if len(rows) > 1:
+        rows = [r for r in rows if r[0] != master]
+    if not 1 <= len(rows) <= LAYERS:
+        die(f"{path}: 1 to {LAYERS} layers")
+    return rows
+
+
+def stem(file):
+    b = file.replace("\\", "/").split("/")[-1]
+    return b[:-4] if len(b) > 4 and b.endswith(".wav") else b
+
+
+def beside(path, file):
+    """os.path.join(os.path.dirname(path), file), as sounds.c has it: / or \\ divides, and a drive's colon roots."""
+    cut = max(path.rfind("/"), path.rfind("\\"))
+    if cut < 0 or file[:1] in ("/", "\\") or file[1:2] == ":":
+        return file
+    return path[:cut + 1] + file
+
+
 def number(v, key, where):
     try:
         n = int(v)
@@ -150,33 +257,79 @@ def number(v, key, where):
 
 def read(path):
     sounds, names = [], set()
+
+    def add(name, where):
+        if name in names:
+            die(f"{where}: {name} twice")
+        if len(sounds) >= SOUNDS:
+            die(f"{path}: at most {SOUNDS} sounds")
+        names.add(name)
+
     with open(path, encoding="utf-8") as f:
         for n, line in enumerate(f, 1):
             where = f"{path}:{n}"
             w = line.split("#")[0].split()
             if not w:
                 continue
-            if len(w) < 3 or w[2] not in ("mulaw", "adpcm"):
-                die(f"{where}: NAME FILE mulaw|adpcm key=value ...")
-            if w[0] in names:
-                die(f"{where}: {w[0]} twice")
-            names.add(w[0])
-            o, seen = dict(DEFAULT, cls=0), set()
+            if len(w) < 3 or w[2] not in ("mulaw", "adpcm", "opus"):
+                die(f"{where}: NAME FILE mulaw|adpcm|opus key=value ...")
+            codec = ("mulaw", "adpcm", "opus").index(w[2])
+            o, seen, kbps = dict(DEFAULT, cls=0), set(), None
             for kv in w[3:]:
                 k, eq, v = kv.partition("=")
-                if not eq or k in seen or (k != "class" and k not in MOST):
-                    die(f"{where}: {kv} is not one of class= vol= pri= near= vary= room= loop=, each once")
+                if not eq or k in seen or (k not in ("class", "kbps") and k not in MOST):
+                    die(f"{where}: {kv} is not one of class= vol= pri= near= vary= room= loop= kbps=, each once")
                 seen.add(k)
                 if k == "class":
                     if v not in CLASSES:
                         die(f"{where}: class is one of {', '.join(CLASSES)}")
                     o["cls"] = CLASSES.index(v)
+                elif k == "kbps":
+                    kbps = v
                 else:
                     o[k] = number(v, k, where)
-            rate, x = wav(os.path.join(os.path.dirname(path), w[1]))
-            sounds.append((w[0], rate, len(x), w[2] == "adpcm", o, adpcm(x) if w[2] == "adpcm" else mulaw(x)))
-    if len(sounds) > SOUNDS:
-        die(f"{path}: at most {SOUNDS} sounds")
+            if kbps is not None and codec != 2:
+                die(f"{where}: kbps= is Opus's")
+            is_sheet = len(w[1]) > 4 and w[1].endswith(".txt")
+            if is_sheet:
+                if codec != 2 or "loop" in seen:
+                    die(f"{where}: a sheet is Opus, and loops as it says (no loop=)")
+                rows = sheet(beside(path, w[1]))
+            layers = len(rows) if is_sheet else 1
+            rates = []
+            for r in ([] if kbps is None else kbps.split("/")):
+                try:
+                    x = int(r)
+                except ValueError:
+                    x = 0
+                if len(rates) >= layers or not 6 <= x <= 255:
+                    die(f"{where}: kbps is 6 to 255, or one a layer split by /")
+                rates.append(x)
+            if len(rates) > 1 and len(rates) != layers:
+                die(f"{where}: kbps is 6 to 255, or one a layer split by /")
+            rates += [rates[0] if rates else KBPS] * (layers - len(rates))
+            for k in range(layers):
+                name = stem(rows[k][0]) if k else w[0]
+                add(name, where)
+                lo = dict(o)
+                if is_sheet:
+                    file, st, lin, lout, length = rows[k]
+                    rate, x = wav(beside(beside(path, w[1]), file))
+                    loops = lin >= 0
+                    if rate != 48000 or not (st <= lin < lout <= len(x) if loops else
+                                             lin == -1 and lout == -1 and st < length <= len(x)):
+                        die(f"{w[1]}: {file}: its start, loop and length are not within its {len(x)} frames at 48000 Hz")
+                    x, loop = x[st:lout if loops else length], lin - st if loops else None
+                    lo["loop"] = int(loops)
+                else:
+                    rate, x = wav(beside(path, w[1]))
+                    loop = 0 if o["loop"] else None
+                if codec == 2:
+                    data, frames, loop48 = opus(x, rate, loop, rates[k])
+                    sounds.append((name, 48000, frames, codec, lo, data, layers - 1 if k == 0 else 0, loop48))
+                else:
+                    data = adpcm(x) if codec else mulaw(x)
+                    sounds.append((name, rate, len(x), codec, lo, data, 0, 0))
     return sounds
 
 
@@ -185,15 +338,15 @@ def pack(a):
         return []
     sounds = read(a.sounds)
     names = b"".join(s[0].encode() + b"\0" for s in sounds)
-    at = 2 + 24 * len(sounds) + len(names)
+    at = 2 + 28 * len(sounds) + len(names)
     out = struct.pack("<H", len(sounds))
-    for name, rate, frames, codec, o, data in sounds:
-        out += struct.pack("<IIIHHBBBBBBH", at, frames, rate, o["vol"], o["near"], codec, o["loop"], o["cls"],
-                           o["pri"], o["vary"], o["room"], 0)
+    for name, rate, frames, codec, o, data, layers, loop in sounds:
+        out += struct.pack("<IIIHHBBBBBBHI", at, frames, rate, o["vol"], o["near"], codec, o["loop"] | layers << 4,
+                           o["cls"], o["pri"], o["vary"], o["room"], 0, loop)
         at += len(data)
     return [("SNDS", out + names + b"".join(s[5] for s in sounds))]
 
 
 if __name__ == "__main__":                 # a look at a text's sounds: sounds.py TEXT
-    for name, rate, frames, codec, o, data in read(sys.argv[1]):
-        print(f"{name}: {frames / rate:.2f} s at {rate} Hz, {'adpcm' if codec else 'mulaw'}, {len(data)} bytes")
+    for name, rate, frames, codec, o, data, layers, loop in read(sys.argv[1]):
+        print(f"{name}: {frames / rate:.2f} s at {rate} Hz, {('mulaw', 'adpcm', 'opus')[codec]}, {len(data)} bytes")
