@@ -54,6 +54,8 @@ jobs:
           done
       - name: The renderer's models
         run: tests/model
+      - name: A mesh on a skin
+        run: tests/skin
       - name: A body's own shadow
         run: tests/cast
       - name: A sized picture, a band at a time

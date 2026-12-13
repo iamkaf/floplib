@@ -53,6 +53,18 @@
    byte a node, non-zero for each not drawn, or 0 for none. Without
    MD_POSED, model.c is compiled as it was.
 
+   Skinned: a mesh whose node names a skin (glTF's skinning: a character
+   with a skeleton, each vertex weighed between up to four joints) is
+   baked where its joints put it at rest, posed or not. Posed, each of its
+   vertices goes where its joints' matrices in world (each after the
+   joint's inverse bind matrix) put it, weighed, and its normal is turned
+   the same way; so a clip (model/clip.h) bends it, a walk or an idle. Its
+   faces are culled and lit by their corners where they are, so a bend
+   culls no face that faces the eye. It is the same in a sized picture's
+   bands, which draw what md_draw_posed hands the renderer. The skin's
+   rest pose need not be its bind pose. A mesh on a skin is hidden by its
+   own node's byte, not its joints'.
+
    Lit after: a game that lights the picture itself, once it is drawn
    (a light pass of its own, from each pixel's colour, depth and normal),
    sets md_normals. Then md_draw and md_draw_posed draw every face that
@@ -97,7 +109,8 @@
    is first included (its render-game.h): MD_MODELS, MD_VERTS, MD_TRIS,
    MD_IMAGES, MD_TEX, MD_TEXELS, MD_PIXELS, MD_PIECES, MD_NODES (one
    model's nodes, 256 at first: a level's colliders and empties count) and,
-   posed, MD_POSED_NODES, every model's nodes. */
+   posed, MD_POSED_NODES, every model's nodes, and MD_POSED_JOINTS, every
+   model's skins' joints (1024 at first; one model's 256 at most). */
 
 #ifndef RD_MODEL_H
 #define RD_MODEL_H
@@ -122,6 +135,7 @@ struct md_model {
     int c0, nc;                        /* its pieces' boxes (md_piece), the triangles that touch one another */
 #if MD_POSED
     int n0;                            /* its nodes' rest matrices, inverted, from here (model.c) */
+    int j0, nj;                        /* its skins' joints (model.c) */
 #endif
 };
 

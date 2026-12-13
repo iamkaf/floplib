@@ -1,0 +1,18 @@
+#!/bin/sh
+# tests/skin: a mesh on a skin (render/model.c, MD_POSED), by tests/skin.c:
+# the test aerial, bent by two bones, held to glTF's skinning in doubles;
+# built by gcc and by clang, each run, and their hashes of the pictures
+# held alike. Run from the repository's root; into build/skin/.
+set -eu
+out=build/skin
+mkdir -p "$out"
+"${CC:-cc}" -O2 -o "$out/glb" tools/glb/glb.c -lm
+rm -f "$out/atlas.flm"
+"$out/glb" -q -t "$out/atlas.flm" tests/models/skinned.glb "$out/skinned.flm"
+for cc in gcc clang; do
+    $cc -O2 -Wall -Wextra -Werror -DMD_POSED=1 -I tests -I . -o "$out/skin-$cc" tests/skin.c \
+        render/draw.c render/frame.c render/view.c render/tex.c base/fix.c model/flm.c model/clip.c -lm
+    "$out/skin-$cc" "$out/atlas.flm" "$out/skinned.flm" > "$out/$cc.txt" || { cat "$out/$cc.txt"; exit 1; }
+    cat "$out/$cc.txt"
+done
+cmp -s "$out/gcc.txt" "$out/clang.txt" || { echo "tests/skin: gcc's and clang's pictures differ" >&2; exit 1; }

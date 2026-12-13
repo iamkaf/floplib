@@ -1,6 +1,7 @@
 /* bands.c: a sized picture (frame.h's bands), held to what the bands
    promise: the test kit's body and car, with their images filtered, a
-   floor of chequers under them, the body's shadow cast on it, the sky,
+   floor of chequers under them, the body's shadow cast on it, the test
+   aerial bent on its skin (model.h's MD_POSED) beside them, the sky,
    and ink over it all (ink.h), drawn at three sizes, one of them odd
    both ways; at each, the bands done in order, in reverse, on 3 threads
    and on 8, and in order again, give the same picture, pixel for pixel;
@@ -8,11 +9,11 @@
    pictures, which the same test built by gcc and by clang must print
    alike.
 
-     cc -O2 -pthread -DGAME_MAX_W=1280 -DGAME_MAX_H=800 -include example/manifest.h \
+     cc -O2 -pthread -DMD_POSED=1 -DGAME_MAX_W=1280 -DGAME_MAX_H=800 -include example/manifest.h \
         -DRD_GROUND\(x,z\)=... -I tests -I . -o bands tests/bands.c render/cast.c \
         render/draw.c render/frame.c render/view.c render/tex.c render/sky.c \
         render/ink.c render/text.c base/fix.c model/flm.c -lm
-     bands ATLAS.flm BODY.flm WHEEL.flm CAR.flm      (tests/bands)
+     bands ATLAS.flm BODY.flm WHEEL.flm CAR.flm SKINNED.flm      (tests/bands)
 
    It prints what fails, and "bands: all held" with the hash. */
 
@@ -42,6 +43,7 @@ void sh_dir(int32_t d[3]) { d[0] = 5000, d[1] = 14000, d[2] = -6000; }
 void sh_dark(uint32_t *g) { *g = (*g & ~0xff00u) | (*g >> 9 & 0x7f) << 8; }   /* the level halved */
 void sh_decal_now(const struct view *v, const int32_t (*w)[3], int n) { (void)v, (void)w, (void)n; }
 
+static int32_t bent[256][12];          /* the aerial's nodes, bent: its clip half way */
 static uint32_t want[FR_MAX_W * FR_MAX_H + 1], got[FR_MAX_W * FR_MAX_H + 1];   /* and one past, to see it is left alone */
 static int fails;
 
@@ -91,6 +93,7 @@ static void draw(int w, int h)
     decal_draw(&vw, centre, 1, FX_M, 32, paint, 2, 1, 256);
     md_draw(md_find("body"), &vw, -FX_M, -FX_M / 2, 5 * FX_M, (const int32_t (*)[3])b, 16, 0);
     md_draw(md_find("car"), &vw, 2 * FX_M, -FX_M, 9 * FX_M, (const int32_t (*)[3])b, 16, 0);
+    md_draw_posed(md_find("aerial"), &vw, FX_M / 2, -FX_M, 4 * FX_M, (const int32_t (*)[3])b, 32, 0, (const int32_t (*)[12])bent, 0);
     if (cs_begin(-FX_M, -FX_M, 5 * FX_M, FX_M / 2, FX_M, 2 * FX_M * VW_F / (5 * FX_M))) {
         md_cast(md_find("body"), -FX_M, -FX_M / 2, 5 * FX_M, (const int32_t (*)[3])b, 16, 0);
         cs_end(&vw);
@@ -191,8 +194,8 @@ int main(int argc, char **argv)
     static const int sizes[][2] = { { 640, 360 }, { 1001, 707 }, { 1280, 800 } };
     static const int ways[] = { -1, 3, 8, 1 };
 
-    if (argc != 5) {
-        fprintf(stderr, "usage: bands ATLAS.flm BODY.flm WHEEL.flm CAR.flm\n");
+    if (argc != 6) {
+        fprintf(stderr, "usage: bands ATLAS.flm BODY.flm WHEEL.flm CAR.flm SKINNED.flm\n");
         return 2;
     }
     for (int k = 0; k < FR_RAMPS; k++)
@@ -205,8 +208,15 @@ int main(int argc, char **argv)
     pl.sun_yaw = 0x6b00, pl.sun_up = 0x1b00, pl.shade = 128;
     pl.sky = (struct sky){ .top = 110, .low = 255, .climb = 0x3700 };
     fr_look(&pl.look);
-    if (md_load(blob, make(argv + 1)) || md_n != 3)
+    if (md_load(blob, make_some(argv + 1, 5)) || md_n != 4)
         fail("the kit did not load", 0, 0);
+    {
+        static struct flm_trs pose[256];
+        const struct flm *m = &md[md_find("aerial")].m;
+        flm_rest(m, pose);
+        flm_pose(m, 0, 65536 / 2, pose);
+        flm_world(m, pose, bent);
+    }
     md_cast_sun = 1;
     md_mipmap(3);
     dr_img_aniso = 4;

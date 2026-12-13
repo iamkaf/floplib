@@ -32,6 +32,9 @@
 #ifndef MD_POSED_NODES
 #define MD_POSED_NODES 1024
 #endif
+#ifndef MD_POSED_JOINTS
+#define MD_POSED_JOINTS 1024           /* every model's skins' joints */
+#endif
 #ifndef MD_MIP_TEXELS
 #define MD_MIP_TEXELS (1 << 18)        /* every image's mips (md_mipmap), a word a texel */
 #endif
@@ -60,6 +63,7 @@ static struct tri {
     uint8_t two;                       /* drawn from both sides */
     uint8_t glow;                      /* it gives light (md_glow_rgb, FLM_UNLIT, md_glow_emissive) */
     uint8_t lod;                       /* the deepest mip its patch of the image keeps to (md_mipmap) */
+    uint8_t skin;                      /* on a skin: 1, or 3 if its normal is against its corners' winding (face_normal) */
 } mt[MD_TRIS];
 static int nt;
 
@@ -83,6 +87,16 @@ static int npiece;
 static uint16_t vnode[MD_VERTS], tnode[MD_TRIS];   /* the node each vertex and triangle is on */
 static int32_t unrest[MD_POSED_NODES][12];         /* each node's rest matrix, inverted (Q16, glTF's frame) */
 static int nunrest;
+/* A vertex on a skin (vnode SKINNED): where its mesh has it, and its
+   normal, the renderer's frame (Q12 m, Q7); its joints, of its model's
+   (md_model.j0 on), and their weights, summing to 255. */
+#define SKINNED 0xffff
+static int32_t skp[MD_VERTS][3];
+static int8_t skn[MD_VERTS][3];
+static uint8_t skj[MD_VERTS][4], skw[MD_VERTS][4];
+static uint16_t jnode[MD_POSED_JOINTS];            /* each joint's node, of its model */
+static int32_t jbind[MD_POSED_JOINTS][12];         /* and its inverse bind matrix (Q16, glTF's frame) */
+static int njoint;
 
 #endif
 
@@ -383,11 +397,12 @@ void md_mipmap(int levels)
 }
 
 /* Outward in Q14, by the vertices' normals or by the winding (reversed
-   when we turned x round). A triangle with no area has no normal. */
+   when we turned x round). A triangle with no area has no normal: 0;
+   else 1, or 2 if the normal is against (c - a) x (b - a). */
 static int face_normal(int16_t out[3], const int32_t *a, const int32_t *b, const int32_t *c, const i64 *hint)
 {
     i64 e[2][3], n[3], len;
-    int j;
+    int j, turned = 0;
 
     for (j = 0; j < 3; j++)
         e[0][j] = (i64)b[j] - a[j], e[1][j] = (i64)c[j] - a[j];
@@ -403,7 +418,7 @@ static int face_normal(int16_t out[3], const int32_t *a, const int32_t *b, const
         for (j = 0; j < 3; j++)
             hi += (n[j] >> 8) * hint[j], lo += (n[j] & 255) * hint[j];
         if (hi + (lo >> 8) < 0)
-            n[0] = -n[0], n[1] = -n[1], n[2] = -n[2];
+            n[0] = -n[0], n[1] = -n[1], n[2] = -n[2], turned = 1;
     }
     /* Leave room for three squares, scaling every axis alike. */
     for (j = 0; j < 3; j++)
@@ -414,19 +429,32 @@ static int face_normal(int16_t out[3], const int32_t *a, const int32_t *b, const
         return 0;          /* no area */
     for (j = 0; j < 3; j++)
         out[j] = (int16_t)(n[j] * 16384 / len);
-    return 1;
+    return 1 + turned;
 }
 
-/* Model k's meshes, where their nodes stand at rest, into the pool. */
+/* (a + b) / 255 rounded, a sum of 255ths, the same either side of 0 */
+static i64 by255(i64 a)
+{
+    return (a + (a < 0 ? -127 : 127)) / 255;
+}
+
+/* Model k's meshes, where their nodes stand at rest, into the pool. A
+   mesh on a skin stands where its joints put it at rest (glTF's skinning:
+   each vertex moved by each of its joints' matrices, after the joint's
+   inverse bind matrix, and the moves weighed), not where its node is. */
 static int bake(struct md_model *o)
 {
     static struct flm_trs pose[MD_NODES];
     static int32_t world[MD_NODES][12];
+    static int32_t bind[256][12];      /* a skin's joints at rest, after their inverse bind matrices */
     static int mat_img[256];
+#if MD_POSED
+    static int16_t skin_j0[256];       /* where each skin's joints start in the model's, or -1 */
+#endif
     const struct flm *m = &o->m;
     int i, p, j;
 
-    if (m->nodes > MD_NODES || m->materials > 256)
+    if (m->nodes > MD_NODES || m->materials > 256 || m->skins > 256)
         return 1;
     o->v0 = nv, o->t0 = nt, o->radius = 0;
     for (j = 0; j < 3; j++)
@@ -442,11 +470,14 @@ static int bake(struct md_model *o)
     o->n0 = nunrest;
     for (i = 0; i < m->nodes; i++)
         flm_invert(world[i], unrest[nunrest++]);
+    o->j0 = njoint, o->nj = 0;
+    for (i = 0; i < m->skins; i++)
+        skin_j0[i] = -1;
 #endif
     for (i = 0; i < m->nodes; i++) {
         struct flm_node node;
         struct flm_mesh mesh;
-        int base = nv;
+        int base = nv, nj = 0, sj = 0;
         uint32_t k;
         flm_node(m, i, &node);
         if (node.mesh == FLM_NONE || node.collider || same(node.name, "Collision"))
@@ -454,11 +485,53 @@ static int bake(struct md_model *o)
         flm_mesh(m, node.mesh, &mesh);
         if (nv + (int)mesh.vertices > MD_VERTS)
             return 1;
+        if (node.skin != FLM_NONE && (mesh.has & FLM_HAS_SKIN)) {   /* on a skin: its joints at rest */
+            struct flm_skin sk;
+            flm_skin(m, node.skin, &sk);
+            if ((nj = sk.joints) > 256 || !nj)
+                return 1;
+#if MD_POSED
+            if (skin_j0[node.skin] < 0) {   /* the skin's joints, once a model, for md_draw_posed */
+                if (o->nj + nj > 256 || njoint + nj > MD_POSED_JOINTS)
+                    return 1;
+                skin_j0[node.skin] = (int16_t)o->nj;
+                for (k = 0; k < (uint32_t)nj; k++)
+                    jnode[njoint + k] = (uint16_t)flm_joint(m, node.skin, (int)k, jbind[njoint + k]);
+                njoint += nj, o->nj += nj;
+            }
+            sj = skin_j0[node.skin];
+#endif
+            for (k = 0; k < (uint32_t)nj; k++) {
+                int32_t ib[12];
+                flm_mul(world[flm_joint(m, node.skin, (int)k, ib)], ib, bind[k]);
+            }
+        }
+        (void)sj;
         for (k = 0; k < mesh.vertices; k++) {
             struct flm_vertex v;
             int32_t w[3], r, q[3], len;
             flm_vertex(m, node.mesh, k, &v);
-            flm_apply(world[i], v.p, w);
+            if (nj) {                  /* weighed by its joints, as at rest */
+                i64 sp[3] = { 0, 0, 0 };
+                int e, sum = 0;
+                for (e = 0; e < 4; e++) {
+                    const int32_t *b = bind[v.j[e]];
+                    if (!v.w[e])
+                        continue;
+                    if (v.j[e] >= nj)
+                        return 1;
+                    sum += v.w[e];
+                    for (j = 0; j < 3; j++) {
+                        sp[j] += (i64)v.w[e] * ((((i64)b[j * 4] * v.p[0] + (i64)b[j * 4 + 1] * v.p[1] + (i64)b[j * 4 + 2] * v.p[2]) >> 16)
+                                                + b[j * 4 + 3]);
+                    }
+                }
+                if (sum != 255)
+                    return 1;
+                for (j = 0; j < 3; j++)
+                    w[j] = (int32_t)by255(sp[j]);
+            } else
+                flm_apply(world[i], v.p, w);
             mv[nv][0] = -(w[0] >> 4), mv[nv][1] = w[1] >> 4, mv[nv][2] = w[2] >> 4;   /* Q16 to Q12; x turned round */
             for (j = 0; j < 3; j++) {
                 o->lo[j] = mv[nv][j] < o->lo[j] ? mv[nv][j] : o->lo[j];
@@ -466,8 +539,16 @@ static int bake(struct md_model *o)
             }
             r = fx_len(mv[nv][0], mv[nv][1], mv[nv][2]) * 11 / 10;   /* fx_len is within 9% */
             o->radius = r > o->radius ? r : o->radius;
-            /* the normal turned as the node is (its rotation: the matrix less its translation) */
-            {
+            /* the normal turned as the node is (its rotation: the matrix less its translation), or as its joints are */
+            if (nj) {
+                i64 sn[3] = { 0, 0, 0 };
+                for (int e = 0; e < 4; e++)
+                    for (j = 0; j < 3 && v.w[e]; j++) {
+                        const int32_t *b = bind[v.j[e]];
+                        sn[j] += (i64)v.w[e] * (((i64)b[j * 4] * v.n[0] + (i64)b[j * 4 + 1] * v.n[1] + (i64)b[j * 4 + 2] * v.n[2]) >> 7);
+                    }
+                q[0] = -(int32_t)by255(sn[0]), q[1] = (int32_t)by255(sn[1]), q[2] = (int32_t)by255(sn[2]);
+            } else {
                 const int32_t z3[3] = { 0, 0, 0 }, n3[3] = { v.n[0] * 512, v.n[1] * 512, v.n[2] * 512 };   /* Q7 to Q16 */
                 int32_t at0[3];
                 flm_apply(world[i], z3, at0);
@@ -481,7 +562,13 @@ static int bake(struct md_model *o)
             mlit[nv] = (uint8_t)(md_colour_light && (mesh.has & FLM_HAS_COLOURS)
                                  ? (v.c[0] * 77 + v.c[1] * 150 + v.c[2] * 29 + 128) >> 8 : 255);
 #if MD_POSED
-            vnode[nv] = (uint16_t)i;
+            vnode[nv] = nj ? SKINNED : (uint16_t)i;
+            if (nj) {                  /* where its mesh has it, for md_draw_posed */
+                skp[nv][0] = -(v.p[0] >> 4), skp[nv][1] = v.p[1] >> 4, skp[nv][2] = v.p[2] >> 4;
+                skn[nv][0] = (int8_t)(v.n[0] < -127 ? 127 : -v.n[0]), skn[nv][1] = v.n[1], skn[nv][2] = v.n[2];
+                for (j = 0; j < 4; j++)
+                    skj[nv][j] = (uint8_t)(sj + (v.w[j] ? v.j[j] : 0)), skw[nv][j] = v.w[j];
+            }
 #endif
             nv++;
         }
@@ -498,21 +585,23 @@ static int bake(struct md_model *o)
             while (flm_next(&wk, t)) {
                 struct tri *q = mt + nt;
                 i64 hint[3] = { 0, 0, 0 };
+                int e;
                 if (nt >= MD_TRIS)
                     return 1;
                 for (j = 0; j < 3; j++) {
                     q->v[j] = (uint16_t)(base + (int)t[j] - o->v0);
                     hint[0] += mn[base + t[j]][0], hint[1] += mn[base + t[j]][1], hint[2] += mn[base + t[j]][2];
                 }
-                if (!face_normal(q->n, mv[base + t[0]], mv[base + t[1]], mv[base + t[2]],
-                                 mesh.has & FLM_HAS_NORMALS ? hint : 0))
+                if (!(e = face_normal(q->n, mv[base + t[0]], mv[base + t[1]], mv[base + t[2]],
+                                      mesh.has & FLM_HAS_NORMALS ? hint : 0)))
                     continue;
+                q->skin = (uint8_t)(nj ? (e == 2 ? 3 : 1) : 0);
                 q->img = (uint16_t)mat_img[part.material];
                 q->two = (mat.flags & FLM_DOUBLE_SIDED) && mat.alpha != FLM_OPAQUE;
                 q->glow = (mat.flags & FLM_UNLIT) || img_glow[q->img]
                        || glows(q->img, base + (int)t[0], base + (int)t[1], base + (int)t[2]);
                 {              /* its patch of the image, in texels: a mip a texel of which is half of it at most */
-                    int32_t u0 = muv[base + t[0]][0], u1 = u0, v0 = muv[base + t[0]][1], v1 = v0, e, lod = 0;
+                    int32_t u0 = muv[base + t[0]][0], u1 = u0, v0 = muv[base + t[0]][1], v1 = v0, lod = 0;
                     for (j = 1; j < 3; j++) {
                         int32_t uu = muv[base + t[j]][0], vv = muv[base + t[j]][1];
                         u0 = uu < u0 ? uu : u0, u1 = uu > u1 ? uu : u1, v0 = vv < v0 ? vv : v0, v1 = vv > v1 ? vv : v1;
@@ -544,7 +633,7 @@ int md_load(const uint8_t *p, uint32_t size)
 #define U32(at) ((uint32_t)(at)[0] | (uint32_t)(at)[1] << 8 | (uint32_t)(at)[2] << 16 | (uint32_t)(at)[3] << 24)
     md_n = 0, nv = 0, nt = 0, nimg = 0, ntex = 0, npx = 0, npiece = 0, glow_ramp = -1;
 #if MD_POSED
-    nunrest = 0;
+    nunrest = 0, njoint = 0;
 #endif
     if (size < 4 || (n = U32(q)) > MD_MODELS + 1 || n < 1)
         return 1;
@@ -767,20 +856,7 @@ void md_cast(int k, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3], 
 /* ---------------------------------------------------------------- posed */
 
 static int32_t move[256][12];          /* each node's move from rest to the pose, the renderer's frame, its translation Q12 */
-
-/* every node's move: world after its rest inverted, x turned round on both sides */
-static void moves(const struct md_model *o, const int32_t (*world)[12])
-{
-    int i, r;
-
-    for (i = 0; i < o->m.nodes && i < 256; i++) {
-        int32_t *d = move[i];
-        flm_mul(world[i], unrest[o->n0 + i], d);
-        d[1] = -d[1], d[2] = -d[2], d[4] = -d[4], d[8] = -d[8], d[3] = -d[3];
-        for (r = 0; r < 3; r++)
-            d[r * 4 + 3] >>= 4;
-    }
-}
+static int32_t jmove[256][12];         /* each joint's, from where its skin's mesh has a vertex to the pose */
 
 /* a direction (any length) through node i's move */
 static void turn(int i, i64 x, i64 y, i64 z, i64 out[3])
@@ -792,6 +868,89 @@ static void turn(int i, i64 x, i64 y, i64 z, i64 out[3])
         out[r] = (d[r * 4] * x + d[r * 4 + 1] * y + d[r * 4 + 2] * z) >> 16;
 }
 
+/* a matrix of glTF's frame in the renderer's: x turned round on both sides, its translation Q12 */
+static void frame(int32_t *d)
+{
+    d[1] = -d[1], d[2] = -d[2], d[4] = -d[4], d[8] = -d[8], d[3] = -d[3];
+    for (int r = 0; r < 3; r++)
+        d[r * 4 + 3] >>= 4;
+}
+
+/* every node's move: world after its rest inverted; every joint's: world after its inverse bind matrix */
+static void moves(const struct md_model *o, const int32_t (*world)[12])
+{
+    int i;
+
+    for (i = 0; i < o->m.nodes && i < 256; i++) {
+        flm_mul(world[i], unrest[o->n0 + i], move[i]);
+        frame(move[i]);
+    }
+    for (i = 0; i < o->nj; i++) {
+        flm_mul(world[jnode[o->j0 + i]], jbind[o->j0 + i], jmove[i]);
+        frame(jmove[i]);
+    }
+}
+
+/* skinned vertex vi posed: each of its joints' moves of where its mesh
+   has it, weighed (or, with turn, its normal's, Q7) */
+static void skin(int vi, int turn, i64 out[3])
+{
+    const int32_t *p = skp[vi];
+    const int8_t *n = skn[vi];
+    i64 sum[3] = { 0, 0, 0 };
+
+    for (int e = 0; e < 4; e++) {
+        const int32_t *d = jmove[skj[vi][e]];
+        i64 w = skw[vi][e];
+        if (!w)
+            continue;
+        for (int r = 0; r < 3; r++)
+            sum[r] += turn ? w * ((d[r * 4] * n[0] + d[r * 4 + 1] * n[1] + d[r * 4 + 2] * n[2]) >> 16)
+                           : w * (((d[r * 4] * (i64)p[0] + d[r * 4 + 1] * (i64)p[1] + d[r * 4 + 2] * (i64)p[2]) >> 16) + d[r * 4 + 3]);
+    }
+    for (int r = 0; r < 3; r++)
+        out[r] = by255(sum[r]);
+}
+
+/* triangle q's outward normal in the world, posed, any length: a rigid
+   node's turned as the node is (Q14 with shift 14, Q28 with 0); a skinned one's from its corners
+   where they are now (wp), which a skin bends */
+static void posed_normal(const struct tri *q, const int32_t basis[3][3], int mirror, int shift, i64 n[3])
+{
+    i64 t[3];
+    int j;
+
+    if (q->skin) {
+        const int32_t *a = wp[q->v[0]], *b = wp[q->v[1]], *c = wp[q->v[2]];
+        i64 e0[3] = { (i64)b[0] - a[0], (i64)b[1] - a[1], (i64)b[2] - a[2] };
+        i64 e1[3] = { (i64)c[0] - a[0], (i64)c[1] - a[1], (i64)c[2] - a[2] };
+        int k = ((q->skin >> 1) ^ (mirror != 0)) & 1 ? -1 : 1;   /* against its winding, or mirrored */
+        n[0] = k * (e1[1] * e0[2] - e1[2] * e0[1]);
+        n[1] = k * (e1[2] * e0[0] - e1[0] * e0[2]);
+        n[2] = k * (e1[0] * e0[1] - e1[1] * e0[0]);
+        return;
+    }
+    turn(tnode[q - mt], q->n[0], q->n[1], q->n[2], t);
+    if (mirror)
+        t[0] = -t[0];
+    for (j = 0; j < 3; j++)
+        n[j] = (t[0] * basis[j][0] + t[1] * basis[j][1] + t[2] * basis[j][2]) >> shift;
+}
+
+/* n (any length) as a unit, Q14 */
+static void unit14(i64 n[3])
+{
+    i64 len;
+
+    for (int j = 0; j < 3; j++)
+        while (n[j] > (1ll << 30) || n[j] < -(1ll << 30))
+            n[0] /= 2, n[1] /= 2, n[2] /= 2;
+    len = fx_sqrt((uint64_t)(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]));
+    for (int j = 0; j < 3; j++)
+        n[j] = len ? n[j] * 16384 / len : 0;
+}
+
+
 static void place_posed(const struct md_model *o, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3],
                         int32_t scale, int mirror)
 {
@@ -799,10 +958,14 @@ static void place_posed(const struct md_model *o, int32_t x, int32_t y, int32_t 
 
     for (i = 0; i < o->nv; i++) {
         const int32_t *p = mv[o->v0 + i];
-        const int32_t *d = move[vnode[o->v0 + i]];
         i64 q[3];
-        for (j = 0; j < 3; j++)
-            q[j] = ((d[j * 4] * (i64)p[0] + d[j * 4 + 1] * (i64)p[1] + d[j * 4 + 2] * (i64)p[2]) >> 16) + d[j * 4 + 3];
+        if (vnode[o->v0 + i] == SKINNED)
+            skin(o->v0 + i, 0, q);
+        else {
+            const int32_t *d = move[vnode[o->v0 + i]];
+            for (j = 0; j < 3; j++)
+                q[j] = ((d[j * 4] * (i64)p[0] + d[j * 4 + 1] * (i64)p[1] + d[j * 4 + 2] * (i64)p[2]) >> 16) + d[j * 4 + 3];
+        }
         if (mirror)
             q[0] = -q[0];
         for (j = 0; j < 3; j++)
@@ -829,7 +992,10 @@ int md_draw_posed(int k, const struct view *v, int32_t x, int32_t y, int32_t z, 
         i64 t[3], w[3];
         cam[i] = vw_cam(v, wp[i][0], wp[i][1], wp[i][2]);
         fog[i] = dr_fog(cam[i]);
-        turn(vnode[o->v0 + i], n[0], n[1], n[2], t);
+        if (vnode[o->v0 + i] == SKINNED)
+            skin(o->v0 + i, 1, t);
+        else
+            turn(vnode[o->v0 + i], n[0], n[1], n[2], t);
         if (mirror)
             t[0] = -t[0];
         for (j = 0; j < 3; j++)
@@ -838,19 +1004,17 @@ int md_draw_posed(int k, const struct view *v, int32_t x, int32_t y, int32_t z, 
     }
     for (i = 0; i < o->nt; i++) {
         const struct tri *q = mt + o->t0 + i;
-        i64 n[3], t[3], s;
+        i64 n[3], s;
         struct dv d[3];
         int32_t flat = -1, fsun = dr_sun;
         if ((hide && hide[tnode[o->t0 + i]]) || (dr_out(cam[q->v[0]]) & dr_out(cam[q->v[1]]) & dr_out(cam[q->v[2]])))
             continue;
-        turn(tnode[o->t0 + i], q->n[0], q->n[1], q->n[2], t);
-        if (mirror)
-            t[0] = -t[0];
-        for (j = 0; j < 3; j++)
-            n[j] = (t[0] * basis[j][0] + t[1] * basis[j][1] + t[2] * basis[j][2]) >> 14;
+        posed_normal(q, basis, mirror, 14, n);
         s = n[0] * (v->x - wp[q->v[0]][0]) + n[1] * (v->y - wp[q->v[0]][1]) + n[2] * (v->z - wp[q->v[0]][2]);
         if (s <= 0 && !q->two)
             continue;
+        if (q->skin && md_normals)
+            unit14(n);
         for (j = 0; j < 3; j++) {
             int vi = q->v[j];
             d[j].c = cam[vi];
@@ -902,12 +1066,8 @@ void md_cast_posed(int k, int32_t x, int32_t y, int32_t z, const int32_t basis[3
         if (hide && hide[tnode[o->t0 + i]])
             continue;
         if (md_cast_sun) {
-            i64 t[3], n[3];
-            turn(tnode[o->t0 + i], q->n[0], q->n[1], q->n[2], t);
-            if (mirror)
-                t[0] = -t[0];
-            for (j = 0; j < 3; j++)
-                n[j] = t[0] * basis[j][0] + t[1] * basis[j][1] + t[2] * basis[j][2];
+            i64 n[3];
+            posed_normal(q, basis, mirror, 0, n);
             if (unlit(q, n))
                 continue;
         }

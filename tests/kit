@@ -1,5 +1,5 @@
 #!/bin/sh
-# Import the shared atlas and models for tests/model and tests/bench.
+# Import the shared atlas and models for tests/model, tests/bands and tests/bench.
 set -eu
 out=$1
 mkdir -p "$out"
@@ -9,3 +9,4 @@ rm -f "$out/atlas.flm"
 "$out/glb" -q -t "$out/atlas.flm" tests/models/kit-wheel.glb "$out/wheel.flm"
 "$out/glb" -q -t "$out/atlas.flm" tests/models/car.glb "$out/car.flm"
 "$out/glb" -q -t "$out/atlas.flm" tests/models/painted.glb "$out/painted.flm"
+"$out/glb" -q -t "$out/atlas.flm" tests/models/skinned.glb "$out/skinned.flm"
