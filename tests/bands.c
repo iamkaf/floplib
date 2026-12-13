@@ -112,6 +112,7 @@ static void draw(int w, int h)
     fr_finish(0);
     ink_begin();
     ink_edges(60, 0x400000, 120);
+    ink_side(90, 0x900000, 200, 3, -1);
     ink_box(16, 16, 200, 44, 0x101018, 160);
     ink_line(ink_w / 2 - 10, ink_h / 2, ink_w / 2 + 10, ink_h / 2, 2, 0xffffff, 256);
     ink_line(ink_w / 2 - 7, ink_h / 2 - 7, ink_w / 2 + 7, ink_h / 2 + 7, 1, 0xffd890, 200);

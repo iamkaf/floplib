@@ -318,3 +318,75 @@ void ink_edges(int reach, uint32_t rgb, int a)
     if (e)
         *e = (struct edges){ (int32_t)((i64)reach * sc), rgb, (uint32_t)a };
 }
+
+/* ---- toward one side */
+
+#define SIDE_GRID 32                   /* its share worked out this many pixels apart, smooth between */
+
+struct side {
+    int32_t reach;                     /* Q8 pixels */
+    uint32_t rgb, a;
+    int32_t dx, dy;                    /* the way, Q12, of length 4096 */
+};
+
+/* the side's share at pixel (x, y), of 256: the cosine to the fourth of
+   the way there from the middle, the frame squared off, none past a quarter turn */
+static int32_t side_share(const struct side *s, int x, int y)
+{
+    i64 nx = ((i64)(2 * x - fr_w) << 12) / fr_w, ny = ((i64)(2 * y - fr_h) << 12) / fr_h;
+    i64 dot = nx * s->dx + ny * s->dy, n2 = nx * nx + ny * ny;   /* Q24 */
+    i64 c2;
+
+    if (dot <= 0 || !n2)
+        return 0;
+    c2 = (dot >> 6) * (dot >> 6) / n2 >> 4;                      /* the cosine squared, Q8 */
+    return (int32_t)(c2 * c2 >> 8);
+}
+
+static void side_job(const void *arg, uint32_t *px, int y0, int y1)
+{
+    const struct side *s = arg;
+    int32_t R = s->reach, top[FR_MAX_W / SIDE_GRID + 2], bot[FR_MAX_W / SIDE_GRID + 2];
+    int cols = fr_w / SIDE_GRID + 2, row = -1;
+
+    for (int y = y0; y < y1; y++) {
+        uint32_t *line = px + y * fr_w;
+        int32_t ey = y < fr_h / 2 ? y * 256 + 128 : (fr_h - 1 - y) * 256 + 128;
+        int band = ey < R;             /* the whole row, or only its ends */
+        int xr = clampi((R + 255) >> 8, 0, fr_w), j = y / SIDE_GRID, fy = y - j * SIDE_GRID;
+        if (j != row) {
+            for (int k = 0; k < cols; k++)
+                top[k] = side_share(s, k * SIDE_GRID, j * SIDE_GRID), bot[k] = side_share(s, k * SIDE_GRID, (j + 1) * SIDE_GRID);
+            row = j;
+        }
+        for (int x = 0; x < fr_w; x++) {
+            int32_t ex, d, w, a;
+            int k = x / SIDE_GRID, fx = x - k * SIDE_GRID;
+            if (!band && x == xr && fr_w - xr > x)
+                x = fr_w - xr, k = x / SIDE_GRID, fx = x - k * SIDE_GRID;
+            ex = x < fr_w / 2 ? x * 256 + 128 : (fr_w - 1 - x) * 256 + 128;
+            d = ex < ey ? ex : ey;
+            if (d >= R)
+                continue;
+            w = ((top[k] * (SIDE_GRID - fx) + top[k + 1] * fx) * (SIDE_GRID - fy) +
+                 (bot[k] * (SIDE_GRID - fx) + bot[k + 1] * fx) * fy) / (SIDE_GRID * SIDE_GRID);
+            a = (int32_t)((i64)s->a * w >> 8);
+            a = (int32_t)((i64)a * (R - d) / R);
+            if (a > 0)
+                put(line + x, s->rgb, (uint32_t)(a > 256 ? 256 : a));
+        }
+    }
+}
+
+void ink_side(int reach, uint32_t rgb, int a, int dx, int dy)
+{
+    struct side *s;
+    uint32_t len = fx_sqrt((uint64_t)((i64)dx * dx + (i64)dy * dy));
+
+    if (a <= 0 || reach <= 0 || !len)
+        return;
+    s = fr_defer(side_job, 0, fr_h, sizeof *s);
+    if (s)
+        *s = (struct side){ (int32_t)((i64)reach * sc), rgb, (uint32_t)a, (int32_t)((i64)dx * 4096 / len), (int32_t)((i64)dy * 4096 / len) };
+}
+

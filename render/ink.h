@@ -34,5 +34,10 @@ void ink_centre(int cx, int y, const char *s, int scale, uint32_t rgb);
 void ink_right(int rx, int y, const char *s, int scale, uint32_t rgb);
 /* Colour in from the frame's edges: a at the edge, none `reach` in. */
 void ink_edges(int reach, uint32_t rgb, int a);
+/* The same toward one side: a where the way (dx, dy) from the frame's
+   middle meets its edge, x right and y down, and less round from there,
+   as the cosine to the fourth, none a quarter turn away. The frame is
+   taken as square for the way, so each side spans a quarter turn. */
+void ink_side(int reach, uint32_t rgb, int a, int dx, int dy);
 
 #endif
