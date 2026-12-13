@@ -1,0 +1,5 @@
+# example/sounds.txt: the example's recordings (../pack/sounds.py says how
+# this is written). knock.wav is a knock on wood, made by sound/sfx.c's
+# recipes at 22,050 Hz, standing in for a recording. Its level is a
+# placeholder; a game sets each by the meter (tools/loud).
+knock  knock.wav  mulaw  class=far vol=4096 near=2 vary=6 pri=100

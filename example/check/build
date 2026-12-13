@@ -6,7 +6,7 @@
 set -eu
 o=build/example/check
 mkdir -p "$o"
-core="example/core.c base/rt.c base/data.c heddle/unpack.c heddle/unsplit.c"
+core="example/core.c base/rt.c base/data.c heddle/unpack.c heddle/unsplit.c sound/sfx.c sound/place.c base/fix.c"
 # shellcheck disable=SC2086
 check/harness/build --keep example/manifest.h "$o/harness-gcc" $core &
 # shellcheck disable=SC2086

@@ -20,13 +20,14 @@ o=../build/example
 mkdir -p "$o/core-linux" "$o/core-windows"
 FLOPLIB_BIN=${FLOPLIB_BIN:-$(pwd)/$o/bin}
 export FLOPLIB_BIN
-for f in core ../base/rt ../base/data; do
+for f in core ../base/rt ../base/data ../sound/sfx ../sound/place ../base/fix; do
     b=${f##*/}
     # shellcheck disable=SC2086
     gcc $FLAGS -fno-pic -c "$f.c" -o "$o/core-linux/$b.o"
     # shellcheck disable=SC2086
     clang --target=x86_64-pc-windows-msvc $FLAGS -c "$f.c" -o "$o/core-windows/$b.o"
 done
-../linux/build --core "$o/core-linux/core.o $o/core-linux/rt.o $o/core-linux/data.o" manifest.h "$o"
-../windows/build --core "$o/core-windows/core.o $o/core-windows/rt.o $o/core-windows/data.o" manifest.h "$o"
+objs="core.o rt.o data.o sfx.o place.o fix.o"
+../linux/build --core "$(for b in $objs; do printf '%s ' "$o/core-linux/$b"; done)" manifest.h "$o"
+../windows/build --core "$(for b in $objs; do printf '%s ' "$o/core-windows/$b"; done)" manifest.h "$o"
 ../pack/flop-pack --into "$o"

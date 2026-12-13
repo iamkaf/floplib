@@ -59,6 +59,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "build", "tests", "pack")
+EFFECTS = ("sound/sfx.c", "sound/place.c", "base/fix.c")   # the example's sound, compiled with its core
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(ROOT, "pack"))
 import card  # noqa: E402  pack/card.py
@@ -311,7 +312,7 @@ def image(c):
         o = os.path.join(d, name)
         os.makedirs(o, exist_ok=True)
         objs = []
-        for src in ("example/core.c", "base/rt.c", "base/data.c", "heddle/unpack.c", "tests/pack/table.c", *extra):
+        for src in ("example/core.c", "base/rt.c", "base/data.c", "heddle/unpack.c", "tests/pack/table.c", *EFFECTS, *extra):
             obj = os.path.join(o, os.path.basename(src)[:-2] + ".o")
             run("gcc", *flags, "-c", src, "-o", obj, cwd=ROOT)
             objs.append(obj)
@@ -371,7 +372,7 @@ def shells(c):
     for system, cc in (("linux", ["gcc", "-fno-pic"]), ("windows", ["clang", "--target=x86_64-pc-windows-msvc"])):
         objs = []
         os.makedirs(os.path.join(d, "core-" + system))
-        for src in ("example/core.c", "base/rt.c", "base/data.c"):
+        for src in ("example/core.c", "base/rt.c", "base/data.c", *EFFECTS):
             objs.append(os.path.join(d, "core-" + system, os.path.basename(src)[:-2] + ".o"))
             run(*cc, *flags, "-c", src, "-o", objs[-1], cwd=ROOT)
         run(f"{system}/build", "--core", " ".join(objs), "example/manifest.h", d, cwd=ROOT,

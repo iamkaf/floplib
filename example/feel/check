@@ -27,7 +27,8 @@ fi
 o=$root/build/feel
 mkdir -p "$o"
 cc -std=c11 -O2 -DHEDDLE_CHECKED -Wall -Wextra -Werror -include "$root/example/manifest.h" -o "$o/harness" \
-    "$here/harness.c" "$root/example/core.c" "$root/base/data.c" "$root/heddle/unpack.c" "$root/heddle/unsplit.c"
+    "$here/harness.c" "$root/example/core.c" "$root/base/data.c" "$root/heddle/unpack.c" "$root/heddle/unsplit.c" \
+    "$root/sound/sfx.c" "$root/sound/place.c" "$root/base/fix.c"
 cat > "$o/Cargo.toml" <<EOF
 [package]
 name = "feel-reference"

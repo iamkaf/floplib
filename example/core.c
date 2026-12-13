@@ -1,11 +1,18 @@
 /* core.c: the example game's core, the whole of it. A square on a sky,
    moved by the arrows, WASD, or any pad's d-pad or left stick, put where a
    finger is on a touchpad, and steered by turning a pad while its L1 is
-   held; Space, or a pad's A, sounds a tone, heard from where the square
-   is, and rumbles that pad. Escape, or a pad's Start, quits. A dot in the
-   corner for each pad in its slot, and under it its battery. Its colours
-   are the data file's one section, LOOK (look.py), found by
+   held; Space, or a pad's A, strikes a chime, heard from where the square
+   is, in a room, and rumbles that pad; Enter, or a pad's R1, knocks, and
+   the square knocks as it meets a side. Escape, or a pad's Start, quits.
+   A dot in the corner for each pad in its slot, and under it its battery.
+   Its colours are the data file's section LOOK (look.py), found by
    ../base/data.c; without it, or with a damaged file, the sky is red.
+
+   The sound is floplib's effects (../sound/sfx.h): the chime is a recipe,
+   two layers made as it plays; the knock a recording, the data file's
+   section SNDS (sounds.txt, made by ../pack/sounds.c), a little higher or
+   lower each time. Both are heard from an ear in the middle of the
+   screen, a sound at its edge 4 m to that side and 2 m ahead.
 
    What a pad can feel (flop_feel), each shown by one thing, for a shell to
    do what it can of it:
@@ -27,6 +34,8 @@
 #include <stdint.h>
 #include "../floplib.h"
 #include "../base/data.h"
+#include "../base/fix.h"
+#include "../sound/sfx.h"
 
 #define SIDE 16                /* the square's side, in pixels */
 #define MOST 800               /* haptic frames a tick at most: 48 kHz at 60 */
@@ -34,11 +43,10 @@
 
 static struct {
     int32_t x, y;              /* the square's top left */
-    uint32_t phase;            /* the tone's, a whole turn in 2^32 */
     uint32_t ticks;
     uint32_t pulse[FLOP_PADS], click[FLOP_PADS];   /* the waveform's phases */
     uint16_t buttons[FLOP_PADS];
-    uint8_t  tone, pads, held; /* sounding; pads present; pads holding A */
+    uint8_t  tone, knocked, pads, held;   /* sounding, knocking (held last tick, so a press starts one); pads present; pads holding A */
     uint8_t  knock[2];         /* ticks left of a knock on the left side, the right */
     uint8_t  battery[FLOP_PADS], charging;
 } s;
@@ -50,9 +58,17 @@ static uint16_t nwave[FLOP_PADS];           /* its frames; 0 none */
 enum { SKY_TOP, SKY_BOTTOM, SQUARE, SOUNDING, PAD, COLOURS };
 static uint32_t look[COLOURS] = { 0x800000u, 0x800000u, 0xf0f0f0u, 0xffe070u, 0x60ff90u };
 
+/* The recipes (../sound/sfx.h): a chime, a struck bell (FM) over its octave, sent to the room. Its level is a placeholder. */
+enum { CHIME };
+static const struct sfx_recipe recipes[] = {
+    [CHIME] = { SFX_UI, 128, 0, 96, 2, 2400, { { SFX_FM, 56, 24, 0, 6000, 880, 880, 0, 2, 900 },
+                                              { SFX_SINE, 0, 0, 0, 2400, 1760, 1760, 0, 2, 500 } } },
+};
+static int knock = -1;                      /* the recording's number (sfx_find) */
+
 int flop_load(const void *data, uint32_t size)
 {
-    static uint8_t copy[64];
+    static uint8_t copy[16384];        /* the sections, unpacked: LOOK and SNDS */
     uint32_t used, n, i;
     const uint8_t *p;
 
@@ -61,6 +77,8 @@ int flop_load(const void *data, uint32_t size)
         return 1;
     for (i = 0; i < COLOURS; i++)
         look[i] = p[4 * i] | (uint32_t)p[4 * i + 1] << 8 | (uint32_t)p[4 * i + 2] << 16;
+    if (!(p = flop_data_section(FLOP_TAG('S', 'N', 'D', 'S'), &n)) || sfx_load(p, n) || (knock = sfx_find("knock")) < 0)
+        return 1;
     return 0;
 }
 
@@ -109,9 +127,14 @@ void flop_feel(uint32_t pad, struct flop_feel *f)
 
 void flop_init(void)
 {
+    static const struct sp_ear ear = { { 0, 0, 0 }, { { FX_ONE, 0, 0 }, { 0, FX_ONE, 0 }, { 0, 0, FX_ONE } }, { 0, 0, 0 } };
     for (uint32_t i = 0; i < sizeof s; i++) ((uint8_t *)&s)[i] = 0;   /* its padding too, which flop_hash reads */
     s.x = (FLOP_W - SIDE) / 2;
     s.y = (FLOP_H - SIDE) / 2;
+    sfx_reset();
+    sfx_recipes(recipes, sizeof recipes / sizeof recipes[0]);
+    sfx_ear(&ear);
+    sfx_room(52000, 20000, 256, 1200);      /* a small hall */
 }
 
 uint32_t flop_hash(void)
@@ -119,7 +142,15 @@ uint32_t flop_hash(void)
     const uint8_t *p = (const uint8_t *)&s;
     uint32_t h = 0x811c9dc5u;
     for (uint32_t i = 0; i < sizeof s; i++) h = (h ^ p[i]) * 0x01000193u;
-    return h;
+    return h ^ sfx_hash();
+}
+
+/* Sound n from where the square is, or at a side (-1 left, 1 right). */
+static void sound(int n, int side)
+{
+    int32_t r = side ? (side < 0 ? 0 : FLOP_W) : s.x + SIDE / 2;
+    int32_t p[3] = { (r - FLOP_W / 2) * 8 * FX_M / FLOP_W, 0, 2 * FX_M };
+    sfx_start(n, p, 0, 65536, 4096);
 }
 
 /* A triangle, -32768 to 32767, from a phase. */
@@ -152,13 +183,15 @@ static void haptic(int n, const struct flop_pad *p)
 
 int flop_tick(const struct flop_input *in, uint32_t *px, int16_t *audio)
 {
-    int dx = 0, dy = 0, quit = flop_key(in, FLOP_KEY_ESCAPE), n;
+    static int32_t lr[2 * FLOP_SAMPLES];
+    int dx = 0, dy = 0, quit = flop_key(in, FLOP_KEY_ESCAPE), n, tone = s.tone, knocked = s.knocked;
     int32_t wx = s.x, wy = s.y;
     dx += flop_key(in, FLOP_KEY_RIGHT) || flop_key(in, FLOP_KEY_LETTER('D'));
     dx -= flop_key(in, FLOP_KEY_LEFT) || flop_key(in, FLOP_KEY_LETTER('A'));
     dy += flop_key(in, FLOP_KEY_DOWN) || flop_key(in, FLOP_KEY_LETTER('S'));
     dy -= flop_key(in, FLOP_KEY_UP) || flop_key(in, FLOP_KEY_LETTER('W'));
     s.tone = (uint8_t)flop_key(in, FLOP_KEY_SPACE);
+    s.knocked = (uint8_t)flop_key(in, FLOP_KEY_ENTER);
     s.pads = in->pads;
     s.held = s.charging = 0;
     for (n = 0; n < FLOP_PADS; n++) {
@@ -178,6 +211,7 @@ int flop_tick(const struct flop_input *in, uint32_t *px, int16_t *audio)
             s.y = (int32_t)((uint32_t)p->touch[0][1] * (FLOP_H - SIDE) / 65535);
         }
         if (p->buttons & FLOP_PAD_A) s.held |= (uint8_t)(1 << n), s.tone = 1;
+        if (p->buttons & FLOP_PAD_RB) s.knocked = 1;
         quit |= !!(p->buttons & FLOP_PAD_START);
     }
     s.x += 2 * (dx > 0) - 2 * (dx < 0);
@@ -186,9 +220,11 @@ int flop_tick(const struct flop_input *in, uint32_t *px, int16_t *audio)
     s.y = s.y < 0 ? 0 : s.y > FLOP_H - SIDE ? FLOP_H - SIDE : s.y;
     for (n = 0; n < 2; n++)
         if (s.knock[n]) s.knock[n]--;
-    if (s.x == 0 && wx != 0) s.knock[0] = KNOCK;   /* the square meets a side: knock on it */
-    if (s.x == FLOP_W - SIDE && wx != s.x) s.knock[1] = KNOCK;
-    if ((s.y == 0 || s.y == FLOP_H - SIDE) && wy != s.y) s.knock[0] = s.knock[1] = KNOCK;
+    if (s.x == 0 && wx != 0) s.knock[0] = KNOCK, sound(knock, -1);   /* the square meets a side: knock on it */
+    if (s.x == FLOP_W - SIDE && wx != s.x) s.knock[1] = KNOCK, sound(knock, 1);
+    if ((s.y == 0 || s.y == FLOP_H - SIDE) && wy != s.y) s.knock[0] = s.knock[1] = KNOCK, sound(knock, 0);
+    if (s.tone && !tone) sound(CHIME, 0);
+    if (s.knocked && !knocked) sound(knock, 0);
     for (n = 0; n < FLOP_PADS; n++) {
         nwave[n] = 0;
         if (in->pads >> n & 1) haptic(n, &in->pad[n]);
@@ -209,18 +245,14 @@ int flop_tick(const struct flop_input *in, uint32_t *px, int16_t *audio)
             px[y * FLOP_W + x] = c;
         }
 
-    /* The sound: a 440 Hz triangle while the tone sounds, each channel as
-       loud as the square is near its side. */
+    /* The sound: the effects, each where it was started, in stereo or
+       folded to mono. */
+    for (int i = 0; i < 2 * FLOP_SAMPLES; i++) lr[i] = 0;
+    sfx_render(lr, FLOP_SAMPLES);
     for (int i = 0; i < FLOP_SAMPLES; i++) {
-        int32_t v = 0;
-        if (s.tone) {
-            v = tri(s.phase) / 8;
-            s.phase += (uint32_t)(440ull * 4294967296ull / FLOP_RATE);
-        }
-        int32_t r = s.x + SIDE / 2;                           /* 0 to FLOP_W */
-        int16_t left = (int16_t)(v * (FLOP_W - r) / FLOP_W), right = (int16_t)(v * r / FLOP_W);
-        if (FLOP_CHANNELS == 2) audio[2 * i] = left, audio[2 * i + 1] = right;
-        else audio[i] = (int16_t)v;
+        int32_t left = sfx_clip16(lr[2 * i]), right = sfx_clip16(lr[2 * i + 1]);
+        if (FLOP_CHANNELS == 2) audio[2 * i] = (int16_t)left, audio[2 * i + 1] = (int16_t)right;
+        else audio[i] = (int16_t)((left + right) / 2);
     }
     return quit;
 }
