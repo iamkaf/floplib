@@ -14,12 +14,45 @@
 
    Integer math only: the same calls give the same samples on every machine.
    No C library, no allocation. All state lives in a yapper the caller
-   owns, so any number of voices can talk at once. */
+   owns, so any number of voices can talk at once.
 
-#ifndef YAPPER_H
-#define YAPPER_H
+   Threads: a yapper is not thread-safe. Call all of one voice's functions
+   from one thread, or behind one lock. To start a line while the audio
+   callback plays another, say it into a spare yapper and swap the pointer
+   the callback reads. (lake and sea make the first sentence inside
+   yap_say, so there it belongs on a worker thread, not in the callback.) */
+
+#ifndef YAPPER_DROP_H
+#define YAPPER_DROP_H
 
 #include <stdint.h>
+
+#define YAP_VERSION 20000       /* 2.0.0: major * 10000 + minor * 100 + patch */
+#define YAP_SIZE    "drop"
+
+/* Built with -DYAP_PREFIX=drop_ (any prefix), every name below that links
+   carries it: drop_yap_say, drop_yap_man and so on, in drop's sources and
+   in yours. Two sizes built with different prefixes link into one program,
+   each used from its own source files. */
+#ifdef YAP_PREFIX
+#define YAP_JOIN_(a, b) a##b
+#define YAP_JOIN(a, b)  YAP_JOIN_(a, b)
+#define yap_man     YAP_JOIN(YAP_PREFIX, yap_man)
+#define yap_woman   YAP_JOIN(YAP_PREFIX, yap_woman)
+#define yap_child   YAP_JOIN(YAP_PREFIX, yap_child)
+#define yap_elder   YAP_JOIN(YAP_PREFIX, yap_elder)
+#define yap_giant   YAP_JOIN(YAP_PREFIX, yap_giant)
+#define yap_robot   YAP_JOIN(YAP_PREFIX, yap_robot)
+#define yap_reset   YAP_JOIN(YAP_PREFIX, yap_reset)
+#define yap_phrases YAP_JOIN(YAP_PREFIX, yap_phrases)
+#define yap_say     YAP_JOIN(YAP_PREFIX, yap_say)
+#define yap_mix     YAP_JOIN(YAP_PREFIX, yap_mix)
+#define yap_render  YAP_JOIN(YAP_PREFIX, yap_render)
+#define yap_reached YAP_JOIN(YAP_PREFIX, yap_reached)
+#define yap_mouth   YAP_JOIN(YAP_PREFIX, yap_mouth)
+#define yap_busy    YAP_JOIN(YAP_PREFIX, yap_busy)
+#define yap_hush    YAP_JOIN(YAP_PREFIX, yap_hush)
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -55,6 +88,8 @@ typedef struct yap_voice {
     uint8_t  style;     /* YAP_ bits */
     uint8_t  pause;     /* phrase pauses in percent, with a breath now and then; 0: short, even pauses */
     uint8_t  radio;     /* 0, or 1 to 3: over a radio channel, each stronger */
+    uint8_t  speaker;   /* 0, the size's own choice; 1 and up, its nth speaker: drop has one, so it is unused */
+    uint8_t  reserved;  /* 0: room to grow, where 0 will mean what it does now */
 } yap_voice;
 
 extern const yap_voice yap_man, yap_woman, yap_child, yap_elder, yap_giant, yap_robot;
@@ -91,8 +126,9 @@ int      yap_phrases(yapper *y, const uint8_t *table, uint32_t size);
 
 /* Start saying the first n bytes of text, or up to a NUL, at most YAP_TEXT.
    It replaces whatever was being said. What is in brackets, ( ) or [ ], is
-   not said: "(quietly)" is how, not what. */
-void     yap_say(yapper *y, const yap_voice *v, const char *text, uint32_t n);
+   not said: "(quietly)" is how, not what. Returns how many bytes it took:
+   n, or fewer at a NUL or past YAP_TEXT; 0 if v or text is 0. */
+int      yap_say(yapper *y, const yap_voice *v, const char *text, uint32_t n);
 
 /* The next n samples: added into mix at gain/256 (256 is full scale), or
    written to out, clipped to 16 bits. Silence once the voice is done. */
@@ -100,7 +136,9 @@ void     yap_mix(yapper *y, int32_t *mix, uint32_t n, int32_t gain);
 void     yap_render(yapper *y, int16_t *out, uint32_t n);
 
 /* How many bytes of the text the voice has begun, each word with the
-   punctuation after it; the whole text once it is done. */
+   punctuation after it; once it is done, the whole text. A text that makes
+   more than YAP_EVENTS sounds and pauses is said up to there, and then
+   reached ends at the last word said. */
 uint32_t yap_reached(const yapper *y);
 
 /* 1 while a vowel is sounding: the mouth is open. */

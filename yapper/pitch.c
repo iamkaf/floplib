@@ -11,9 +11,10 @@
    IN.lab is a "#" line, then "end-time 125 phone" a line. Every 5 ms it
    writes "t f0": the frame's centre in seconds and the pitch.
 
-   Pitch by YIN (de Cheveigne and Kawahara 2002), 120 to 420 Hz. A voiced
-   sound where YIN finds no period takes the pitch of the nearest frames
-   that have one, then each voiced frame takes the median of five. */
+   Pitch by YIN (de Cheveigne and Kawahara 2002), 120 to 420 Hz unless
+   pitch_range() says otherwise. A voiced sound where YIN finds no period
+   takes the pitch of the nearest frames that have one, then each voiced
+   frame takes the median of five. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,7 +23,9 @@
 #define HOP 0.005
 
 double *pitch_track(const char *wav, int nlab, const double *ends, const char *const *phones, int *frames);
+void pitch_range(int low, int high);
 
+static int lowhz = 120, highhz = 420; /* where YIN looks: the phrase compiler's, for slt */
 static double *x;               /* the recording, -1 to 1 */
 static int nx, sr;
 static const double *lend;      /* the labels: each sound's end and name */
@@ -98,7 +101,7 @@ static int voiceless(const char *p)
 #define LAGS 16
 static double yin(int c, double *d)
 {
-    int w = (int)(0.030 * sr), lo = sr / 420, hi = sr / 120, s0 = c - w / 2;
+    int w = (int)(0.030 * sr), lo = sr / highhz, hi = sr / lowhz, s0 = c - w / 2;
     double run = 0;
     if (s0 < 0 || c + w / 2 + hi >= nx)
         return 0;
@@ -146,6 +149,14 @@ static double med5(const double *v, int i, int n)
     return w[m / 2];
 }
 
+/* Where YIN looks for the pitch from now on, in Hz: perform.c widens it
+   for a human take, whose voice may sit anywhere. */
+void pitch_range(int low, int high)
+{
+    lowhz = low > 20 ? low : 20;
+    highhz = high > lowhz ? high : lowhz + 1;
+}
+
 /* The pitch of the recording at wav every 5 ms, frame t centred at
    (t + 0.5) * 5 ms, its nlab labels ending at ends[] and naming phones[].
    *frames is how many; the caller frees what it returns. */
@@ -163,7 +174,7 @@ double *pitch_track(const char *wav, int nlab, const double *ends, const char *c
     rms = calloc(nf + 1, sizeof *rms);
     tmp = calloc(nf + 1, sizeof *tmp);
     vc = calloc(nf + 1, sizeof *vc);
-    d = calloc(sr / 120 + 2, sizeof *d);
+    d = calloc(sr / lowhz + 2, sizeof *d);
     if (!f0 || !rms || !tmp || !vc || !d)
         fail("out of memory");
 

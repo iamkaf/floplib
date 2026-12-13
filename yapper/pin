@@ -1,15 +1,13 @@
 #!/bin/sh
-# yapper/pin [REV | DIR]: floplib's copy of Yapper (iamkaf/yapper), made
-# again from one commit: the voice (yapper.h, yapper.c: Yapper's smallest
-# size, drop), which a core compiles in to speak; the phrase compiler
-# (cli.c, compile.c, compile.h from Yapper 2, pitch.c),
-# which a game's build runs to make a phrase table and which never ships;
-# the table's format (FORMAT.md), the MIT licence, and yapper/yapper.sha256,
-# which names the commit and each file's hash. REV is a branch, a tag or a
+# yapper/pin [REV | DIR]: floplib's copy of Yapper, an MIT library from
+# github.com/tyrannyme/yapper, made again from one commit: the voice
+# (yapper.h, yapper.c: Yapper's smallest size, drop), which a core compiles
+# in to speak; the phrase compiler (cli.c, compile.c, compile.h from Yapper
+# 2, pitch.c), which a game's build runs to make a phrase table and which
+# never ships; the table's format (FORMAT.md), the MIT licence, and
+# yapper/yapper.sha256, which names the commit and each file's hash. REV is a branch, a tag or a
 # whole commit hash, fetched from GitHub (main when none is given); DIR, a
-# checkout, gives its last commit instead, to try a change before it is
-# pushed. Change it in its own repo, commit there, then run this from
-# floplib's root.
+# checkout, gives its last commit instead. Run it from floplib's root.
 set -eu
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -19,7 +17,7 @@ if [ -d "${1:-}" ]; then
 else
     src=$tmp/src
     git init -q "$src"
-    git -C "$src" fetch -q --depth 1 https://github.com/iamkaf/yapper.git "${1:-main}"
+    git -C "$src" fetch -q --depth 1 https://github.com/tyrannyme/yapper.git "${1:-main}"
     commit=$(git -C "$src" rev-parse "FETCH_HEAD^{commit}")
 fi
 # Yapper 2 keeps the voice in drop/ (Yapper 1 had it at the root), and its
@@ -39,7 +37,7 @@ mkdir "$tmp/out"
 for f in $files LICENSE; do git -C "$src" show "$commit:$(from "$f")" > "$tmp/out/$f"; done
 for f in $files LICENSE; do mv "$tmp/out/$f" "yapper/$f"; done
 {
-    echo "# Copied from yapper commit $commit (MIT, copyright 2026 Kaf; LICENSE beside these, yapper/pin): the voice, which a core compiles in (yapper.c), and the phrase compiler a game's build runs (cli.c, compile.c, pitch.c), which never ships."
+    echo "# Copied from Yapper (github.com/tyrannyme/yapper) commit $commit (MIT; LICENSE beside these, yapper/pin): the voice, which a core compiles in (yapper.c), and the phrase compiler a game's build runs (cli.c, compile.c, pitch.c), which never ships."
     # shellcheck disable=SC2086
     (cd yapper && sha256sum $files | sed 's|  |  yapper/|')
 } > yapper/yapper.sha256

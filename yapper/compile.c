@@ -18,7 +18,10 @@
    byte, so a change to one is a change to both. Where Python decides a
    byte, this file does as Python does: str.strip(), round(), sum(),
    difflib's matching blocks, and the pitch read back from pitch.c's
-   printed numbers. */
+   printed numbers.
+
+   perform.c makes a line's records from a person's recording of it with
+   the same steps: cline_open, cline_compile and the rest, at the end. */
 
 #ifdef _WIN32
 #define _CRT_SECURE_NO_WARNINGS
@@ -31,12 +34,15 @@
 
 #include <math.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 #include <direct.h>
 #define popen _popen
 #define pclose _pclose
@@ -47,11 +53,13 @@
 #define SEP "/"
 #endif
 
+#include "compile.h"
+
+#undef TEXT                     /* windows.h's, which this file does not use */
 #define TEXT 1024               /* yapper.h's YAP_TEXT: what is past it is never said */
 #define BATCH 16                /* how many programs run at once */
 
 int compile_command(int argc, char **argv);
-double *pitch_track(const char *wav, int nlab, const double *ends, const char *const *phones, int *frames);
 
 /* The sounds a record names, by number: yapper.c's cph[]. 0 to 15 are vowels. */
 static const char *const PHONES[40] = {
@@ -274,7 +282,11 @@ static uint32_t fnv(const char *s, size_t n)
 /* An argument for the shell: POSIX's, or on Windows cmd.exe and then the
    program's C runtime. A text there is quoted for the runtime, and every
    ASCII byte follows a caret so that cmd.exe takes none as its own; a path,
-   which holds no quote, is only quoted. */
+   which holds no quote, is only quoted. _popen reads the command in the
+   ANSI code page, and in one of two-byte characters (932, 936, 949, 950) a
+   byte past ASCII can take the caret after it as its second byte, leaving
+   the next byte to cmd.exe: such a text is refused. Under yapper.manifest
+   the code page is UTF-8, which has no such bytes. */
 static void quote(buf *b, const char *s, int path)
 {
 #ifdef _WIN32
@@ -288,6 +300,8 @@ static void quote(buf *b, const char *s, int path)
     }
     putc_(&q, '"');
     for (; *s; s++) {
+        if (IsDBCSLeadByte((BYTE)*s))
+            die("code page %u cannot pass this line to flite safely; build yapper with yapper.manifest", GetACP());
         if (*s == '\\') {
             slashes++;
             continue;
@@ -358,7 +372,7 @@ static void temp_path(char *out, size_t size, const char *name)
 
 static void cleanup(void)
 {
-    char path[4200], name[16];
+    char path[4200], name[24];
     if (!tmpdir[0])
         return;
     temp_path(path, sizeof path, "words.txt");
@@ -591,6 +605,7 @@ typedef struct {
     int order;                  /* which came first, among every line's phrases */
     char *words;                /* the phrase as it is hashed */
     buf rec;
+    int first, nwords;          /* which of the line's words it holds */
 } phrase;
 
 typedef struct {
@@ -646,16 +661,16 @@ static int function_word(const char *w)
 
 /* The line's phrases, appended to *out: what flite printed saying it, and
    its recording at wav. Within a line, a phrase said twice keeps its last
-   record. */
+   record. owner, if not 0, gets each said sound's word, -1 for a pause. */
 static void compile_line(const unsigned char *page, int npage, word *words, int nwords, const char *said,
-                         const char *wav, phrase **out, int *nout, int *order)
+                         const char *wav, phrase **out, int *nout, int *order, int *owner)
 {
     static span w[TEXT + 1];
     static int first[TEXT + 2];
     int np = walk(page, npage, w, first), nw = first[np], nseg = 0, nflat = 0, nf;
     word **tok = grow(0, sizeof *tok * (size_t)nw + 1);
     sound *seg = 0;
-    int *flat = 0, *owner = 0, *names, *to, *row;
+    int *flat = 0, *whose = 0, *names, *to, *row;
     double *ends = 0, *f0, *ft, *fx, mean = 200.0, sum = 0, c = 0;
     const char **lab = 0;
     char **labname = 0;
@@ -666,10 +681,10 @@ static void compile_line(const unsigned char *page, int npage, word *words, int 
         tok[i] = find(words, nwords, s);
         free(s);
         flat = grow(flat, sizeof *flat * ((size_t)nflat + (size_t)tok[i]->nsounds) + 1);
-        owner = grow(owner, sizeof *owner * ((size_t)nflat + (size_t)tok[i]->nsounds) + 1);
+        whose = grow(whose, sizeof *whose * ((size_t)nflat + (size_t)tok[i]->nsounds) + 1);
         for (int k = 0; k < tok[i]->nsounds; k++) {
             flat[nflat] = tok[i]->sounds[k];
-            owner[nflat++] = i;
+            whose[nflat++] = i;
         }
     }
 
@@ -715,12 +730,15 @@ static void compile_line(const unsigned char *page, int npage, word *words, int 
     }
 
     /* The sounds but the pauses, each given to a word. */
-    int ns = 0;
+    int ns = 0, *from = grow(0, sizeof *from * (size_t)nseg + 1);
     for (int i = 0; i < nseg; i++) {
+        if (owner)
+            owner[i] = -1;
         if (!strcmp(labname[i], "pau"))
             continue;
         if (seg[i].at < 0)
             die("flite said a sound the runtime has not: %s", labname[i]);
+        from[ns] = i;
         seg[ns++] = seg[i];
     }
     names = grow(0, sizeof *names * (size_t)ns + 1);
@@ -732,7 +750,7 @@ static void compile_line(const unsigned char *page, int npage, word *words, int 
     }
     match(names, flat, 0, ns, 0, nflat, row, to);
     for (int i = 0; i < ns; i++) {         /* a sound flite changed in context: its neighbour's word */
-        seg[i].word = to[i] >= 0 ? owner[to[i]] : -1;
+        seg[i].word = to[i] >= 0 ? whose[to[i]] : -1;
         if (seg[i].word >= 0)
             continue;
         if (i && seg[i - 1].word >= 0)
@@ -741,9 +759,11 @@ static void compile_line(const unsigned char *page, int npage, word *words, int 
             int k = i;
             while (k < ns && to[k] < 0)
                 k++;
-            seg[i].word = k < ns ? owner[to[k]] : nw - 1 > 0 ? nw - 1 : 0;
+            seg[i].word = k < ns ? whose[to[k]] : nw - 1 > 0 ? nw - 1 : 0;
         }
     }
+    for (int i = 0; owner && i < ns; i++)
+        owner[from[i]] = seg[i].word;
 
     /* The mean pitch: exp of the mean log, summed as Python's sum() sums. */
     for (int t = 0; t < nf; t++)
@@ -811,8 +831,13 @@ static void compile_line(const unsigned char *page, int npage, word *words, int 
                     putc_(&key, page[k] >= 'A' && page[k] <= 'Z' ? page[k] | 32 : page[k]);
         }
         putc_(&ph.rec, 0xFF);
+        if (ph.rec.n > 5121)                    /* FORMAT.md's limit, past which every voice refuses the table */
+            die("the phrase \"%s\" is too long for one record (%zu bytes, at most 5,121): break it with punctuation",
+                key.p, ph.rec.n);
         ph.hash = fnv(key.p, key.n);
         ph.words = key.p;
+        ph.first = first[p];
+        ph.nwords = first[p + 1] - first[p];
         for (found = mine; found < *nout && (*out)[found].hash != ph.hash; found++)
             ;
         if (found < *nout) {
@@ -837,7 +862,8 @@ static void compile_line(const unsigned char *page, int npage, word *words, int 
     free(fx);
     free(seg);
     free(flat);
-    free(owner);
+    free(whose);
+    free(from);
     free(names);
     free(to);
     free(row);
@@ -847,7 +873,7 @@ static void compile_line(const unsigned char *page, int npage, word *words, int 
 /* The wav file of line i, one of BATCH, since no more run at once. */
 static void slot(char *path, size_t size, int i)
 {
-    char name[16];
+    char name[24];
     snprintf(name, sizeof name, "l%d.wav", i % BATCH);
     temp_path(path, size, name);
 }
@@ -886,7 +912,7 @@ static void got_line(int i, const buf *said, void *ctx)
     char wav[4200];
     slot(wav, sizeof wav, i);
     compile_line(page, blank(j->lines[j->todo[i]], page), j->words, j->nwords, said->p, wav, &j->out, &j->nout,
-                 &j->order);
+                 &j->order, 0);
     remove(wav);
 }
 
@@ -1071,4 +1097,124 @@ int compile_command(int argc, char **argv)
     free(lines);
     free(todo);
     return 0;
+}
+
+/* ---------------------------------------------------------------- one line, for perform.c */
+
+struct cline {
+    char *line;
+    unsigned char page[TEXT + 4];
+    int npage, nwords;
+    word *words;                /* each word once, sorted, said alone */
+    int total;                  /* the line's words */
+    span *at;                   /* where each is in the line */
+};
+
+cline *cline_open(const char *line)
+{
+    static span w[TEXT + 1];
+    static int first[TEXT + 2];
+    cline *c = zeros(1, sizeof *c);
+    int np, unique = 0;
+
+    c->line = grow(0, strlen(line) + 1);
+    strcpy(c->line, line);
+    c->npage = blank(line, c->page);
+    np = walk(c->page, c->npage, w, first);
+    c->total = first[np];
+    if (!c->total) {
+        cline_close(c);
+        return 0;
+    }
+    c->words = zeros((size_t)c->total, sizeof *c->words);
+    c->at = zeros((size_t)c->total, sizeof *c->at);
+    for (int i = 0; i < c->total; i++) {
+        c->words[i].word = lower(c->page, w[i]);
+        c->at[i] = w[i];
+    }
+    qsort(c->words, (size_t)c->total, sizeof *c->words, by_word);
+    for (int i = 0; i < c->total; i++)
+        if (unique && !strcmp(c->words[unique - 1].word, c->words[i].word))
+            free(c->words[i].word);
+        else
+            c->words[unique++] = c->words[i];
+    c->nwords = unique;
+    installed();
+    if (!tmpdir[0])
+        make_tmpdir();
+    alone(c->words, c->nwords);
+    return c;
+}
+
+int cline_words(const cline *c)
+{
+    return c->total;
+}
+
+const char *cline_word(const cline *c, int i, int *len)
+{
+    *len = c->at[i].b - c->at[i].a;
+    return c->line + c->at[i].a;
+}
+
+char *cline_flite(cline *c, const char *voice, const char *wav)
+{
+    static unsigned char page[TEXT + 4];
+    buf cmd = { 0 }, out = { 0 };
+    said_text(c->line, page);
+    puts_(&cmd, "flite -voice ");
+    quote(&cmd, voice, 0);
+    puts_(&cmd, " -psdur -t ");
+    quote(&cmd, (const char *)page, 0);
+    puts_(&cmd, " -o ");
+    quote(&cmd, wav, 1);
+    put(&out, "", 0);
+    run_all(&cmd, 1, got_all, &out);
+    free(cmd.p);
+    return out.p;
+}
+
+int cline_compile(cline *c, const char *said, const char *wav, int *owner, compiled **out)
+{
+    phrase *ph = 0;
+    int n = 0, order = 0;
+    compile_line(c->page, c->npage, c->words, c->nwords, said, wav, &ph, &n, &order, owner);
+    *out = zeros((size_t)n, sizeof **out);
+    for (int i = 0; i < n; i++) {
+        (*out)[i].hash = ph[i].hash;
+        (*out)[i].first = ph[i].first;
+        (*out)[i].words = ph[i].nwords;
+        (*out)[i].rec = (unsigned char *)ph[i].rec.p;
+        (*out)[i].size = ph[i].rec.n;
+        free(ph[i].words);
+    }
+    free(ph);
+    return n;
+}
+
+void compiled_free(compiled *p, int n)
+{
+    for (int i = 0; i < n; i++)
+        free(p[i].rec);
+    free(p);
+}
+
+void cline_close(cline *c)
+{
+    if (!c)
+        return;
+    for (int i = 0; i < c->nwords; i++) {
+        free(c->words[i].word);
+        free(c->words[i].sounds);
+        free(c->words[i].sec);
+    }
+    free(c->words);
+    free(c->at);
+    free(c->line);
+    free(c);
+}
+
+void cline_temp(char *out, size_t size, const char *name)
+{
+    temp_path(out, size, name);
 }

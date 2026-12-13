@@ -12,7 +12,7 @@ A phrase table tells the runtime how to say phrases better than its letter rules
 | 8 + 4`n` | 4 × (`n` + 1) | Offsets into the records: the first is 0, and none is less than the one before |
 | 12 + 8`n` | | The records. Record `i` runs from offset `i` to offset `i` + 1 |
 
-The table ends exactly where the records do, so its size is 12 + 8`n` + the last offset. `yap_phrases` refuses a table that breaks any rule in this section, and the runtime then uses none.
+The table ends exactly where the records do, so its size is 12 + 8`n` + the last offset. No record is longer than a voice can use: 5,121 bytes (1,536 sounds of three bytes, a `0xFE` for each of 512 words, and the `0xFF`), or for the timing record (below) 1 + 6(`n` − 1), an entry for each other phrase. `yap_phrases` refuses a table that breaks any rule in this section, and the runtime then uses none.
 
 ## Phrases and their hashes
 
@@ -41,10 +41,26 @@ The sounds, by number:
 
 These are the CMU Pronouncing Dictionary's phones, as flite names them. Numbers 0 to 15 are vowels and diphthongs, and the rest are consonants.
 
+## The timing record
+
+A table may hold one more record, which says how long to pause after a phrase and how loud to say it. It sits under the hash of a phrase with no words, `0x811C9DC5` (FNV-1a of nothing), which no phrase has. Its first byte is `0xFF`, and then come six bytes an entry, ascending by hash, no hash twice:
+
+| Size | Field |
+|---:|---|
+| 4 | A phrase's hash |
+| 1 | The pause after the phrase, in 10 ms steps from 0 to 254. 255 leaves it to the voice |
+| 1 | The phrase's loudness: 128 plus half dB. 128 is as loud as usual |
+
+`yapper perform` writes it from a person's take: each phrase's pause, and its loudness against the line's loudest phrase, so that no phrase is louder than usual. It leaves out an entry that says nothing (255 and 128), and the record when no entry is left.
+
+A reader that doesn't know the record never uses it. A record that starts with `0xFF` and is longer than one byte holds no words, so the version 1 reader finds it malformed, and no phrase is found under its hash. drop reads tables this way.
+
+pond, puddle, sea and lake read a phrase's entry when they say the phrase from the table. Each then pauses for the entry's pause, scaled by the voice's pace, in place of its own pause and with no breath after it: in sea and lake, a comma's beat inside a sentence or the pause between sentences. At the text's end it keeps its own pause. It scales the phrase's loudness by the entry's. A record whose size is not 1 plus a multiple of 6 is not used.
+
 ## How a voice uses a record
 
-A voice scales the record's lengths by its pace and its pitches by its range. At a pace of 76, the sounds are as long as the record says. At a range of 135, the tune is as wide as in the recording the record was taken from. The record replaces the letter rules' sounds, lengths and tune, but each syllable's loudness, the pauses and everything after them work as they do for letters.
+A voice scales the record's lengths by its pace and its pitches by its range. In drop and pond, a pace of 76 preserves recorded lengths and a range of 135 preserves the recorded pitch range. puddle blends each sound's length and each vowel's recorded pitch with its own predictions, one part table to three parts model. Where a vowel lacks a pitch, puddle uses the model alone. Its pitch moves within vowels and glides between them. It also restores word boundaries for a misplaced article and applies the same pronunciation rules for “a” and “every” as it does for letters ([puddle/notes/clarity.md](puddle/notes/clarity.md)). sea and lake keep each word as long as its record says at a pace of 100, and give each of its sounds a share halfway between the record's and their own, from half to twice their own length. Their tune moves a quarter of the way to the record's ([sea/PORT.md](sea/PORT.md), "Delivery"). Every member keeps its own loudness and pause rules, unless the timing record gives pond, puddle, sea or lake a phrase's.
 
 ## Versions
 
-Version 1 is the only version. A change that the version 1 reader would read differently needs a new tag.
+Version 1 is the only version. A change that the version 1 reader would read differently needs a new tag. The timing record came later without one, since the version 1 reader never uses it.

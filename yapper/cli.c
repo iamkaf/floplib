@@ -1,6 +1,8 @@
 /* cli.c: the yapper command. Says a text into a WAV file, and prints when
    each part of the text is reached and when the mouth opens. Its compile
-   command, which makes phrase tables, is compile.c. */
+   command, which makes phrase tables, is compile.c. Built with
+   -DYAPPER_PERFORM, it also has perform.c's command, which makes a line's
+   records from a recording of a person saying it. */
 
 #include <stddef.h>
 #include <stdio.h>
@@ -10,6 +12,8 @@
 #include "yapper.h"
 
 int compile_command(int argc, char **argv); /* compile.c */
+int perform_command(int argc, char **argv); /* perform.c */
+int voice_option(int argc, char **argv, int *i, yap_voice *v);
 
 static const struct { const char *name; const yap_voice *v; } presets[] = {
     { "man", &yap_man },     { "woman", &yap_woman }, { "child", &yap_child },
@@ -21,7 +25,7 @@ static const struct { const char *name; const yap_voice *v; } presets[] = {
 static const struct { const char *name; size_t at, size; int unused; } fields[] = {
     FIELD(pitch), FIELD(range), FIELD(pace), FIELD(tract), FIELD(oq), FIELD(tilt),
     FIELD(breath), FIELD(flutter), FIELD(tremor), FIELD(volume), FIELD(b1),
-    FIELD(soft), FIELD(style), FIELD(pause), FIELD(radio),
+    FIELD(soft), FIELD(style), FIELD(pause), FIELD(radio), FIELD(speaker),
 };
 #define NFIELDS (sizeof fields / sizeof fields[0])
 
@@ -47,8 +51,52 @@ static int usage(void)
             "                       [--phrases TABLE.yph] [--cues]\n"
             "       yapper voices\n"
             "       yapper compile LINES.txt -o TABLE.yph\n"
+#ifdef YAPPER_PERFORM
+            "       yapper perform TABLE.yph LINE [--take TAKE.wav] [--tune] [--voice NAME]...\n"
+            "                      (yapper perform --help says more)\n"
+#endif
             "TEXT - reads the text from standard input.\n");
     return 2;
+}
+
+/* --voice NAME or --set KEY=VALUE at argv[*i], into v: 1 if it was one
+   (and *i is past it), 0 if not, -1 for a bad one, said on stderr. */
+int voice_option(int argc, char **argv, int *i, yap_voice *v)
+{
+    const char *a = argv[*i];
+    if (!strcmp(a, "--voice") && *i + 1 < argc) {
+        size_t p;
+        for (p = 0; p < NPRESETS && strcmp(presets[p].name, argv[*i + 1]); p++)
+            ;
+        if (p == NPRESETS) {
+            fprintf(stderr, "yapper: no voice %s (yapper voices lists them)\n", argv[*i + 1]);
+            return -1;
+        }
+        *v = *presets[p].v;
+        ++*i;
+        return 1;
+    }
+    if (!strcmp(a, "--set") && *i + 1 < argc) {
+        const char *kv = argv[++*i], *eq = strchr(kv, '=');
+        char *end;
+        size_t f;
+        unsigned long x;
+        for (f = 0; eq && f < NFIELDS; f++)
+            if (strlen(fields[f].name) == (size_t)(eq - kv) && !strncmp(fields[f].name, kv, (size_t)(eq - kv)))
+                break;
+        if (!eq || f == NFIELDS) {
+            fprintf(stderr, "yapper: --set takes KEY=VALUE, KEY one of the columns of yapper voices\n");
+            return -1;
+        }
+        x = strtoul(eq + 1, &end, 10);
+        if (!eq[1] || *end || x > (fields[f].size == 1 ? 255ul : 65535ul)) {
+            fprintf(stderr, "yapper: %s is out of range\n", kv);
+            return -1;
+        }
+        set(v, f, (unsigned)x);
+        return 1;
+    }
+    return 0;
 }
 
 static void le(FILE *f, uint32_t x, int n)
@@ -106,45 +154,26 @@ int main(int argc, char **argv)
         return voices();
     if (argc >= 2 && !strcmp(argv[1], "compile"))
         return compile_command(argc - 2, argv + 2);
+#ifdef YAPPER_PERFORM
+    if (argc >= 2 && !strcmp(argv[1], "perform"))
+        return perform_command(argc - 2, argv + 2);
+#endif
     if (argc < 3 || strcmp(argv[1], "say"))
         return usage();
     for (int i = 2; i < argc; i++) {
         const char *a = argv[i];
-        if (!strcmp(a, "-o") && i + 1 < argc)
+        int got = voice_option(argc, argv, &i, &v);
+        if (got < 0)
+            return 2;
+        else if (got)
+            continue;
+        else if (!strcmp(a, "-o") && i + 1 < argc)
             out = argv[++i];
         else if (!strcmp(a, "--phrases") && i + 1 < argc)
             table = argv[++i];
         else if (!strcmp(a, "--cues"))
             cues = 1;
-        else if (!strcmp(a, "--voice") && i + 1 < argc) {
-            size_t p;
-            for (p = 0; p < NPRESETS && strcmp(presets[p].name, argv[i + 1]); p++)
-                ;
-            if (p == NPRESETS) {
-                fprintf(stderr, "yapper: no voice %s (yapper voices lists them)\n", argv[i + 1]);
-                return 2;
-            }
-            v = *presets[p].v;
-            i++;
-        } else if (!strcmp(a, "--set") && i + 1 < argc) {
-            const char *kv = argv[++i], *eq = strchr(kv, '=');
-            char *end;
-            size_t f;
-            unsigned long x;
-            for (f = 0; eq && f < NFIELDS; f++)
-                if (strlen(fields[f].name) == (size_t)(eq - kv) && !strncmp(fields[f].name, kv, (size_t)(eq - kv)))
-                    break;
-            if (!eq || f == NFIELDS) {
-                fprintf(stderr, "yapper: --set takes KEY=VALUE, KEY one of the columns of yapper voices\n");
-                return 2;
-            }
-            x = strtoul(eq + 1, &end, 10);
-            if (!eq[1] || *end || x > (fields[f].size == 1 ? 255ul : 65535ul)) {
-                fprintf(stderr, "yapper: %s is out of range\n", kv);
-                return 2;
-            }
-            set(&v, f, (unsigned)x);
-        } else if (!words && (a[0] != '-' || !strcmp(a, "-")))
+        else if (!words && (a[0] != '-' || !strcmp(a, "-")))
             words = a;
         else
             return usage();

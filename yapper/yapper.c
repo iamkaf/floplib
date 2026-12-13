@@ -259,6 +259,8 @@ static void push(yapper *y, int row, int len, int flags)
         y->ev[y->nev].row = (uint8_t)row;
         y->ev[y->nev].len = (uint16_t)len;
         y->ev[y->nev].pos = (uint16_t)y->cur;
+        y->ev[y->nev].f0 = 0;                   /* not the last line's: tune sets them */
+        y->ev[y->nev].amp = 0;
         y->mark[y->nev++] = (uint8_t)flags;
     }
 }
@@ -409,6 +411,11 @@ static uint32_t u32at(const uint8_t *p)
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
+/* The longest record a voice can use: YAP_EVENTS sounds of three bytes each,
+   a 0xFE after each of the most words a text holds, and the 0xFF. Under
+   the hash of no words, the timing record: an entry for each other phrase. */
+#define RECORD_MAX (3 * YAP_EVENTS + YAP_TEXT / 2 + 1)
+
 int yap_phrases(yapper *y, const uint8_t *d, uint32_t size)
 {
     uint32_t n, i, base;
@@ -425,9 +432,13 @@ int yap_phrases(yapper *y, const uint8_t *d, uint32_t size)
     for (i = 1; i < n; i++)
         if (u32at(d + 8 + 4 * i) <= u32at(d + 4 + 4 * i))
             return -1;                          /* hashes, strictly ascending */
-    for (i = 0; i < n; i++)
-        if (u32at(d + 12 + 4 * n + 4 * i) < u32at(d + 8 + 4 * n + 4 * i))
+    for (i = 0; i < n; i++) {
+        uint32_t at = u32at(d + 8 + 4 * n + 4 * i), end = u32at(d + 12 + 4 * n + 4 * i);
+        if (end < at)
             return -1;                          /* offsets, never falling */
+        if (end - at > (u32at(d + 8 + 4 * i) == 2166136261u ? 1 + 6 * (n - 1) : RECORD_MAX))
+            return -1;                          /* records no voice could use */
+    }
     y->table = d;
     y->table_size = size;
     return 0;
@@ -576,7 +587,7 @@ void yap_reset(yapper *y)
         y->k[i / 3][i % 3] = 0;
 }
 
-void yap_say(yapper *y, const yap_voice *v, const char *text, uint32_t n)
+int yap_say(yapper *y, const yap_voice *v, const char *text, uint32_t n)
 {
     const char *t = y->page, *sentence = y->page, *lim;
     uint32_t i;
@@ -584,7 +595,7 @@ void yap_say(yapper *y, const yap_voice *v, const char *text, uint32_t n)
 
     if (!v || !text) {
         silence(y);
-        return;
+        return 0;
     }
     y->v = *v;
     if (y->v.pitch < 20) y->v.pitch = 20;
@@ -618,6 +629,7 @@ void yap_say(yapper *y, const yap_voice *v, const char *text, uint32_t n)
     y->lvl = 256;
     y->hushed = 0;
     y->steps = y->step = 0;
+    y->uprev = y->phase ? -1 : 0;               /* mid-period: the smooth glottis takes up where it is */
     push(y, BREATH, MS(170), 0);                /* a breath before the first word */
     tune(y, 0, 1, '.', 0);
     y->ev[0].amp = 120;
@@ -675,12 +687,15 @@ void yap_say(yapper *y, const yap_voice *v, const char *text, uint32_t n)
         while (stop(*t))
             t++;
     }
+    if (y->nev == YAP_EVENTS)                   /* out of room: the text ends at the last word said */
+        y->len = y->ev[YAP_EVENTS - 1].pos;
     y->left = y->ev[0].len;
     y->f[0] = 500 * y->v.tract / 128;
     y->f[1] = 1500 * y->v.tract / 128;
     y->f[2] = 2500 * y->v.tract / 128;
     y->f0 = y->nev > 1 ? y->ev[1].f0 : y->v.pitch * 16;
     y->seed = 1;                                /* the same text, the same sound */
+    return (int)(lim - y->page);
 }
 
 void yap_hush(yapper *y)
@@ -855,6 +870,8 @@ static int32_t sample(yapper *y)
         q = t < 19661 ? (int32_t)((int64_t)t * 32768 / 19661) : (int32_t)((int64_t)(32768 - t) * 32768 / 13107);
         q = q > 32768 ? 32768 : q < 0 ? 0 : q;
         u = (int32_t)((int64_t)q * q >> 15) * (98304 - 2 * q) >> 16;   /* 3q^2 - 2q^3, Q15 */
+        if (y->uprev < 0)                       /* a line begun mid-period: no step from the last line's flow */
+            y->uprev = u;
         g = (int32_t)(((int64_t)(u - y->uprev) * ((int64_t)v->oq << 24) / (y->inc ? y->inc : 1)) >> 1);
         y->uprev = u;
     } else if (open) {
