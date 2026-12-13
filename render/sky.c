@@ -545,7 +545,7 @@ void sky_draw(const struct view *v)
     /* a sized picture's sky, a band at a time (frame.h); no stars, bodies
        or ring on it: each is drawn on what the sky left */
     {
-        struct sky_rows *r = fr_defer(sky_job, 0, FR_H, sizeof *r);
+        struct sky_rows *r = fr_defer(sky_job, fr_wy0, fr_wy1, sizeof *r);   /* the window's rows (frame.h) */
         if (r)
             *r = (struct sky_rows){ k, hard, dith };
     }

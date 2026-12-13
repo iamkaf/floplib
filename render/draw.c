@@ -1615,11 +1615,11 @@ static i64 inside(struct cam c, int k)
 {
     switch (k) {
     case 0:  return c.a - VW_NEAR;
-#if RD_BANDS                            /* twice over: a sized picture may be an odd number across */
-    case 1:  return (i64)c.a * FR_W + 2 * (i64)c.r * VW_F;
-    case 2:  return (i64)c.a * FR_W - 2 * (i64)c.r * VW_F;
-    case 3:  return (i64)c.a * FR_H - 2 * (i64)c.u * VW_F;
-    default: return (i64)c.a * FR_H + 2 * (i64)c.u * VW_F;
+#if RD_BANDS                            /* twice over: a sized picture may be an odd number across; the window's edges */
+    case 1:  return (i64)c.a * (FR_W - 2 * fr_wx0) + 2 * (i64)c.r * VW_F;
+    case 2:  return (i64)c.a * (2 * fr_wx1 - FR_W) - 2 * (i64)c.r * VW_F;
+    case 3:  return (i64)c.a * (FR_H - 2 * fr_wy0) - 2 * (i64)c.u * VW_F;
+    default: return (i64)c.a * (2 * fr_wy1 - FR_H) + 2 * (i64)c.u * VW_F;
 #else
     case 1:  return (i64)c.a * (FR_W / 2) + (i64)c.r * VW_F;
     case 2:  return (i64)c.a * (FR_W / 2) - (i64)c.r * VW_F;

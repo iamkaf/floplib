@@ -17,7 +17,8 @@
      it has no texture, only its tones (a game's figures).
    - A ramp in place->glow is drawn at the vertices' light as given, and
      with half their fog.
-   - dr_out says which of those five sides a point is beyond, a bit each:
+   - dr_out says which of those five sides a point is beyond, a bit each
+     (a sized picture's four edges are its window's, frame.h):
      a polygon whose corners all share a bit is wholly out of view, which
      a caller can test before it builds the polygon.
    - A pixel is in a polygon when its centre is; polygons that share an
@@ -231,13 +232,15 @@ int32_t dr_fog(struct cam c);               /* fog at a point */
    asked of every corner drawn */
 static inline __attribute__((always_inline)) int dr_out(struct cam c)
 {
-#if RD_BANDS                            /* twice over: a sized picture may be an odd number across */
-    i64 x = 2 * (i64)c.r * VW_F, y = 2 * (i64)c.u * VW_F, w = (i64)c.a * FR_W, h = (i64)c.a * FR_H;
+#if RD_BANDS                            /* twice over: a sized picture may be an odd number across; its window's sides (frame.h) */
+    i64 x = 2 * (i64)c.r * VW_F, y = 2 * (i64)c.u * VW_F;
+    i64 wl = (i64)c.a * (FR_W - 2 * fr_wx0), wr = (i64)c.a * (2 * fr_wx1 - FR_W);
+    i64 ht = (i64)c.a * (FR_H - 2 * fr_wy0), hb = (i64)c.a * (2 * fr_wy1 - FR_H);
 #else
-    i64 x = (i64)c.r * VW_F, y = (i64)c.u * VW_F, w = (i64)c.a * (FR_W / 2), h = (i64)c.a * (FR_H / 2);
+    i64 x = (i64)c.r * VW_F, y = (i64)c.u * VW_F, wl = (i64)c.a * (FR_W / 2), wr = wl, ht = (i64)c.a * (FR_H / 2), hb = ht;
 #endif
 
-    return (c.a < VW_NEAR) | (w + x < 0) << 1 | (w - x < 0) << 2 | (h - y < 0) << 3 | (h + y < 0) << 4;
+    return (c.a < VW_NEAR) | (wl + x < 0) << 1 | (wr - x < 0) << 2 | (ht - y < 0) << 3 | (hb + y < 0) << 4;
 }
 /* dr_poly for a caller that has asked dr_out of every corner already: `any`
    their sides or'd together, and not all the corners beyond one side

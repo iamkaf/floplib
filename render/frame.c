@@ -838,6 +838,7 @@ void fr_finish(uint32_t *pixels)
 _Static_assert(FR_BAND == FLOP_BAND, "the renderer's bands are floplib's");
 
 int fr_w = GAME_W, fr_h = GAME_H;
+int fr_wx0, fr_wy0, fr_wx1 = GAME_W, fr_wy1 = GAME_H;
 uint32_t fr_dropped;
 uint8_t fr_irow[FR_MAX_H];             /* a row holds an image's pixel this frame (draw.c sets it) */
 
@@ -862,6 +863,15 @@ void fr_size(int w, int h)
     vw_f = w / 2 < h * 8 / 9 ? w / 2 : h * 8 / 9;
     njob = used = 0;
     stage_now = 0;
+    fr_wx0 = fr_wy0 = 0, fr_wx1 = w, fr_wy1 = h;
+}
+
+void fr_window(int x0, int y0, int x1, int y1)
+{
+    fr_wx0 = x0 < 0 ? 0 : x0 > fr_w ? fr_w : x0;
+    fr_wy0 = y0 < 0 ? 0 : y0 > fr_h ? fr_h : y0;
+    fr_wx1 = x1 < fr_wx0 ? fr_wx0 : x1 > fr_w ? fr_w : x1;
+    fr_wy1 = y1 < fr_wy0 ? fr_wy0 : y1 > fr_h ? fr_h : y1;
 }
 
 void *fr_defer(fr_job *fn, int lo, int hi, uint32_t size)
@@ -981,13 +991,21 @@ uint32_t fr_colour(int ramp, int level)
     return lut[ramp][level];
 }
 
+struct window { int x0, y0, x1, y1; };
+
 static void finish_job(const void *arg, uint32_t *px, int y0, int y1)
 {
-    (void)arg, (void)px;
+    const struct window *wn = arg;
+    (void)px;
     for (int y = y0; y < y1; y++) {
-        int i = y * fr_w, e = i + fr_w, imgs = fr_irow[y];
+        int row = y * fr_w, imgs = fr_irow[y], in = y >= wn->y0 && y < wn->y1;
+        int i = row + (in ? wn->x0 : 0), e = row + (in ? wn->x1 : 0);
         uint32_t last = ~fr_g[i], c = 0, lv = 0, lc = 0, lrgb = ~0u;
         fr_irow[y] = 0;
+        if (imgs) {                    /* outside the window, an image's pixels are let go unseen */
+            __builtin_memset(fr_iz + row, 0, (uint32_t)(i - row) * sizeof *fr_iz);
+            __builtin_memset(fr_iz + e, 0, (uint32_t)(row + fr_w - e) * sizeof *fr_iz);
+        }
         for (; i < e; i++) {
             uint32_t v = fr_g[i];
             if (imgs && fr_iz[i]) {
@@ -1086,15 +1104,15 @@ static inline bytes vmin(bytes a, bytes b) { return a ^ ((a ^ b) & (bytes)(b < a
 
 static void edges_job(const void *arg, uint32_t *px, int y0, int y1)
 {
-    int w = fr_w, h = fr_h;
-    (void)arg;
+    const struct window *wn = arg;
+    int w = fr_w, h = fr_h, xe = wn->x1, fast = xe < w ? xe : w - 1;
     for (int y = y0; y < y1; y++) {
         const uint8_t *r = lu + y * w, *up = y ? r - w : r, *dn = y + 1 < h ? r + w : r;
         const uint32_t *o = out + y * w;
         uint32_t *d = px + y * w;
-        for (int x = 0; x < w; x++) {
+        for (int x = wn->x0; x < xe; x++) {
             /* sixteen at a time where none is an edge, away from the sides */
-            while (x > 0 && x + 17 <= w) {
+            while (x > 0 && x + 16 <= fast) {
                 bytes m, n, s, we, e, hi, lo, range;
                 __builtin_memcpy(&m, r + x, 16), __builtin_memcpy(&n, up + x, 16), __builtin_memcpy(&s, dn + x, 16);
                 __builtin_memcpy(&we, r + x - 1, 16), __builtin_memcpy(&e, r + x + 1, 16);
@@ -1110,7 +1128,7 @@ static void edges_job(const void *arg, uint32_t *px, int y0, int y1)
                 __builtin_memcpy(d + x, o + x, 16 * sizeof *d);
                 x += 16;
             }
-            if (x >= w)
+            if (x >= xe)
                 break;
             int m = r[x], n = up[x], s = dn[x];
             int we = x ? r[x - 1] : m, e = x + 1 < w ? r[x + 1] : m;
@@ -1125,9 +1143,12 @@ static void edges_job(const void *arg, uint32_t *px, int y0, int y1)
 
 void fr_finish(uint32_t *pixels)
 {
+    struct window wn = { fr_wx0, fr_wy0, fr_wx1, fr_wy1 }, *a;
     (void)pixels;
-    fr_defer(finish_job, 0, fr_h, 0);
+    if ((a = fr_defer(finish_job, 0, fr_h, sizeof wn)))   /* every row: images let go outside the window */
+        *a = wn;
     fr_stage();
-    fr_defer(edges_job, 0, fr_h, 0);
+    if ((a = fr_defer(edges_job, wn.y0, wn.y1, sizeof wn)))
+        *a = wn;
 }
 #endif

@@ -189,6 +189,16 @@ void  fr_size(int w, int h);
 void *fr_defer(fr_job *fn, int lo, int hi, uint32_t size);
 void  fr_stage(void);
 void  fr_band(uint32_t *px, int band, int stage);
+/* The window: the part of the picture the world is drawn in this frame,
+   the pixels fr_wx0 .. fr_wx1 - 1 across and fr_wy0 .. fr_wy1 - 1 down;
+   the whole picture unless fr_window sets it after fr_size (each frame).
+   Polygons are clipped to it as they are to the picture's edges (draw.h's
+   dr_out), and the sky, the finish and its smoothing do only its pixels.
+   What lies outside it is left as the frame before had it, for the game
+   to cover: a scope's black, round its glass, so the world is drawn only
+   where it is seen. */
+extern int fr_wx0, fr_wy0, fr_wx1, fr_wy1;
+void  fr_window(int x0, int y0, int x1, int y1);
 /* Inside a band job before fr_finish, blend rgb over the pixel at i
    (alpha 0 .. 256). Draw the sky first if painting over it: a painted
    sky pixel takes depth 1. fr_colour samples the clean ramp, level 0 .. 255. */
