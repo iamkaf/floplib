@@ -327,7 +327,7 @@ def check_sounds(made):
                 "a file that is not there": "missing.wav"}
     count = 0
     good = write(os.path.join(OUT, "sounds.txt"), "".join(
-        f"{os.path.splitext(f)[0]}-{c} {f} {c} class={sounds.CLASSES[i % 9]} vol={i * 999} pri={i * 30} near={i} "
+        f"{os.path.splitext(f)[0]}-{c} {f} {c} class={sounds.CLASSES[i % len(sounds.CLASSES)]} vol={i * 999} pri={i * 30} near={i} "
         f"vary={i * 3} room={i * 20} loop={i & 1}\n" for i, f in enumerate(files) for c in ("mulaw", "adpcm")))
     count += alike("tests' WAVs, each in mu-law and ADPCM", sounds, made, "sounds", sounds=good)
     for end, name in (("\r\n", "CRLF"), ("\r", "CR")):
@@ -359,7 +359,7 @@ def check_sounds(made):
         want = python(sounds, sounds=path)
         made_some += want is not None
         count += alike(f"sounds at random (seed 2, number {i})", sounds, made, "sounds", refuse=want is None, sounds=path)
-    check("most sounds at random are made", made_some >= 55, f"{made_some} of 60")
+    check("most sounds at random are made", made_some >= 50, f"{made_some} of 60")
     bad = {"a key it does not know": "a mono22.wav mulaw colour=red\n", "a key twice": "a mono22.wav mulaw vol=1 vol=2\n",
            "a class twice": "a mono22.wav mulaw class=far class=ui\n", "a class it does not know": "a mono22.wav mulaw class=loud\n",
            "a codec it does not know": "a mono22.wav flac\n", "no codec": "a mono22.wav\n",

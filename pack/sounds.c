@@ -19,7 +19,7 @@
 #define SOUNDS 1024
 #define FRAMES (1L << 24)
 
-static const char *const classes[] = { "near", "far", "ui", "bed", "wind", "music", "voice", "gun", "foley" };
+static const char *const classes[] = { "near", "far", "ui", "bed", "wind", "music", "voice", "gun", "foley", "score" };
 static const char *const keys[] = { "vol", "pri", "near", "vary", "room", "loop", "kbps" };
 static const long least[] = { 0, 0, 0, 0, 0, 0, 6 }, most[] = { 65535, 255, 65535, 100, 255, 1, 255 },
                   fallback[] = { 4096, 128, 0, 0, 0, 0, 32 };
@@ -305,11 +305,11 @@ static void read_text(const char *path)
                 mk_die("%s:%d: %s is not one of class= vol= pri= near= vary= room= loop= kbps=, each once", path, l + 1, w[i]);
             if (k == KEYS) {
                 cls = -1;
-                for (int c = 0; c < 9; c++)
+                for (int c = 0; c < (int)(sizeof classes / sizeof classes[0]); c++)
                     if (!strcmp(v, classes[c]))
                         cls = c;
                 if (cls < 0)
-                    mk_die("%s:%d: class is one of near, far, ui, bed, wind, music, voice, gun, foley", path, l + 1);
+                    mk_die("%s:%d: class is one of near, far, ui, bed, wind, music, voice, gun, foley, score", path, l + 1);
             } else if (k == 6)
                 kbps = v;              /* read below: one, or one a layer */
             else {

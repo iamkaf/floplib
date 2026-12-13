@@ -45,7 +45,7 @@ _Static_assert(SFX_LAYERS >= 1 && SFX_LAYERS <= 16, "a recipe has 1 to 16 layers
 #define AP   ((556 + 23) * FLOP_RATE / 44100 + 1)
 
 /* each class's soft knee, under its peak ceiling: near and what is as loud -6 dBFS, the rest -12, a bed -15, the wind -21 */
-static const int16_t knee[SFX_CLASSES] = { 16000, 7800, 7800, 5600, 2900, 7800, 7800, 16000, 16000 };
+static const int16_t knee[SFX_CLASSES] = { 16000, 7800, 7800, 5600, 2900, 7800, 7800, 16000, 16000, 7800 };
 
 struct lstate { uint32_t ph, ph2, seed; struct sfx_svf f; int32_t held; };
 struct rec {

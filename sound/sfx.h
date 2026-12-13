@@ -88,7 +88,7 @@
 
 /* floplib's standard's classes; a level under a voice, a soft knee and a
    ceiling go by them */
-enum { SFX_NEAR, SFX_FAR, SFX_UI, SFX_BED, SFX_WIND, SFX_MUSIC, SFX_VOICE, SFX_GUN, SFX_FOLEY, SFX_CLASSES };
+enum { SFX_NEAR, SFX_FAR, SFX_UI, SFX_BED, SFX_WIND, SFX_MUSIC, SFX_VOICE, SFX_GUN, SFX_FOLEY, SFX_SCORE, SFX_CLASSES };
 
 /* a layer's kind */
 enum { SFX_OFF, SFX_SINE, SFX_TRI, SFX_SAW, SFX_LOW, SFX_BAND, SFX_FM, SFX_SQUARE, SFX_HIGH, SFX_HELD };

@@ -20,7 +20,7 @@ The text, '#' to the end of a line a comment, a sound a line:
                    resampled to 48 kHz and coded by CELT at kbps=), a
                    quarter of mu-law's bytes or less, for anything long
         class=C    the sound standard's class (tools/loud/standard.txt):
-                   near, far, ui, bed, wind, music, voice, gun, foley
+                   near, far, ui, bed, wind, music, voice, gun, foley, score
                    (default near)
         vol=N      its level, /4096, set by the meter (default 4096)
         pri=N      0 to 255: a sound never takes a higher one's voice
@@ -61,7 +61,7 @@ import sys
 
 OPTIONS = [("--sounds", "content/sounds/sounds.txt")]
 C = ["sounds.c"]
-CLASSES = ["near", "far", "ui", "bed", "wind", "music", "voice", "gun", "foley"]
+CLASSES = ["near", "far", "ui", "bed", "wind", "music", "voice", "gun", "foley", "score"]
 MOST = {"vol": 65535, "pri": 255, "near": 65535, "vary": 100, "room": 255, "loop": 1}
 DEFAULT = {"vol": 4096, "pri": 128, "near": 0, "vary": 0, "room": 0, "loop": 0}
 SOUNDS, FRAMES, LAYERS, KBPS = 1024, 1 << 24, 16, 32
