@@ -6,7 +6,7 @@ Bug reports, fixes and measurements are welcome. Open an [issue](https://github.
 
 floplib holds what any floppy game would want: the contract between a core and a shell (`floplib.h`), the shells, the renderer, the data file's packer, the model reader and the check. A fix, a port of a shell, a smaller or faster piece, or a piece that a second game needs too all fit. What belongs to one game does not: nothing here names a game, a world or a story, and a game's names come from its own manifest. [AGENTS.md](AGENTS.md) has the rules the code keeps.
 
-`heddle/`, `ds5/` and `opus/` are pinned copies of [Heddle](https://github.com/iamkaf/heddle) and [ds5-native](https://github.com/iamkaf/ds5-native), and `opus/` of [libopus](https://github.com/xiph/opus)'s CELT layer (`opus/pin` says the one change it makes): send changes to them there. `tools/glb/stb_image.h`, `heddle/lzma/` and `yapper/` are third-party code, kept unchanged; `yapper/` is [Yapper](https://github.com/tyrannyme/yapper), copied by `yapper/pin`.
+`heddle/` and `ds5/` are pinned copies of [Heddle](https://github.com/iamkaf/heddle) and [ds5-native](https://github.com/iamkaf/ds5-native), and `opus/` of [libopus](https://github.com/xiph/opus)'s CELT layer (`opus/pin` says the one change it makes): send changes to them there. `tools/glb/stb_image.h`, `heddle/lzma/` and `yapper/` are third-party code, kept unchanged; `yapper/` is [Yapper](https://github.com/tyrannyme/yapper), copied by `yapper/pin`.
 
 ## Set up
 
