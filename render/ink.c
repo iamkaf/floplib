@@ -114,15 +114,29 @@ struct line {
     uint32_t rgb, a;
 };
 
+/* A row of a stroke visits only the pixels where the row crosses the
+   stroke's reach from its line (stroke's first test), a pixel wider each
+   side: a long slanting stroke's box is mostly empty. */
 static void line_job(const void *arg, uint32_t *px, int y0, int y1)
 {
     const struct line *l = arg;
     int32_t lo = (l->ax < l->bx ? l->ax : l->bx) - l->r - 256, hi = (l->ax > l->bx ? l->ax : l->bx) + l->r + 256;
     int xa = clampi(lo >> 8, 0, fr_w), xb = clampi(hi >> 8, 0, fr_w);
+    i64 dx = (i64)l->bx - l->ax, dy = (i64)l->by - l->ay;
+    i64 reach = dy ? ((i64)l->r + 128) * ((i64)fx_sqrt((uint64_t)(dx * dx + dy * dy)) + 1) : 0;   /* the reach times the length, or over */
 
     for (int y = y0; y < y1; y++) {
         uint32_t *row = px + y * fr_w;
-        for (int x = xa; x < xb; x++) {
+        int x0 = xa, x1 = xb;
+        if (dy) {
+            i64 q = ((i64)y * 256 + 128 - l->ay) * dx, e0 = (q - reach) / dy, e1 = (q + reach) / dy, t;
+            if (e0 > e1)
+                t = e0, e0 = e1, e1 = t;
+            e0 = (((i64)l->ax + e0) >> 8) - 1, e1 = (((i64)l->ax + e1) >> 8) + 2;
+            x0 = e0 > xa ? (int)(e0 < xb ? e0 : xb) : xa;
+            x1 = e1 < xb ? (int)(e1 > xa ? e1 : xa) : xb;
+        }
+        for (int x = x0; x < x1; x++) {
             int32_t c = stroke(l->ax, l->ay, l->bx, l->by, l->r, x * 256 + 128, y * 256 + 128);
             if (c)
                 put(row + x, l->rgb, l->a * (uint32_t)c >> 8);
@@ -431,6 +445,9 @@ static void ring_job(const void *arg, uint32_t *px, int y0, int y1)
     const struct ring *g = arg;
     int32_t out = g->r + g->w, in = g->r - g->w;   /* the outline's outer and inner circles */
     int32_t reach = out + 256, hole = in - 256;     /* the rows' reach, and what is surely inside the hole */
+    /* the squared distances a pixel's centre lies between to be wholly
+       covered: its share is 256 within out - 128 and, round a hole, past in + 128 */
+    i64 solid_out = out >= 128 ? (i64)(out - 128) * (out - 128) : -1, solid_in = in > 0 ? (i64)(in + 128) * (in + 128) : 0;
 
     for (int y = y0; y < y1; y++) {
         uint32_t *row = px + y * fr_w;
@@ -446,14 +463,19 @@ static void ring_job(const void *arg, uint32_t *px, int y0, int y1)
             ia = clampi((g->x - h + 255) >> 8, xa, xb), ib = clampi((g->x + h) >> 8, xa, xb);
         }
         for (int x = xa; x < xb; x++) {
-            i64 dx;
+            i64 dx, d2;
             int32_t d, c;
             if (x == ia && ib > ia)
                 x = ib;
             if (x >= xb)
                 break;
             dx = x * 256 + 128 - g->x;
-            d = (int32_t)fx_sqrt((uint64_t)(dx * dx + dy * dy));
+            d2 = dx * dx + dy * dy;
+            if (d2 >= solid_in && d2 <= solid_out) {   /* wholly within the stroke: no root needed */
+                put(row + x, g->rgb, g->a);
+                continue;
+            }
+            d = (int32_t)fx_sqrt((uint64_t)d2);
             c = clampi(out + 128 - d, 0, 256) - (in > 0 ? clampi(in + 128 - d, 0, 256) : 0);
             if (c > 0)
                 put(row + x, g->rgb, g->a * (uint32_t)c >> 8);
