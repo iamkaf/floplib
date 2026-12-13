@@ -1,0 +1,36 @@
+#!/bin/sh
+# heddle/pin [REV | DIR]: floplib's copy of Heddle (iamkaf/heddle), made
+# again from one commit: its decoder (heddle.h, unpack.c, unsplit.c), its
+# packer in Python and C (heddle.py, opcodes.py, split.py, pack.c), the LZMA
+# SDK's encoder it builds with (lzma/), both licences, and
+# heddle/heddle.sha256, which names the commit and each file's hash. REV is
+# a branch, a tag or a whole commit hash, fetched from GitHub (main when none
+# is given); DIR, a checkout, gives its last commit instead, to try a change
+# before it is pushed. Change it in its own repo, commit there, then run this
+# from floplib's root.
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+files="heddle.h unsplit.c unpack.c heddle.py opcodes.py split.py pack.c
+lzma/Bra86.c lzma/Bra.h lzma/LICENSE lzma/LzFind.c lzma/LzFind.h lzma/LzHash.h
+lzma/LzmaEnc.c lzma/LzmaEnc.h lzma/Types.h"
+if [ -d "${1:-}" ]; then
+    src=$1
+    git -C "$src" diff --quiet HEAD -- $files LICENSE || { echo "heddle/pin: $src has changes not committed" >&2; exit 1; }
+    commit=$(git -C "$src" rev-parse HEAD)
+else
+    src=$tmp
+    git init -q "$src"
+    git -C "$src" fetch -q --depth 1 https://github.com/iamkaf/heddle.git "${1:-main}"
+    commit=$(git -C "$src" rev-parse FETCH_HEAD)
+fi
+# Every file is fetched whole before any replaces floplib's copy, so a failed
+# fetch leaves the copy as it was.
+mkdir -p "$tmp/out/lzma"
+for f in $files LICENSE; do git -C "$src" show "$commit:$f" > "$tmp/out/$f"; done
+for f in $files LICENSE; do cp "$tmp/out/$f" "heddle/$f"; done
+{
+    echo "# Copied from heddle commit $commit (MIT, copyright 2026 Kaf; LICENSE beside these, heddle/pin): its decoder, which every executable carries, and its packer, Python and C (pack.c; lzma/ is the LZMA SDK 9.20's encoder, public domain, its LICENSE beside it)."
+    for f in $files; do sha256sum "heddle/$f"; done
+} > heddle/heddle.sha256
+echo "heddle: heddle $commit"

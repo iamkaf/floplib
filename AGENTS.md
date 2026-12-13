@@ -7,7 +7,7 @@ floplib is an SDK for whole games that ship on one 1.44 MB floppy disk and run n
 - **Only what any game would want.** Nothing in floplib names a game, a world or a story; a game's names come from its own manifest (`example/manifest.h` has every one). The README's history line is the one place a game is named.
 - **How it grows:** a piece moves here when a second game needs something the first one has. The game it came from moves onto the copy here in the same change, and both still build.
 - **How games use it:** each game pins one commit of floplib by hash, in a file naming the commit and each file's sha256, as `heddle/heddle.sha256` pins Heddle here.
-- **Pinned copies are changed upstream.** `heddle/` is [Heddle](https://github.com/iamkaf/heddle) and `ds5/` is [ds5-native](https://github.com/iamkaf/ds5-native)'s freestanding layer: change them in their own repositories and copy them again (`ds5/pin` for ds5-native, from GitHub), never here. `tools/glb/stb_image.h`, `heddle/lzma/` and `yapper/` are third-party code, unchanged; `yapper/` is [Yapper](https://github.com/tyrannyme/yapper), an MIT library, copied by `yapper/pin` from one of its commits on GitHub.
+- **Pinned copies are changed upstream.** `heddle/` is [Heddle](https://github.com/iamkaf/heddle) and `ds5/` is [ds5-native](https://github.com/iamkaf/ds5-native)'s freestanding layer: change them in their own repositories and copy them again from GitHub (`heddle/pin`, `ds5/pin`), never here. `tools/glb/stb_image.h`, `heddle/lzma/` and `yapper/` are third-party code, unchanged; `yapper/` is [Yapper](https://github.com/tyrannyme/yapper), an MIT library, copied by `yapper/pin` from one of its commits on GitHub.
 
 ## Rules of the code
 
