@@ -122,6 +122,24 @@ static void draw(int w, int h)
     ink_dot(ink_w - 30, 30, 9, 0xda8549, 256);
     ink_text(22, 22, "BANDS: 0123 ?!", 2, 0xfff6dc);
     ink_right(ink_w - 8, ink_h - 20, "WXYZ", 1, 0xffffff);
+    /* the finer work: a hairline, rings, a filled and stroked path, and the outline font's words */
+    ink_rule(16 * INK_F, 60 * INK_F, 220 * INK_F + 5, 61 * INK_F + 8, 5, 0xffffff, 256);
+    ink_ring(ink_w / 2 * INK_F + 7, ink_h / 2 * INK_F, 14 * INK_F + 3, INK_F, 0xfff6dc, 230);
+    ink_ring(ink_w / 2 * INK_F, ink_h / 2 * INK_F, 3 * INK_F, 6 * INK_F, 0x951c36, 256);
+    ink_move(40 * INK_F, 80 * INK_F);
+    ink_to(90 * INK_F, 80 * INK_F);
+    ink_quad(90 * INK_F, 140 * INK_F, 65 * INK_F, 150 * INK_F + 9);
+    ink_quad(40 * INK_F, 140 * INK_F, 40 * INK_F, 80 * INK_F);
+    ink_move(55 * INK_F, 95 * INK_F);  /* a hole, wound the other way */
+    ink_quad(65 * INK_F, 120 * INK_F, 75 * INK_F, 95 * INK_F);
+    ink_fill(0x951c36, 240);
+    ink_close();
+    ink_stroke(INK_F / 2, 0xffd890, 256);
+    ink_halo = 0x161113, ink_halo_w = INK_F / 3, ink_track = INK_F / 2, ink_slant = 0;
+    ink_words(110 * INK_F, 110 * INK_F, "THE WARDEN 04/06 \u00b7 Royal", 12 * INK_F, 0xfff6dc, 256);
+    ink_slant = 60, ink_halo_w = 0, ink_track = 0;
+    ink_words_right((ink_w - 10) * INK_F, (ink_h - 40) * INK_F + 5, "Shots bounce from stone", 7 * INK_F, 0xffd890, 220);
+    ink_slant = 0;
 }
 
 /* the bands on n threads, each taking the next band, or in order (n 1) or in reverse (n -1) */

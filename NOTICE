@@ -17,6 +17,10 @@ projects, each under its own licence, beside it:
 - yapper/ is Yapper, https://github.com/tyrannyme/yapper, under the MIT
   licence (yapper/LICENSE); puddle and pond hold data from the works
   yapper/NOTICE names, under their own licences.
+- render/ink-font.h holds the outlines of Noto Serif Medium, copyright
+  2022 The Noto Project Authors, under the SIL Open Font License 1.1 in
+  render/ink-font.txt. A game whose core compiles render/ink.c carries
+  them, and that licence goes with the game.
 - tools/glb/stb_image.h is stb_image by Sean Barrett,
   https://github.com/nothings/stb, in the public domain or under the MIT
   licence, as its own text says.

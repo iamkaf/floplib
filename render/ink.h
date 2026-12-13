@@ -13,7 +13,12 @@
    ink_begin, after fr_finish and before the first of the rest, starts the
    frame's ink; each of the rest is kept as a job of the bands' last
    stage, drawn after the edges are smoothed, in the order it was asked.
-   a is how much of the colour, of 256. */
+   a is how much of the colour, of 256.
+
+   The finer work below (rules, rings, paths and the outline font's words)
+   takes every x, y, width and radius in sixteenths of a unit (INK_F to
+   one), so that a rule a third of a unit wide is a pixel at 1920 x 1080
+   and lands between whole units. */
 
 #ifndef INK_H
 #define INK_H
@@ -39,5 +44,41 @@ void ink_edges(int reach, uint32_t rgb, int a);
    as the cosine to the fourth, none a quarter turn away. The frame is
    taken as square for the way, so each side spans a quarter turn. */
 void ink_side(int reach, uint32_t rgb, int a, int dx, int dy);
+
+/* ---- the finer work, in sixteenths of a unit */
+
+#define INK_F 16
+/* A line, round at the ends, any width: a hairline finer than a pixel
+   covers as much as its width. */
+void ink_rule(int x0, int y0, int x1, int y1, int width, uint32_t rgb, int a);
+/* A circle's outline, r to the middle of its stroke: smooth at any size,
+   never straight pieces. A width of 2 * r or more fills it, a disc. */
+void ink_ring(int x, int y, int r, int width, uint32_t rgb, int a);
+/* A path of lines and quadratic curves, filled or stroked. ink_move
+   starts a contour, and a new path once the last was filled or stroked,
+   so a path can be filled and then stroked round its edge. The curves are
+   cut into lines finer than a fifth of a pixel at the frame's size. A
+   path holds INK_PATH points so cut; past that, the rest is left out. */
+#define INK_PATH 2048
+void ink_move(int x, int y);
+void ink_to(int x, int y);
+void ink_quad(int cx, int cy, int x, int y);   /* a curve to (x, y), drawn toward (cx, cy) */
+void ink_close(void);                          /* back to the contour's start, for a stroke */
+void ink_fill(uint32_t rgb, int a);            /* each contour closed, inside by the winding: overlaps once */
+void ink_stroke(int width, uint32_t rgb, int a);   /* round at the joins and ends */
+/* Words in the outline font (ink-font.h, made by tools/inkfont from a
+   TrueType font): ASCII's printable letters, and in UTF-8 the six of
+   INK_EXTRA; anything else is a space. (x, y) is where the baseline
+   starts, size the capitals' height. ink_track spaces the letters wider
+   (sixteenths of a unit), ink_slant leans them (x per y, of 256), and
+   with ink_halo_w each letter is edged in ink_halo, that wide round it,
+   so that it reads on light and dark alike. */
+#define INK_EXTRA "\u00b7\u2014\u2013\u2019\u00d7\u2026"   /* the middle dot, the dashes, the apostrophe, the times, the ellipsis */
+extern int ink_track, ink_slant, ink_halo_w;
+extern uint32_t ink_halo;
+int  ink_words(int x, int y, const char *s, int size, uint32_t rgb, int a);   /* the x after */
+int  ink_words_w(const char *s, int size);
+void ink_words_centre(int cx, int y, const char *s, int size, uint32_t rgb, int a);
+void ink_words_right(int rx, int y, const char *s, int size, uint32_t rgb, int a);
 
 #endif
