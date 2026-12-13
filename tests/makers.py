@@ -1,6 +1,6 @@
-"""tests/makers.py: floplib's makers in C (pack/tunes.c, pack/words.c)
-held to the Python (pack/tunes.py, pack/words.py), the reference, byte for
-byte. Run from the repository's root:
+"""tests/makers.py: floplib's makers in C (pack/tunes.c, pack/words.c,
+pack/sounds.c) held to the Python (pack/tunes.py, pack/words.py,
+pack/sounds.py), the reference, byte for byte. Run from the repository's root:
 
   python3 tests/makers.py [--game DIR ...]
 
@@ -14,15 +14,21 @@ alike from both and alike with the Python's section:
 - WORD of tests/words/, as it is and with each of Python's line ends,
   which runs Yapper's compiler, so flite and espeak-ng are needed; and
   refuses the casts and lines the Python refuses;
-- nothing of an empty --tunes or --cast, as the Python's pack() makes
-  nothing when it is not asked for.
+- SNDS of WAVs of every kind it takes (mono and stereo, at any rate it
+  allows, WAVE_FORMAT_EXTENSIBLE, chunks it skips, odd chunks, one frame,
+  full scale, noise), in mu-law and in ADPCM, and of texts made at random
+  from every word it knows; and refuses the texts and WAVs the Python
+  refuses;
+- nothing of an empty --tunes, --cast or --sounds, as the Python's pack()
+  makes nothing when it is not asked for.
 
 --game DIR holds them to a game's own: DIR/manifest.h, its music
-(DIR/content/music/tunes.txt) and its cast and lines (DIR/content/words/),
-whichever it has.
+(DIR/content/music/tunes.txt), its cast and lines (DIR/content/words/) and
+its recordings (DIR/content/sounds/sounds.txt), whichever it has.
 
 Python here is only the test and its reference: the makers are C, and
 need none."""
+import math
 import os
 import random
 import subprocess
@@ -33,6 +39,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "build", "tests", "makers")
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(ROOT, "pack"))
+import sounds  # noqa: E402  pack/sounds.py
+import struct  # noqa: E402
 import tunes  # noqa: E402  pack/tunes.py
 import words  # noqa: E402  pack/words.py
 fails = []
@@ -51,7 +59,8 @@ def build():
     made = {}
     for cc in ("gcc", "clang"):
         made[cc] = {}
-        for name, sources in (("tunes", ["pack/tunes.c"]), ("words", ["pack/words.c", "yapper/yapper.c"])):
+        for name, sources in (("tunes", ["pack/tunes.c"]), ("words", ["pack/words.c", "yapper/yapper.c"]),
+                              ("sounds", ["pack/sounds.c"])):
             exe = os.path.join(OUT, f"{name}-{cc}")
             r = subprocess.run([cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", *sources, "-o", exe, "-lm"],
                                cwd=ROOT, capture_output=True, text=True)
@@ -255,9 +264,114 @@ def check_words(made):
     print(f"  ok   WORD: {count} casts and lines alike from the Python, gcc and clang")
 
 
+# ---- SNDS ----
+
+def wavfile(name, rate, frames, ch=1, tag=1, bits=16, extra=b"", odd=False, data=True, seed=0, loud=1.0):
+    """A WAV in OUT: a sine and some noise, or what its arguments break."""
+    rnd = random.Random(seed)
+    v = [max(-32768, min(32767, int(loud * (12000 * math.sin(i * 0.07 * (k + 1)) + rnd.randint(-3000, 3000)))))
+         for i in range(frames) for k in range(ch)]
+    pcm = struct.pack(f"<{len(v)}h", *v)
+    fmt = struct.pack("<HHIIHH", tag, ch, rate, rate * ch * 2, ch * 2, bits)
+    if tag == 0xFFFE:
+        fmt += struct.pack("<HHI", 22, bits, 0) + b"\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71"
+    body = b"WAVE" + b"fmt " + struct.pack("<I", len(fmt)) + fmt
+    if odd:
+        body += b"LIST" + struct.pack("<I", 3) + b"abc\0"
+    body += extra
+    if data:
+        body += b"data" + struct.pack("<I", len(pcm)) + pcm
+    path = os.path.join(OUT, name)
+    with open(path, "wb") as f:
+        f.write(b"RIFF" + struct.pack("<I", len(body)) + body)
+    return name
+
+
+def wavs():
+    return [wavfile("mono22.wav", 22050, 4000), wavfile("stereo48.wav", 48000, 3001, ch=2, seed=1),
+            wavfile("ext.wav", 32000, 999, ch=2, tag=0xFFFE, seed=2), wavfile("odd.wav", 11025, 500, odd=True, seed=3),
+            wavfile("one.wav", 8000, 1, seed=4), wavfile("two.wav", 96000, 2, seed=5),
+            wavfile("full.wav", 22050, 3000, loud=4.0, seed=6), wavfile("quiet.wav", 4000, 700, loud=0.001, seed=7)]
+
+
+def sounds_text(rnd, files):
+    sp = lambda: rnd.choice(SPACES)                     # noqa: E731
+    lines = [f"# sounds at random{sp()}# and a comment"]
+    for i in range(rnd.randint(1, 8)):
+        w = [f"s{i}", rnd.choice(files), rnd.choice(["mulaw", "adpcm"])]
+        for k in rnd.sample(["class", "vol", "pri", "near", "vary", "room", "loop"], rnd.randint(0, 7)):
+            if k == "class":
+                w.append("class=" + rnd.choice(sounds.CLASSES))
+            else:
+                n = str(rnd.randint(0, sounds.MOST[k]))
+                w.append(f"{k}={rnd.choice([n, '+' + n, n.zfill(len(n) + 1)])}")
+        lines.append(sp().join(w) + rnd.choice(["", f"{sp()}# a note", "#"]))
+        if rnd.random() < 0.2:
+            lines.append(rnd.choice(["", sp(), "# only a comment"]))
+    return "\n".join(lines) + rnd.choice(["", "\n"])
+
+
+def check_sounds(made):
+    files = wavs()
+    bad_wavs = {"a WAV of 8-bit samples": wavfile("b8.wav", 22050, 100, bits=8),
+                "a WAV of three channels": wavfile("b3.wav", 22050, 100, ch=3),
+                "a WAV of floats": wavfile("bf.wav", 22050, 100, tag=3),
+                "a WAV at 3,999 Hz": wavfile("blo.wav", 3999, 100), "a WAV at 96,001 Hz": wavfile("bhi.wav", 96001, 100),
+                "a WAV of no samples": wavfile("bnone.wav", 22050, 100, data=False),
+                "a WAV of no frames": wavfile("bzero.wav", 22050, 0),
+                "a WAV whose chunk runs past its end": wavfile("bpast.wav", 22050, 100, extra=b"junk\xff\xff\x00\x00ab"),
+                "a file that is not a WAV": write(os.path.join(OUT, "bnot.wav"), "not a wav"),
+                "a file that is not there": "missing.wav"}
+    count = 0
+    good = write(os.path.join(OUT, "sounds.txt"), "".join(
+        f"{os.path.splitext(f)[0]}-{c} {f} {c} class={sounds.CLASSES[i % 9]} vol={i * 999} pri={i * 30} near={i} "
+        f"vary={i * 3} room={i * 20} loop={i & 1}\n" for i, f in enumerate(files) for c in ("mulaw", "adpcm")))
+    count += alike("tests' WAVs, each in mu-law and ADPCM", sounds, made, "sounds", sounds=good)
+    for end, name in (("\r\n", "CRLF"), ("\r", "CR")):
+        with open(good, encoding="utf-8") as f:
+            text = f.read()
+        count += alike(f"tests' WAVs with {name} line ends", sounds, made, "sounds",
+                       sounds=write(os.path.join(OUT, f"sounds-{name}.txt"), text, end))
+    sub = os.path.join(OUT, "sub")
+    os.makedirs(sub, exist_ok=True)
+    count += alike("a WAV from the text's folder", sounds, made, "sounds",
+                   sounds=write(os.path.join(sub, "s.txt"), "a ../mono22.wav mulaw\n"))
+    rnd, made_some = random.Random(2), 0
+    for i in range(60):
+        path = write(os.path.join(OUT, f"sounds-random-{i % 4}.txt"), sounds_text(rnd, files), rnd.choice(["\n", "\r\n"]))
+        want = python(sounds, sounds=path)
+        made_some += want is not None
+        count += alike(f"sounds at random (seed 2, number {i})", sounds, made, "sounds", refuse=want is None, sounds=path)
+    check("most sounds at random are made", made_some >= 55, f"{made_some} of 60")
+    bad = {"a key it does not know": "a mono22.wav mulaw colour=red\n", "a key twice": "a mono22.wav mulaw vol=1 vol=2\n",
+           "a class twice": "a mono22.wav mulaw class=far class=ui\n", "a class it does not know": "a mono22.wav mulaw class=loud\n",
+           "a codec it does not know": "a mono22.wav opus\n", "no codec": "a mono22.wav\n",
+           "a name twice": "a mono22.wav mulaw\na one.wav adpcm\n", "a vol past 65535": "a mono22.wav mulaw vol=65536\n",
+           "a pri past 255": "a mono22.wav mulaw pri=256\n", "a vary past 100": "a mono22.wav mulaw vary=101\n",
+           "a loop of 2": "a mono22.wav mulaw loop=2\n", "a value under 0": "a mono22.wav mulaw near=-1\n",
+           "a value that is no number": "a mono22.wav mulaw vol=loud\n", "a value of nothing": "a mono22.wav mulaw vol=\n",
+           "a word with no value": "a mono22.wav mulaw loop\n", "a value of two": "a mono22.wav mulaw vol=1=2\n",
+           "a decimal value": "a mono22.wav mulaw vol=1.5\n", "a hexadecimal value": "a mono22.wav mulaw vol=0x10\n",
+           "1025 sounds": "".join(f"s{i} one.wav mulaw\n" for i in range(1025)),
+           "a text that is not UTF-8": b"a\xff mono22.wav mulaw\n"}
+    bad.update({what: f"a {f} mulaw\n" for what, f in bad_wavs.items()})
+    for what, text in bad.items():
+        path = os.path.join(OUT, "bad-sounds.txt")
+        with open(path, "wb") as f:
+            f.write(text if isinstance(text, bytes) else text.encode())
+        count += alike(f"refused: {what}", sounds, made, "sounds", refuse=True, sounds=path)
+    count += alike("nothing of no text", sounds, made, "sounds", sounds="")
+    print(f"  ok   SNDS: {count} texts alike from the Python, gcc and clang, "
+          f"{made_some} of 60 at random made and the rest refused by all three")
+
+
 def check_game(made, root):
     manifest, music = os.path.join(root, "manifest.h"), os.path.join(root, "content/music/tunes.txt")
     cast, lines = os.path.join(root, "content/words/cast.txt"), os.path.join(root, "content/words/lines.txt")
+    recs = os.path.join(root, "content/sounds/sounds.txt")
+    if os.path.isfile(recs):
+        if alike(f"{recs}", sounds, made, "sounds", sounds=recs):
+            print(f"  ok   {recs}: SNDS alike")
     if os.path.isfile(music):
         if alike(f"{music}", tunes, made, "tunes", tunes=music, manifest=manifest):
             print(f"  ok   {music}: TUNE alike")
@@ -277,9 +391,10 @@ def main():
             sys.exit(__doc__)
     os.makedirs(OUT, exist_ok=True)
     made = build()
-    print("  ok   tunes.c and words.c built by gcc and clang")
+    print("  ok   tunes.c, words.c and sounds.c built by gcc and clang")
     check_tunes(made)
     check_words(made)
+    check_sounds(made)
     for g in games:
         check_game(made, g)
     if fails:

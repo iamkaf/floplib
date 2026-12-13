@@ -60,8 +60,8 @@
 #define SFX_H
 
 #include <stdint.h>
-#include "floplib.h"
-#include "sound/place.h"
+#include "../floplib.h"
+#include "place.h"
 
 #ifndef SFX_VOICES
 #define SFX_VOICES 32                  /* sounds at once */

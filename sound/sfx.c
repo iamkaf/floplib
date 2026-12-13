@@ -22,8 +22,8 @@
    sfx_load checks every entry against the section before it keeps it, so
    no play reads outside it, whatever the bytes. */
 
-#include "sound/sfx.h"
-#include "base/fix.h"
+#include "sfx.h"
+#include "../base/fix.h"
 
 _Static_assert(SFX_VOICES >= 1 && SFX_VOICES <= 256, "a voice's number holds its place in a byte");
 _Static_assert(SFX_LAYERS >= 1 && SFX_LAYERS <= 16, "a recipe has 1 to 16 layers");
