@@ -1479,10 +1479,13 @@ static void run(void)
         wheel -= in.wheel;
         pad_poll(&in);
 #ifdef FLOP_DEV
-        flop_dev_before(&in, fr.px, ns, fps);   /* before the clock starts */
+        int hold = flop_dev_before(&in, fr.px, ns, fps);   /* before the clock starts */
         u64 t0 = now();
-#endif
+        int done = hold ? 0 : flop_tick(&in, fr.px, au.s);
+        if (hold) __builtin_memset(au.s, 0, sizeof au.s);  /* held by the tools: silence */
+#else
         int done = flop_tick(&in, fr.px, au.s);
+#endif
         keep(0);                  /* an arrival's save, written as the game goes on */
         in.dx = in.dy = 0;
         /* What the core asks for: the screen, the cursor, the grab. */
@@ -1511,6 +1514,7 @@ static void run(void)
         ns = t1 - t0;
         frames++;
         if (t1 - second >= 1000000000) fps = frames, frames = 0, second = t1;
+        flop_dev_after(fr.px);    /* what the tools draw over it */
 #endif
 
         show();

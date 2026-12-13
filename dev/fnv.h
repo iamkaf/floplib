@@ -1,5 +1,5 @@
-/* check/harness/fnv.h: the hash every check compares, freestanding, for a
-   harness (kit.h) and for a dev build's tools (check/replay/dev.c) alike:
+/* dev/fnv.h: the hash every check compares, freestanding, for a
+   harness (check/harness/kit.h) and for a dev build's tools (dev.c) alike:
    FNV-1a over v's low bytes, little-endian, from FLOP_FNV. A picture is
    its pixels as 4 bytes each, the sound its samples as 2. */
 

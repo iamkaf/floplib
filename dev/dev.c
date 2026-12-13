@@ -1,0 +1,115 @@
+/* dev/dev.c: the dev tools of a game that has none of its own: every
+   session a dev build plays is kept (keep.c), without anyone asking, and
+   Tab marks a moment of it with words for whoever reads them next
+   (mark.c). Link it, keep.c and mark.c into a shell built with FLOP_DEV:
+   linux/build --dev does.
+
+   A session goes to $FLOP_SESSIONS/<seconds since 1970>-<pid>/, else
+   $XDG_DATA_HOME/GAME_ID/sessions/..., else ~/.local/share/GAME_ID/sessions/...
+   (keep.c and mark.c say what it holds). The shell calls flop_dev_before
+   with the picture the last tick left, before the next: so a tick, its
+   input and its picture and state are kept as the next begins, and the
+   last one as the program ends, its picture shown. Its sound is not
+   given to the dev tools, and is kept as 0, not known
+   (check/replay/replay compares what is).
+
+   What mark.c draws over the picture (flop_dev_after) is taken off again
+   before the picture is hashed or kept: the session holds the game's
+   picture alone. While a mark takes its words the game is held, and those
+   frames are no ticks of the session. */
+
+#include <stdint.h>
+#include "../floplib.h"
+#include "fnv.h"
+
+#ifndef GAME_ID
+#define GAME_ID "floplib"
+#endif
+
+void flop_keep_begin(const char *dir);
+void flop_keep_tick(const struct flop_input *in, uint32_t picture, uint32_t sound, uint32_t state);
+void flop_keep_end(void);
+int  flop_mark_before(struct flop_input *in, const uint32_t *pixels);
+void flop_mark_after(uint32_t *pixels);
+
+static struct flop_input before_in;
+static int pending;                       /* before_in's tick has run and is not kept yet */
+static uint32_t clean[FLOP_W * FLOP_H];   /* the picture as the game drew it, under what mark.c drew */
+static int drawn;
+
+static char *put(char *p, char *end, const char *s)
+{
+    while (*s && p < end)
+        *p++ = *s++;
+    return p;
+}
+
+static char *put_number(char *p, char *end, uint64_t v)
+{
+    char d[24];
+    int n = 0;
+    do
+        d[n++] = (char)('0' + v % 10);
+    while ((v /= 10));
+    while (n && p < end)
+        *p++ = d[--n];
+    return p;
+}
+
+void flop_dev_begin(void)
+{
+    static char dir[1024];
+    char *p = dir, *end = dir + sizeof dir - 1;
+    const char *top = flop_dev_env("FLOP_SESSIONS"), *data = flop_dev_env("XDG_DATA_HOME"),
+               *home = flop_dev_env("HOME");
+
+    if (top && *top)
+        p = put(p, end, top);
+    else {
+        p = put(p, end, data && *data == '/' ? data : home ? home : ".");
+        p = put(p, end, data && *data == '/' ? "/" GAME_ID "/sessions" : "/.local/share/" GAME_ID "/sessions");
+    }
+    p = put(p, end, "/");
+    p = put_number(p, end, flop_dev_wall());
+    p = put(p, end, "-");
+    p = put_number(p, end, flop_dev_pid());
+    *p = 0;
+    flop_keep_begin(dir);
+}
+
+int flop_dev_ahead(void)
+{
+    return 0;
+}
+
+int flop_dev_before(struct flop_input *in, uint32_t *pixels, uint32_t ns, uint32_t fps)
+{
+    (void)ns, (void)fps;
+    if (drawn) {
+        __builtin_memcpy(pixels, clean, sizeof clean);
+        drawn = 0;
+    }
+    if (pending) {
+        flop_keep_tick(&before_in, flop_fnv_picture(pixels), 0, flop_hash());
+        pending = 0;
+    }
+    if (flop_mark_before(in, pixels))
+        return 1;                         /* held: no tick */
+    before_in = *in;
+    pending = 1;
+    return 0;
+}
+
+void flop_dev_after(uint32_t *pixels)
+{
+    __builtin_memcpy(clean, pixels, sizeof clean);
+    drawn = 1;
+    flop_mark_after(pixels);
+}
+
+void flop_dev_end(void)
+{
+    if (pending && drawn)                 /* the last tick, whose picture was shown */
+        flop_keep_tick(&before_in, flop_fnv_picture(clean), 0, flop_hash());
+    flop_keep_end();
+}

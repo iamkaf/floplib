@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""check/replay/replay: a kept session (check/replay/keep.c) played again,
-headless, by a game's harness (check/harness/harness.c), on the code as it
-is now: whether it plays as it was played.
+"""check/replay/replay: a kept session (dev/keep.c) played again, headless,
+by a game's harness (check/harness/harness.c), on the code as it is now:
+whether it plays as it was played; and the marks made in sessions
+(dev/mark.c).
 
     replay list [TOP]                               the sessions, newest first
+    replay marks [TOP]                              every mark, oldest first: its
+                                                    session, number, tick, when,
+                                                    words and picture
     replay check SESSION --harness H [-d DATA]      play it; say where it first
                                                     differs, and every run of
                                                     ticks that does; 1 if any
@@ -14,10 +18,11 @@ is now: whether it plays as it was played.
 SESSION is a session's directory, or any unique part of its name under
 TOP: $FLOP_SESSIONS, else ~/.local/share/GAME_ID/sessions (the game's
 manifest names GAME_ID). A hash kept as 0 is one not known (a dev build's
-sound, check/replay/dev.c), and is not compared. Standard library only."""
+sound, dev/dev.c), and is not compared. Standard library only."""
 
 import argparse
 import os
+import time
 import struct
 import subprocess
 import sys
@@ -52,6 +57,23 @@ def find(ref):
         sys.exit(f"replay: {'no' if not hits else len(hits)} session{'s' if len(hits) > 1 else ''} "
                  f"named {ref!r} under {where}")
     return os.path.join(where, hits[0])
+
+
+def marks(where):
+    """[(seconds, session, n, tick, words, picture)] of every mark under where, oldest first."""
+    found = []
+    for name in sessions(where):
+        try:
+            with open(os.path.join(where, name, "marks.txt"), encoding="cp1252", errors="replace") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            w = line.split(" ", 4)
+            if len(w) >= 4 and w[0] == "mark" and all(x.isdigit() for x in w[1:4]):
+                found.append((int(w[3]), name, int(w[1]), int(w[2]), w[4] if len(w) > 4 else "",
+                              os.path.join(where, name, f"mark-{w[1]}.png")))
+    return sorted(found)
 
 
 def kept(session):
@@ -122,8 +144,8 @@ def show(a):
 def main():
     ap = argparse.ArgumentParser(prog="replay", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="verb", required=True)
-    ls = sub.add_parser("list")
-    ls.add_argument("top", nargs="?")
+    for verb in ("list", "marks"):
+        sub.add_parser(verb).add_argument("top", nargs="?")
     for verb in ("check", "show"):
         p = sub.add_parser(verb)
         p.add_argument("session")
@@ -133,6 +155,11 @@ def main():
         p.add_argument("--harness", required=True)
         p.add_argument("-d", dest="data")
     a = ap.parse_args()
+    if a.verb == "marks":
+        for when, name, n, tick, words, picture in marks(a.top or top()):
+            print(f"{name} #{n} tick {tick} {time.strftime('%Y-%m-%d %H:%M', time.localtime(when))}  {words}")
+            print(f"    {picture}")
+        return 0
     if a.verb == "list":
         where = a.top or top()
         for n in sessions(where):

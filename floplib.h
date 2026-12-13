@@ -378,14 +378,19 @@ void *const *flop_core_image(const void *file, uint32_t size, uint32_t *n);
      flop_dev_before and flop_tick at once and unseen while flop_dev_ahead says
      1 (a session being re-entered);
    - flop_dev_before, before each tick and outside its timing: the input the
-     tick will get, the picture as the last tick left it, which the tools
-     may put back as the game alone drew it, how long the last flop_tick
-     took and how many pictures the last whole second showed;
+     tick will get, which the tools may change, the picture as the last
+     tick left it, which the tools may put back as the game alone drew it,
+     how long the last flop_tick took and how many pictures the last whole
+     second showed. 1 holds the game: no flop_tick this time, and silence;
+   - flop_dev_after, after each tick, or each time the game is held, before
+     the picture is shown: the tools may draw over it (and put it back in
+     flop_dev_before);
    - flop_dev_end, as the program ends.
    The shell's, for the tools: */
 void        flop_dev_begin(void);
 int         flop_dev_ahead(void);
-void        flop_dev_before(const struct flop_input *in, uint32_t *pixels, uint32_t ns, uint32_t fps);
+int         flop_dev_before(struct flop_input *in, uint32_t *pixels, uint32_t ns, uint32_t fps);
+void        flop_dev_after(uint32_t *pixels);
 void        flop_dev_end(void);
 const char *flop_dev_env(const char *name);        /* an environment variable, as UTF-8, or 0 */
 const char *flop_dev_exe(void);                    /* the executable's directory, '/' at its end, as UTF-8 */

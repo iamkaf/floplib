@@ -1,17 +1,19 @@
-/* check/replay/keep.c: a session kept as it is played, by its inputs, so it
-   can be played again, headless, on any tree (check/harness/harness.c -p)
-   and compared tick by tick (check/replay/replay).
+/* dev/keep.c: a session kept as it is played, by its inputs, so it can be
+   played again, headless, on any tree (check/harness/harness.c -p) and
+   compared tick by tick (check/replay/replay).
 
    Freestanding, as a core is: it writes through the dev build's shell
    (floplib.h's flop_dev_write), and a harness gives it the same (harness
-   -k DIR). A game's dev tools call it, or check/replay/dev.c does for a
-   game with none:
+   -k DIR). A game's dev tools call it, or dev.c does for a game with
+   none:
 
        flop_keep_begin(dir)   a new session in dir (made as needed)
        flop_keep_tick(in, picture, sound, state)
                               each tick: the input it was given, and the
-                              hashes after it (kit.h's; 0 for one not known)
+                              hashes after it (fnv.h's; 0 for one not known)
        flop_keep_end()        as the program ends
+       flop_keep_dir()        the session's directory, or 0 when none is kept
+       flop_keep_ticks()      the ticks kept so far
 
    dir/session.txt, text:
 
@@ -27,7 +29,7 @@
    its last whole second. */
 
 #include <stdint.h>
-#include "../../floplib.h"
+#include "../floplib.h"
 
 #ifndef GAME_ID
 #define GAME_ID "floplib"
@@ -98,10 +100,9 @@ void flop_keep_begin(const char *dir)
     ticks = ntext = nhashes = 0;
     for (i = 0; i < sizeof last; i++)
         ((unsigned char *)&last)[i] = 0xff;      /* so tick 0 always has its line */
-    flop_dev_write(path("session.txt"), "", 0, 0);
-    flop_dev_write(path("hashes.bin"), "", 0, 0);
+    /* Kept only where it can be written: else flop_keep_dir says none. */
+    keeping = !flop_dev_write(path("session.txt"), "", 0, 0) && !flop_dev_write(path("hashes.bin"), "", 0, 0);
     put("flop-session 1\ngame " GAME_ID "\n");
-    keeping = 1;
 }
 
 void flop_keep_tick(const struct flop_input *in, uint32_t picture, uint32_t sound, uint32_t state)
@@ -128,6 +129,16 @@ void flop_keep_tick(const struct flop_input *in, uint32_t picture, uint32_t soun
         hashes[nhashes++] = (unsigned char)(h[i / 4] >> (8 * (i % 4)));
     if (++ticks % KEEP_EVERY == 0)
         flush();
+}
+
+const char *flop_keep_dir(void)
+{
+    return keeping ? where : 0;
+}
+
+uint32_t flop_keep_ticks(void)
+{
+    return ticks;
 }
 
 void flop_keep_end(void)

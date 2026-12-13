@@ -72,6 +72,8 @@ jobs:
         run: tests/sfx
       - run: example/build
       - run: example/check/check
+      - name: A mark in a dev build
+        run: tests/marks
       # The DualSense reports held to ds5-native's Rust crate, at the commit
       # ds5/ds5.sha256 pins, which the check fetches.
       - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1

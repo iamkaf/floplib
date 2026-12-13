@@ -14,7 +14,7 @@
                printed when flop_load refuses it
    -n ticks    how many ticks to run (60; with -p, the session's own)
    -s script   the input, a change a line (below); none: no input
-   -p session  the input of a kept session (check/replay/keep.c's
+   -p session  the input of a kept session (dev/keep.c's
                session.txt), each tick as it was played
    -f list     ticks whose picture to write, as <dir>/frame-NNNNN.png
    -o dir      where they go (.)
@@ -24,7 +24,7 @@
                line a tick, "<tick> <instructions> <nanoseconds>", each the
                least over the runs; instructions are user space's, from
                perf_event_open, "-" where there is no counter
-   -k dir      keep this run as a session in dir (check/replay/keep.c, when
+   -k dir      keep this run as a session in dir (dev/keep.c, when
                it is linked in), as a dev build keeps what a player plays
 
    The script: one change a line, '#' a comment, in tick order.
@@ -190,7 +190,7 @@ static struct line *read_script(const char *path, size_t *count)
     return lines;
 }
 
-/* A kept session's frames (check/replay/keep.c's format): a line each
+/* A kept session's frames (dev/keep.c's format): a line each
    "<tick> <456 hex digits>" of the input from that tick on. Unlike a
    script's type=, typed text holds too: identical ticks share a line. */
 static struct line *read_session(const char *path, size_t *count, uint32_t *ticks)
@@ -323,7 +323,7 @@ void flop_dev_reload(void)
     }
 }
 
-/* A session keeper, when one is linked in (check/replay/keep.c): weak, so
+/* A session keeper, when one is linked in (dev/keep.c): weak, so
    a harness without one runs as it is. */
 void flop_keep_begin(const char *dir) __attribute__((weak));
 void flop_keep_tick(const struct flop_input *in, uint32_t picture, uint32_t sound, uint32_t state)
@@ -431,7 +431,7 @@ int main(int argc, char **argv)
         return 0;
     }
     if (keep && !flop_keep_begin)
-        die("-k needs a session keeper linked in (check/replay/keep.c)", 0);
+        die("-k needs a session keeper linked in (dev/keep.c)", 0);
     if (wav) {
         if (!(w = fopen(wav, "wb")))
             die("cannot write", wav);

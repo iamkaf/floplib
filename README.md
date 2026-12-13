@@ -142,12 +142,13 @@ A Python packer, `pack/pack`, is the reference, for makers written as Python mod
 | `tools/loud/` | The sound standard (`standard.txt`): a class for each kind of sound, its loudness and its ceilings on peak and harshness, and the meter that holds a sound to it by BS.1770 (`loud.h` for a game's harness, `loud.c` on a WAV). It builds with one `cc` line. |
 | `tools/glb/` | `glb.c`, which converts glTF binaries (`.glb`) to floplib's model format (`FORMAT.md`). It builds with one `cc` line. |
 | `pack/` | The packer, in C (`pack.c`, which `flop-pack` builds and runs): the data file, the core's section and the shells' executables (`exe.c`), with a Python version of each used as a byte-for-byte reference. `tunes.c` makes a game's music (TUNE) from a text of instruments and pieces, `words.c` its cast and lines (WORD), with Yapper's phrase compiler, and `sounds.c` its recordings (SNDS) from WAVs; `tunes.py`, `words.py` and `sounds.py` are their references, and the Python packer runs the C ones when the C packer packs. |
+| `dev/` | The dev build, which never ships: a shell with the core linked in that keeps every session it plays by its inputs (`keep.c`), and Tab to mark a moment with words for whoever reads them next, kept with the picture (`mark.c`). `build` makes it from a game's core objects; `check/replay/replay marks` lists the marks, and `replay show` plays a session again to a mark's tick. |
 | `check/` | The test runner, its result cache, the headless harness and session replay. |
 | `heddle/` | [Heddle](https://github.com/iamkaf/heddle), the code filter and LZMA codec that compress the executables and the core. It is pinned in `heddle/heddle.sha256`, and `heddle/pin` updates it. |
 | `ds5/` | [ds5-native](https://github.com/iamkaf/ds5-native)'s DualSense protocol in freestanding C. It is pinned in `ds5/ds5.sha256`, and `ds5/pin` updates it. |
 | `yapper/` | [Yapper](https://github.com/tyrannyme/yapper), a tiny speech synthesizer in freestanding C, for a game whose people talk: `yapper.c` (drop, its smallest size, about 9 KB) goes in the core, or the files of `puddle/` (its next size, about 64 KB, a clearer voice that reads English properly, with the same calls), and its phrase compiler (`cli.c`, `compile.c`, `pitch.c`) runs in the game's build to say known lines better. It speaks at 44.1 kHz, so a game at another rate resamples it. It is pinned in `yapper/yapper.sha256`, and `yapper/pin` updates it. |
 | `example/` | The example game and its checks. |
-| `tests/` | Tests for the models, the packer, the renderer and the sound. Run `python3 tests/test.py`, `python3 tests/pack.py` and `python3 tests/makers.py`. |
+| `tests/` | Tests for the models, the packer, the renderer, the sound and the marks. Run `python3 tests/test.py`, `python3 tests/pack.py` and `python3 tests/makers.py`. |
 
 ## Contributing and security
 

@@ -3,7 +3,7 @@
 # harness (check/harness/harness.c) of a core, linked into OUT: the core's
 # sources or objects compiled for this machine, with the game's manifest
 # included first. --keep links the session keeper in
-# (check/replay/keep.c), for harness -k. CC is gcc unless --cc names
+# (dev/keep.c), for harness -k. CC is gcc unless --cc names
 # another (clang, to hold the core to both compilers). A core's own
 # memset and the like (base/rt.c) may be among them: the C library's give
 # way to them.
@@ -13,7 +13,7 @@ cc=gcc keep=
 while [ $# -gt 0 ]; do
     case $1 in
         --cc) cc=$2; shift 2 ;;
-        --keep) keep="$here/../replay/keep.c"; shift ;;
+        --keep) keep="$here/../../dev/keep.c"; shift ;;
         *) break ;;
     esac
 done

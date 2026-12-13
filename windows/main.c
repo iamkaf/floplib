@@ -1135,9 +1135,10 @@ void start(void)
         wheel -= in.wheel * 120;
         pad_poll(&in);
 #ifdef FLOP_DEV
-        flop_dev_before(&in, pixels, ns, fps);       /* before the clock starts */
+        int hold = flop_dev_before(&in, pixels, ns, fps);   /* before the clock starts */
         QueryPerformanceCounter(&d0);
-        int done = flop_tick(&in, pixels, out);
+        int done = hold ? 0 : flop_tick(&in, pixels, out);
+        if (hold) __builtin_memset(out, 0, TICK * sizeof *out);   /* held by the tools: silence */
         QueryPerformanceCounter(&d1);
         ns = (uint32_t)((d1 - d0) * 1000000000 / freq);
         frames++;
@@ -1182,6 +1183,9 @@ void start(void)
             if (inside)
                 SetCursor(arrow);
         }
+#ifdef FLOP_DEV
+        flop_dev_after(pixels);                     /* what the tools draw over it */
+#endif
         show();
         tick++;
     }

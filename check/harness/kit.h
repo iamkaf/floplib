@@ -3,7 +3,7 @@
    instructions a tick ran, and a file's bytes. A harness never ships, so
    it uses the C library freely; include this once, in its one file.
 
-   flop_fnv(h, v, bytes)             FNV-1a (fnv.h): start from FLOP_FNV; a
+   flop_fnv(h, v, bytes)             FNV-1a (dev/fnv.h): start from FLOP_FNV; a
                                      picture is its pixels as 4 bytes each
                                      (flop_fnv_picture), the sound its samples
                                      as 2 (flop_fnv_sound), where floplib.h is
@@ -34,7 +34,7 @@
 #include <unistd.h>
 #endif
 
-#include "fnv.h"
+#include "../../dev/fnv.h"
 
 static uint32_t flop_crc(uint32_t c, const unsigned char *p, size_t n)
 {

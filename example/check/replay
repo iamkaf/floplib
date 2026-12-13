@@ -1,5 +1,5 @@
 #!/bin/sh
-# example/check/replay: a session kept as it is played (check/replay/keep.c,
+# example/check/replay: a session kept as it is played (dev/keep.c,
 # harness -k) plays again as it was (harness -p), and check/replay/replay
 # says so; a session whose kept hashes are not what the code plays now is
 # told, at its first tick that differs.

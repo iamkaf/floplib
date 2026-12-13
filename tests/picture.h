@@ -2,7 +2,7 @@
    the frame, without finishing it: keep their depth, word and texel. */
 #include <stdio.h>
 #include "render/frame.h"
-#include "check/harness/fnv.h"
+#include "dev/fnv.h"
 
 static uint32_t picture(const uint32_t *pixels)
 {

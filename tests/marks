@@ -1,0 +1,30 @@
+#!/bin/sh
+# tests/marks: a mark made in a dev build (tests/marks.c on dev/mark.c,
+# dev.c and keep.c, with the example's core), built by gcc and by clang:
+# what it holds and draws, its line in marks.txt, its picture the game's
+# own (tests/marks.py), and the session, of the ticks alone, played again
+# as it was played (check/replay/replay, on the example's harness). The
+# dev build of the example links too (dev/build). Run from the repository's
+# root after example/build and example/check/check; into build/marks/.
+set -eu
+out=build/marks
+rm -rf "$out"
+mkdir -p "$out"
+for cc in gcc clang; do
+    $cc -O2 -Wall -Wextra -Werror -DFLOP_DEV -include example/manifest.h -I . -o "$out/marks-$cc" \
+        tests/marks.c dev/dev.c dev/keep.c dev/mark.c example/core.c base/data.c heddle/unpack.c
+    FLOP_SESSIONS="$out/sessions-$cc" "$out/marks-$cc" "$out/clean-$cc.rgb" build/example/EXAMPLE.DAT > "$out/run-$cc.txt" ||
+        { cat "$out/run-$cc.txt"; exit 1; }
+    s=$(ls -d "$out/sessions-$cc"/*)
+    python3 tests/marks.py "$s" "$out/clean-$cc.rgb" "$(cut -d' ' -f1 "$out/run-$cc.txt")"
+    check/replay/replay check "$s" --harness build/example/check/harness-gcc -d build/example/EXAMPLE.DAT > "$out/replay-$cc.txt" ||
+        { echo "FAIL tests/marks: $(cat "$out/replay-$cc.txt")"; exit 1; }
+done
+mkdir -p "$out/core"
+for f in example/core base/rt base/data; do
+    gcc -std=c11 -Os -ffreestanding -nostdlib -fno-stack-protector -fno-pic -Wall -Wextra -Werror \
+        -include example/manifest.h -c "$f.c" -o "$out/core/${f##*/}.o"
+done
+(cd example && ../dev/build "../$out/core" manifest.h "../$out/dev" > /dev/null)
+[ -x "$out/dev/EXAMPLE.COM" ] && [ -L "$out/dev/EXAMPLE.DAT" ] || { echo "FAIL tests/marks: dev/build made no dev build"; exit 1; }
+echo "ok   a mark holds the game, takes its words, keeps them with the game's picture, and its session replays as played"
