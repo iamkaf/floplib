@@ -65,6 +65,7 @@ int md_colour_light;
 #if RD_TINT
 uint32_t md_fill;
 static uint8_t bounce[MD_VERTS][3];
+static uint8_t mocc[MD_VERTS];         /* MD_BOUNCE: its colour's alpha, the occlusion, 255 none */
 #endif
 int md_level = 256;
 static int posed_held;                 /* wp holds the pose kept (pose_kept(), below) */
@@ -704,14 +705,15 @@ static int bake(struct md_model *o)
             for (j = 0; j < 3; j++)
                 mn[nv][j] = (int8_t)(len ? (i64)q[j] * 127 / len : 0);
             muv[nv][0] = v.t[0], muv[nv][1] = v.t[1];
+            /* kept whatever md_colour_light is now: it is read at each draw */
+            {
+                int has = (mesh.has & FLM_HAS_COLOURS) != 0;
 #if RD_TINT
-            if (md_colour_light == MD_BOUNCE && (mesh.has & FLM_HAS_COLOURS)) {
-                mlit[nv] = v.c[3];
-                for (int c = 0; c < 3; c++) bounce[nv][c] = v.c[c];
-            } else
+                mocc[nv] = has ? v.c[3] : 255;
+                for (int c = 0; c < 3; c++) bounce[nv][c] = has ? v.c[c] : 0;
 #endif
-            mlit[nv] = (uint8_t)(md_colour_light && (mesh.has & FLM_HAS_COLOURS)
-                                 ? (v.c[0] * 77 + v.c[1] * 150 + v.c[2] * 29 + 128) >> 8 : 255);
+                mlit[nv] = (uint8_t)(has ? (v.c[0] * 77 + v.c[1] * 150 + v.c[2] * 29 + 128) >> 8 : 255);
+            }
 #if MD_POSED
             vnode[nv] = nj ? SKINNED : (uint16_t)i;
             if (nj) {                  /* where its mesh has it, for md_draw_posed */
@@ -1000,12 +1002,12 @@ static void lit_after(struct dv *d, const struct tri *q, const i64 *n, i64 seen,
    share a shadow takes of the face scaled by their mean, so that a shadow leaves what the sky gave it */
 static int colour_light(struct dv *d, const struct tri *q, int v0, int32_t share, struct shade *h)
 {
-    int32_t sum = 0;
+    int32_t sum = 0, dark;
 
 #if RD_TINT
     if (h->colour == MD_BOUNCE && !(q->glow && h->glow >= 0)) {
         for (int j = 0; j < 3; j++) {
-            int v = v0 + q->v[j], k = mlit[v];
+            int v = v0 + q->v[j], k = mocc[v];
             const uint8_t *rgb = bounce[v];
             int g = rgb[1] + (int)(h->fill >> 8 & 255);
             d[j].l = d[j].l * k / 255 + g;
@@ -1024,9 +1026,21 @@ static int colour_light(struct dv *d, const struct tri *q, int v0, int32_t share
     h->s = -1;
     if (q->glow && h->glow >= 0)
         return 0;
+    dark = fr_img_dark_now();
     for (int j = 0; j < 3; j++) {
-        int32_t k = mlit[v0 + q->v[j]];
-        d[j].l = d[j].l * k / 255, sum += k;
+        int32_t g = mlit[v0 + q->v[j]], l = d[j].l < 0 ? 0 : d[j].l > 255 ? 255 : d[j].l;
+        sum += g;
+        if (g == 255)
+            continue;
+        if (dark >= 256)
+            l = l * g / 255;
+        else {
+            /* the share of its texel the level shows (frame.h: fr_img_dark / 256 at 0, all at 255), times
+               the grey, and back to a level: a sunlit face darkened as much as one in shade, to fr_img_dark */
+            int32_t k = (dark + ((256 - dark) * l + 127) / 255) * g / 255 - dark;
+            l = k <= 0 ? 0 : (k * 255 + (256 - dark) / 2) / (256 - dark);
+        }
+        d[j].l = l;
     }
     if (h->on)
         h->s = share * sum / (3 * 255);

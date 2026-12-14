@@ -137,11 +137,15 @@
 
    Light baked in: a game whose models carry a light worked out before
    (an occlusion baked into their vertices' colours, darker in corners
-   and crevices and under what overhangs) sets md_colour_light before
-   md_load. Then each vertex's colour, its grey, scales the light at that
-   corner (white leaves it, black takes it all), blended across the face
-   as the light is, and the share a shadow takes of the face is scaled by
-   its corners' mean, so that a shadow leaves what the sky gave. A mesh
+   and crevices and under what overhangs) sets md_colour_light, at any
+   time: md_load keeps every mesh's colours, and each draw reads it. Then
+   each vertex's colour, its grey, scales how much of its texel the light
+   at that corner shows (frame.h: fr_img_dark / 256 of it at level 0, all
+   of it at 255), blended across the face as the light is: white leaves
+   it, half grey halves it, a sunlit face as much as one in shade, but
+   none darker than a face in no light at all (fr_img_dark; 0 lets black
+   take it all). The share a shadow takes of the face is scaled by its
+   corners' mean, so that a shadow leaves what the sky gave. A mesh
    without colours, a face that gives light (drawn on its ramp) and lit
    after (md_normals) are as before.
 
@@ -240,14 +244,15 @@ extern int md_near_first;              /* 1: a model drawn first in its frame is
 extern int md_normals;                 /* 1: the game lights the picture after it is drawn (below) */
 #if RD_TINT
 /* MD_BOUNCE in md_colour_light reads vertex alpha as the occlusion
-   multiplier instead, and RGB as extra light levels. md_fill supplies
+   instead, a multiplier of the light's level (not of how much of the
+   texel it shows), and RGB as extra light levels. md_fill supplies
    extra levels at draw time (a light probe, 0xRRGGBB), including for
    models without colours. Neither adds to the share a shadow takes.
    Glowing faces and md_normals ignore both. */
 #define MD_BOUNCE 2
 extern uint32_t md_fill;
 #endif
-extern int md_colour_light;            /* 1: each vertex's colour scales its light (above): read at md_load */
+extern int md_colour_light;            /* 1: each vertex's colour scales its light (above): read at each draw */
 extern int md_level;                   /* each vertex's light times md_level / 256 at each draw (above); 256 at first */
 #define MD_SHARE 253                   /* md_normals: a face's share of the sun, all a shadow may take */
 void md_mipmap(int levels);            /* each image's mips, up to levels, from its colours now (after md_light) */

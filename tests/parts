@@ -1,7 +1,7 @@
 #!/bin/sh
 # tests/parts: a kit's parts drawn many times over (render/model.h's sets of
-# colours, md_attach, the seams between parts, models out of sight, and a
-# long face's haze), by tests/parts.c, built
+# colours, md_attach, the seams between parts, models out of sight, a long
+# face's haze, and a light baked in), by tests/parts.c, built
 # by gcc and by clang, each run, and their hashes of the pictures held
 # alike; once as a picture of 640 x 360 and once sized, through the bands
 # (render/frame.h), at 640 x 360, 1280 x 720 and 1920 x 1080. The stands it

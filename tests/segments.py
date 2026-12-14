@@ -12,7 +12,8 @@ origin (y up), its tiers' materials "Seat A", "Seat B" and "Seat A":
   its own plane, so that it runs on behind its neighbour's.
 - strip.glb: a flat square a metre across, facing up, its middle at the
   origin, in three bands across: a floor that tests/parts.c stretches
-  into a strip hundreds of metres long.
+  into a strip hundreds of metres long. Its vertices' colours (COLOR_0)
+  are greys, a light baked in: 1, 0.75 and 0.5, a band each.
 
 Python's own; nothing but the test reads them."""
 
@@ -25,9 +26,10 @@ import sys
 TIERS = 3
 
 
-def glb(path, corners, cols):
-    """corners[t][k]: tier edge t (0 .. TIERS), column edge k (0 .. cols), (x, y, z)."""
-    pos, nrm, idx = [], [], []
+def glb(path, corners, cols, greys=None):
+    """corners[t][k]: tier edge t (0 .. TIERS), column edge k (0 .. cols), (x, y, z); greys[t], each
+    tier's vertices' colour, or none."""
+    pos, nrm, idx, col = [], [], [], []
     for t in range(TIERS):
         for c in range(cols):
             a, b = corners[t][c], corners[t][c + 1]
@@ -42,6 +44,7 @@ def glb(path, corners, cols):
             base = len(pos)
             pos += [a, b, d, e]
             nrm += [n] * 4
+            col += [greys[t] if greys else 1.0] * 4
             idx.append((t % 2, [base, base + 1, base + 2, base + 1, base + 3, base + 2]))
     prims, ib = [], b""
     vb = b"".join(struct.pack("<3f", *p) for p in pos) + b"".join(struct.pack("<3f", *n) for n in nrm)
@@ -54,12 +57,18 @@ def glb(path, corners, cols):
          "min": [min(p[i] for p in pos) for i in range(3)], "max": [max(p[i] for p in pos) for i in range(3)]},
         {"bufferView": 1, "componentType": 5126, "count": len(pos), "type": "VEC3"},
     ]
+    attributes = {"POSITION": 0, "NORMAL": 1}
+    if greys:
+        views.append({"buffer": 0, "byteOffset": len(vb), "byteLength": 12 * len(pos)})
+        accessors.append({"bufferView": 2, "componentType": 5126, "count": len(pos), "type": "VEC3"})
+        attributes["COLOR_0"] = 2
+        vb += b"".join(struct.pack("<3f", g, g, g) for g in col)
     for m in (0, 1):
         ids = [i for mat, q in idx if mat == m for i in q]
         views.append({"buffer": 0, "byteOffset": len(vb) + len(ib), "byteLength": 2 * len(ids)})
         accessors.append({"bufferView": len(views) - 1, "componentType": 5123, "count": len(ids), "type": "SCALAR"})
         ib += struct.pack("<%dH" % len(ids), *ids)
-        prims.append({"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": len(accessors) - 1, "material": m})
+        prims.append({"attributes": attributes, "indices": len(accessors) - 1, "material": m})
     data = vb + ib
     data += b"\0" * (-len(data) % 4)
     doc = {
@@ -111,7 +120,7 @@ def slice_(more):
 
 
 def strip():
-    return [[(-0.5, 0, 0.5 - t / TIERS), (0.5, 0, 0.5 - t / TIERS)] for t in range(TIERS + 1)], 1
+    return [[(-0.5, 0, 0.5 - t / TIERS), (0.5, 0, 0.5 - t / TIERS)] for t in range(TIERS + 1)], 1, [1.0, 0.75, 0.5]
 
 
 if __name__ == "__main__":

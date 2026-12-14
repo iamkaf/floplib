@@ -175,6 +175,7 @@ extern uint32_t fr_ic[FR_MAX_W * FR_MAX_H];
 extern int32_t fr_iz[FR_MAX_W * FR_MAX_H];
 extern int fr_iy0, fr_iy1;
 void fr_img_dark(int dark);
+int fr_img_dark_now(void);              /* what it was set to */
 
 /* Every depth nearer than z made z (fr_z's measure): what is drawn next
    lies over everything nearer than that (a gun in hand, over the wall

@@ -112,6 +112,11 @@ void fr_img_dark(int dark)
     fr_lit_same = img_k[255] == 256;      /* always, as the sum gives it; and tint_k[255][0] is it */
 }
 
+int fr_img_dark_now(void)
+{
+    return (int)img_dark;
+}
+
 /* Colours of its own (fr_own_ramp): each ramp's, its haze as the flat
    finish pales it, which ramps have them; and the pixels drawn in them,
    each its depth when drawn (0 not one), in a box. */

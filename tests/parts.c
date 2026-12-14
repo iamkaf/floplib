@@ -37,6 +37,9 @@
    edges, is hazed as the same floor in pieces 20 m wide, near enough,
    and not as its far ends.
 
+   Light baked in: a floor's vertices' greys (md_colour_light, set after
+   md_load) scale each pixel of it by that grey.
+
    It prints the pictures' hash, which the test built by gcc and by clang
    must print alike. Built sized (render/frame.h's bands), the same
    checks hold through the bands, and with --time W H it times a frame of
@@ -585,6 +588,55 @@ static void long_faces(void)
         fail("a long face not drawn as it is in pieces");
 }
 
+/* ---------------------------------------------------------------- light baked in */
+
+/* The strip's bands, greys 1, 0.75 and 0.5 in their vertices' colours
+   (glTF's, linear: 255, 225 and 188 as glb keeps them, sRGB), near and
+   in the sun: drawn with md_colour_light, set after md_load, every pixel
+   of the floor is the one drawn without it times its band's grey, within
+   the rounding of a level and a pixel. */
+static void baked(void)
+{
+    static uint32_t plain[FR_MAX_W * FR_MAX_H];
+    static const int32_t greys[3] = { 255, 225, 188 };   /* the sRGB bytes glb makes of them (FORMAT.md) */
+    int32_t b[3][3] = { { 16384 * 4, 0, 0 }, { 0, 16384, 0 }, { 0, 0, 16384 * 4 } };
+    int n[3] = { 0, 0, 0 }, odd = 0, floor = 0;
+    struct view vw;
+
+    reload();
+    vw_set(&vw, 0, 3 * FX_M, 0, 0, -0x1c00);
+    for (int pass = 0; pass < 2; pass++) {
+        md_colour_light = pass;
+        begin();
+        md_draw(strip, &vw, 0, 0, 6 * FX_M, (const int32_t (*)[3])b, 16, 0);
+        shot(pass ? px : plain);
+    }
+    md_colour_light = 0;
+    for (int k = 0; k < W * H; k++) {
+        int best = -1;
+        if (!fr_z[k] || (plain[k] >> 8 & 255) < 64)
+            continue;
+        floor++;
+        for (int g = 0; g < 3 && best < 0; g++) {
+            int ok = 1;
+            for (int sh = 0; sh < 24; sh += 8) {
+                int a = (int)(plain[k] >> sh & 255), c = (int)(px[k] >> sh & 255);
+                ok &= abs(a * greys[g] / 255 - c) <= 2;
+            }
+            if (ok)
+                best = g;
+        }
+        if (best < 0)
+            odd++;
+        else
+            n[best]++;
+    }
+    printf("baked: %d pixels of floor, %d, %d and %d as their bands' greys 255, 225 and 188 scale them, %d otherwise\n",
+           floor, n[0], n[1], n[2], odd);
+    if (!n[0] || !n[1] || !n[2] || odd > floor / 100)
+        fail("a light baked in not scaling what the light shows");
+}
+
 /* ---------------------------------------------------------------- the cost */
 
 /* a frame of 22 posed figures (the car, posed) and 200 placements (the
@@ -711,9 +763,10 @@ int main(int argc, char **argv)
         seams();
         out_of_sight();
         long_faces();
+        baked();
     }
     attach();
-    fails += changed(RD_BANDS ? 0x6b09b9a4u : 0x18a55dc3u);
+    fails += changed(RD_BANDS ? 0x592870acu : 0x00245125u);
     if (fails)
         printf("parts: %d failed, hash %08x\n", fails, pictures);
     else

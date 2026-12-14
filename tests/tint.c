@@ -37,7 +37,7 @@ static void check_light(void)
     sh_on = 1;
     for (int i = 0; i < 3; i++) {
         d[i].l = 150;
-        mlit[i] = (uint8_t)(85 * (i + 1));
+        mocc[i] = (uint8_t)(85 * (i + 1));
         bounce[i][0] = (uint8_t)(8 * i);
     }
     struct shade h;
