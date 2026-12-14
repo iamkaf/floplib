@@ -901,24 +901,30 @@ static inline uint32_t contour(uint32_t c00, uint32_t c10, uint32_t c01, uint32_
         t = (((flip ? 256 - t : t) - 128) * k >> 8) + 128;
         return lerp2(flip ? c11 : c00, flip ? c00 : c11, (uint32_t)(t < 0 ? 0 : t));
     }
-    uint32_t c[4] = { c00, c10, c01, c11 }, w[4], at[4];
-    w[0] = (256 - fx) * (256 - fy), w[1] = fx * (256 - fy), w[2] = (256 - fx) * fy, w[3] = fx * fy;
-    for (int i = 0; i < 4; i++) {
-        at[i] = 0;
-        for (int j = 0; j < 4; j++)
-            at[i] += c[j] == c[i] ? w[j] : 0;
-    }
-    int a = 0, b = -1;
-    for (int i = 1; i < 4; i++)
-        a = at[i] > at[a] ? i : a;
-    for (int i = 0; i < 4; i++)
-        if (c[i] != c[a] && (b < 0 || at[i] > at[b]))
-            b = i;
-    if (b < 0)
-        return c[a];
-    i64 t = ((i64)at[b] << 8) / (at[a] + at[b]);   /* towards b, of 256: at most half */
+    /* Each corner's weight, and each colour's: the weights of its corners,
+       from which corners are alike, with masks rather than branches. */
+    uint32_t w0 = (256 - fx) * (256 - fy), w1 = fx * (256 - fy), w2 = (256 - fx) * fy, w3 = fx * fy;
+    uint32_t e01 = -(uint32_t)(c00 == c10), e02 = -(uint32_t)(c00 == c01), e03 = -(uint32_t)(c00 == c11);
+    uint32_t e12 = -(uint32_t)(c10 == c01), e13 = -(uint32_t)(c10 == c11), e23 = -(uint32_t)(c01 == c11);
+    uint32_t a0 = w0 + (e01 & w1) + (e02 & w2) + (e03 & w3), a1 = w1 + (e01 & w0) + (e12 & w2) + (e13 & w3);
+    uint32_t a2 = w2 + (e02 & w0) + (e12 & w1) + (e23 & w3), a3 = w3 + (e03 & w0) + (e13 & w1) + (e23 & w2);
+    /* the heaviest colour, the first corner of equals; then the heaviest of another */
+    uint32_t ca = c00, wa = a0, cb = 0, wb = 0;
+    int other = 0;
+    if (a1 > wa) ca = c10, wa = a1;
+    if (a2 > wa) ca = c01, wa = a2;
+    if (a3 > wa) ca = c11, wa = a3;
+    if (c00 != ca) cb = c00, wb = a0, other = 1;
+    if (c10 != ca && (!other || a1 > wb)) cb = c10, wb = a1, other = 1;
+    if (c01 != ca && (!other || a2 > wb)) cb = c01, wb = a2, other = 1;
+    if (c11 != ca && (!other || a3 > wb)) cb = c11, wb = a3, other = 1;
+    if (!other)
+        return ca;
+    /* towards b, of 256: at most half; of two colours alone the weights
+       sum to all 65536, and the divide is a shift (both under 2^17: 32 bits) */
+    i64 t = wa + wb == 65536 ? wb >> 8 : (i64)((wb << 8) / (wa + wb));
     t = ((t - 128) * k >> 8) + 128;
-    return lerp2(c[a], c[b], (uint32_t)(t < 0 ? 0 : t));
+    return lerp2(ca, cb, (uint32_t)(t < 0 ? 0 : t));
 }
 
 /* One level's measures, worked out once a span: where its texels are
