@@ -299,7 +299,7 @@ static void futex(u32 *a, i64 op, u32 v)   /* FUTEX_WAIT_PRIVATE 128, FUTEX_WAKE
     __asm__ volatile("syscall" : "+a"(n) : "D"(a), "S"(op), "d"(v), "r"(r10) : "rcx", "r11", "memory");
 }
 
-static u64 last_at, last_done, last_took;   /* when the last stage began and its last band was done; how long it took */
+static u64 last_done;             /* when the last stage's last band was done */
 static u32 stage_w;               /* the stage begun: wake's count */
 
 static void bands_take(u32 stage)
@@ -385,6 +385,8 @@ static void stages(u32 *px, u32 h, u32 n)
 }
 
 #ifndef FLOP_DEV
+static u64 last_at, last_took;     /* when the last stage began, and how long it took */
+
 /* Its last stage: begun, so that this thread may tick the next meanwhile
    (floplib.h), and ended; or both at once. */
 static void last_begin(u32 *px)

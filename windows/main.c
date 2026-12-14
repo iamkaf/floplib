@@ -756,7 +756,7 @@ static void layout(void)
 static uint32_t nbands, band_stage, workers, ticket, wake, finished;
 static HANDLE   go, last;
 
-static int64_t last_at, last_done, last_took;   /* when the last stage began and its last band was done; how long it took */
+static int64_t last_done;                       /* when the last stage's last band was done */
 static uint32_t stage_w;                        /* the stage begun: wake's count */
 
 static void bands_take(uint32_t stage)
@@ -831,6 +831,8 @@ static void stages(uint32_t n)
 }
 
 #ifndef FLOP_DEV
+static int64_t last_at, last_took;              /* when the last stage began, and how long it took */
+
 /* Its last stage: begun, so that this thread may tick the next meanwhile
    (floplib.h), and ended; or both at once. */
 static void last_begin(void)
