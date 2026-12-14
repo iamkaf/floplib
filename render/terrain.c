@@ -111,8 +111,8 @@ static struct dv cor[N][N];            /* this frame's corners, as the eye sees 
 static int16_t pf[N][N];               /* and how far inside a path's edge each is: < 0 on it */
 static uint8_t out[N][N];              /* the sides of the view each is beyond */
 static int32_t px[N][N], py[N][N];     /* where each lands on the picture, Q4 pixels, if ahead */
-static int16_t top[FR_W];              /* each column is ground from this row down */
-static int16_t top8[FR_W / 8];         /* the lowest of each 8 columns' */
+static int16_t top[FR_MAX_W];          /* each column is ground from this row down */
+static int16_t top8[FR_MAX_W / 8];     /* the lowest of each 8 columns' */
 
 void terrain_forget(void)
 {

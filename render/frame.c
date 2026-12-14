@@ -85,7 +85,7 @@ int32_t fr_iz[FR_MAX_W * FR_MAX_H];
 #if RD_BANDS
 int fr_iy0, fr_iy1;
 #else
-int fr_iy0 = FR_H, fr_iy1;
+int fr_iy0 = FR_MAX_H, fr_iy1;
 #endif
 static uint32_t img_dark = 96;
 static uint16_t img_k[256];            /* each level's share of the texel, of 256 */
@@ -118,8 +118,8 @@ void fr_img_dark(int dark)
 static uint32_t ocol[FR_RAMPS][8], ospan[FR_RAMPS], ohcol[4][FR_RAMPS][8];
 static uint32_t owned, hazergb, hazemax;
 #if !RD_BANDS
-static int32_t ownz[FR_W * FR_H];
-static uint8_t ownr[FR_W * FR_H];      /* a figure's colours (fr_fig_ramp), 0 none */
+static int32_t ownz[FR_MAX_W * FR_MAX_H];
+static uint8_t ownr[FR_MAX_W * FR_MAX_H];      /* a figure's colours (fr_fig_ramp), 0 none */
 #endif
 static uint32_t fcol[FR_FIGS][4], fhcol[4][FR_FIGS][4];   /* a figure's colours, and paled by the haze */
 /* The boxes drawn so this frame, each a figure's: the finish looks in
@@ -210,7 +210,7 @@ void fr_own_ramp(int r, const uint32_t *rgb, int n)
 #define TW    ((FR_W + TILE - 1) / TILE)
 #define TH    ((FR_H + TILE - 1) / TILE)
 #define TILES 4096
-static uint32_t lazy, boxno, taken[TW * TH];
+static uint32_t lazy, boxno, taken[(FR_MAX_W + TILE - 1) / TILE * ((FR_MAX_H + TILE - 1) / TILE)];
 static int16_t trect[TILES][4];
 static int ntrect, tfirst;
 
@@ -829,6 +829,21 @@ void fr_finish(uint32_t *pixels)
     nobox = 0;
     ntrect = 0;
     images(pixels);
+}
+#endif
+
+#if defined GAME_MAX_W && !RD_BANDS
+/* ---- a sized picture drawn whole (frame.h's RD_WHOLE) ---- */
+
+#include "view.h"
+
+int fr_w = GAME_W, fr_h = GAME_H;
+
+void fr_size(int w, int h)
+{
+    fr_w = w < 16 ? 16 : w > FR_MAX_W ? FR_MAX_W : w;
+    fr_h = h < 16 ? 16 : h > FR_MAX_H ? FR_MAX_H : h;
+    vw_f = fr_w / 2 < fr_h * 8 / 9 ? fr_w / 2 : fr_h * 8 / 9;   /* as the bands' fr_size */
 }
 #endif
 

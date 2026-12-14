@@ -60,6 +60,8 @@ jobs:
         run: tests/cast
       - name: A sized picture, a band at a time
         run: tests/bands
+      - name: A sized picture drawn whole
+        run: tests/whole
       - name: The view that rolls
         run: tests/roll
       - name: The feel of a blow

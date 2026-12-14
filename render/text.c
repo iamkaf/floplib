@@ -25,13 +25,22 @@ static const uint8_t font[][7] = {
     { 8, 4, 2, 1, 2, 4, 8 },        { 4, 4, 31, 14, 14, 27, 17 },   { 0, 0, 0, 0, 12, 4, 8 },       { 10, 10, 31, 10, 31, 10, 10 },
 };
 
+#ifdef GAME_MAX_W                      /* a sized picture: its size now (render/frame.h) */
+extern int fr_w, fr_h;
+#define TX_W fr_w
+#define TX_H fr_h
+#else
+#define TX_W FLOP_W
+#define TX_H FLOP_H
+#endif
+
 static void dot(uint32_t *px, int x, int y, int s, uint32_t rgb)
 {
     for (int j = 0; j < s; j++)
         for (int i = 0; i < s; i++) {
             int X = x + i, Y = y + j;
-            if (X >= 0 && X < FLOP_W && Y >= 0 && Y < FLOP_H)
-                px[Y * FLOP_W + X] = rgb;
+            if (X >= 0 && X < TX_W && Y >= 0 && Y < TX_H)
+                px[Y * TX_W + X] = rgb;
         }
 }
 

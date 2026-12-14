@@ -1,0 +1,32 @@
+#!/bin/sh
+# tests/whole: a sized picture drawn whole (render/frame.h's RD_WHOLE),
+# by tests/whole.c, built by gcc and by clang, held at each size to the
+# same picture built at that size (RD_W, RD_H), with the clean finish and
+# without. The renderer's files such a game takes are also built
+# freestanding, as a core builds them, each way. Run from the
+# repository's root; into build/whole/.
+set -eu
+out=build/whole
+mkdir -p "$out"
+files="render/draw.c render/frame.c render/view.c render/tex.c render/text.c base/fix.c"
+for cc in gcc clang; do
+    for f in render/draw.c render/frame.c render/view.c render/sky.c render/shadow.c render/particle.c render/text.c render/cast.c render/model.c; do
+        $cc -std=c11 -Os -ffreestanding -fno-builtin -Wall -Wextra -Werror -DRD_WHOLE=1 -DGAME_MAX_W=640 -DGAME_MAX_H=960 \
+            -include example/manifest.h -I tests -I . -c "$f" -o "$out/$(basename "$f" .c)-$cc.o"
+    done
+    for clean in 0 1; do
+        # shellcheck disable=SC2086
+        $cc -O2 -Wall -Wextra -Werror -DRD_WHOLE=1 -DRD_CLEAN=$clean -include tests/whole.h -I tests -I . -o "$out/whole-$cc" tests/whole.c $files -lm
+        for size in 360x640 360x800 412x915 640x360 480x480 16x16; do
+            w=${size%x*} h=${size#*x}
+            # shellcheck disable=SC2086
+            $cc -O2 -Wall -Wextra -Werror -DRD_W=$w -DRD_H=$h -DRD_CLEAN=$clean -include tests/whole.h -I tests -I . -o "$out/fixed-$cc" tests/whole.c $files -lm
+            a=$("$out/whole-$cc" "$w" "$h") b=$("$out/fixed-$cc" "$w" "$h")
+            [ "$a" = "$b" ] || { echo "tests/whole: $cc, clean $clean: drawn whole $a, fixed $b" >&2; exit 1; }
+            echo "clean $clean $a" >> "$out/$cc.txt.new"
+        done
+    done
+    mv "$out/$cc.txt.new" "$out/$cc.txt"
+done
+cmp -s "$out/gcc.txt" "$out/clang.txt" || { echo "tests/whole: gcc's and clang's pictures differ" >&2; exit 1; }
+echo "whole: drawn whole as fixed at six sizes, gcc and clang alike"

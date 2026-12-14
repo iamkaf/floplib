@@ -1022,7 +1022,7 @@ static struct {
 
 /* The horizontal and vertical terms of the pixel ray, shared by
    every shadow query on the same scanline or column. */
-static int32_t ray_x[FR_W][3], ray_y[FR_H][3];
+static int32_t ray_x[FR_MAX_W][3], ray_y[FR_MAX_H][3];
 
 /* The finest level that holds the point, or -1. */
 static inline __attribute__((always_inline)) int holds(int32_t pu, int32_t pv)
@@ -1039,7 +1039,7 @@ static inline __attribute__((always_inline)) int holds(int32_t pu, int32_t pv)
 /* Where each pixel asked this frame stands, as ask found it: along,
    across, and its height (dark's units). Read only for a pixel it
    answered lit or dark. */
-static int32_t at_u[FR_H][FR_W], at_v[FR_H][FR_W], at_y[FR_H][FR_W];
+static int32_t at_u[FR_MAX_H][FR_MAX_W], at_v[FR_MAX_H][FR_MAX_W], at_y[FR_MAX_H][FR_MAX_W];
 
 /* Pixel (x, y): 0 lit, 1 dark, 2 neither (not lit by the light, or past
    every level); 3 water, handed to the game here, and 4 a painted
@@ -1146,8 +1146,8 @@ static int clear_in(const struct level *l, int32_t ulo, int32_t uhi, int32_t vlo
    bit for bit on every compiler; rounded outwards after. */
 #define BW (FR_W / 8)
 #define BH ((FR_H + 7) / 8)
-static int32_t blk_lo[BH][BW], blk_hi[BH][BW];
-static uint8_t blk_made[BH][BW];
+static int32_t blk_lo[(FR_MAX_H + 7) / 8][FR_MAX_W / 8], blk_hi[(FR_MAX_H + 7) / 8][FR_MAX_W / 8];
+static uint8_t blk_made[(FR_MAX_H + 7) / 8][FR_MAX_W / 8];
 
 static void block(int bx, int by)
 {
@@ -1346,13 +1346,13 @@ static void shade_px(uint32_t *g, int dk)
    answered once and shaded once. Bits 24 to 31 are the sky's to write
    after. */
 #define T 32
-static uint8_t sh_known[FR_H][FR_W];      /* a pixel's answer this frame, + 1; 0 not yet */
+static uint8_t sh_known[FR_MAX_H][FR_MAX_W];      /* a pixel's answer this frame, + 1; 0 not yet */
 
 #ifdef RD_EDGES
 /* For a harness that measures the pass:
    which way each pixel it did not ask was decided, the tile's (WHY_*). */
 enum { WHY_LIT_UNEVEN = 1, WHY_LIT_FLAT, WHY_LIT_OUT, WHY_DARK_OUT, WHY_DARK_FLAT, WHY_OUT, WHY_SMALL };
-uint8_t sh_why[FR_H][FR_W];
+uint8_t sh_why[FR_MAX_H][FR_MAX_W];
 static void why(int x0, int y0, int x1, int y1, int tag)
 {
     int i, j;
@@ -1706,7 +1706,7 @@ static int band_axis(const struct sh_axis *a, int x, int y, int w, int h, i64 ne
 #define BT 16
 #define BC ((FR_W + BT - 1) / BT)
 #define BR ((FR_H + BT - 1) / BT)
-static uint8_t whole[BR][BC], empty[BR][BC];   /* wholly shaded, and nothing left for the ordinary pass */
+static uint8_t whole[(FR_MAX_H + BT - 1) / BT][(FR_MAX_W + BT - 1) / BT], empty[(FR_MAX_H + BT - 1) / BT][(FR_MAX_W + BT - 1) / BT];   /* wholly shaded, and nothing left for the ordinary pass */
 static int band_grid, special;          /* the grid can skip empty tiles unless water or a painted card remains */
 typedef int32_t depths __attribute__((vector_size(16)));
 static void tile_depth(int x, int y, int x1, int y1, uint32_t *lo, uint32_t *hi)
@@ -1753,7 +1753,7 @@ static void tile_depth(int x, int y, int x1, int y1, uint32_t *lo, uint32_t *hi)
 static int band_tile(const struct sh_axis *a, int n, int x, int y, int x1, int y1,
                      uint32_t lo, uint32_t hi)
 {
-    int k, side[4];
+    int k, side[4] = {0};
     if (!hi)
         return -1;
     for (k = 0; k < n; k++) {

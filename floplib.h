@@ -386,6 +386,12 @@ _Static_assert(sizeof(struct flop_trigger) == 12 && __builtin_offsetof(struct fl
    - The picture is the same however its bands are shared out: the same
      tick at the same size draws the same pixels on one thread or many.
      A harness draws at FLOP_W by FLOP_H, so that its pictures compare.
+   - A game that reads its picture back across rows as it draws it (an
+     outline round what was drawn) may draw it whole instead, on one
+     thread (render/frame.h's RD_WHOLE): flop_band draws every row for
+     band 0 of stage 0, and nothing for any other band or stage. As no
+     other band writes, the rule of a band's own rows holds; the shells
+     need nothing else.
    A game without them has neither function, and the shells call none. */
 void        flop_size(uint32_t w, uint32_t h);
 void        flop_band(uint32_t *pixels, uint32_t band, uint32_t stage);

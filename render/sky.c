@@ -352,8 +352,8 @@ static void arch(const struct view *v, const struct arch *a)
     int32_t cl = fx_cos((uint32_t)(int32_t)a->lat & 0xffff), x, y, e, deep = a->deep * 64;
     i64 r = (i64)a->far * 64, h = (i64)a->wide * 64, lo = (r - h) * (r - h), hi = (r + h) * (r + h), span = hi - lo, room = span / 2;
     /* the samples' hits, and which side of the band each plane's is */
-    static struct hit gh[RING_GH][RING_GW];
-    static int8_t side[RING_GH][RING_GW];
+    static struct hit gh[FR_MAX_H / RING_STEP + 1][FR_MAX_W / RING_STEP + 1];
+    static int8_t side[FR_MAX_H / RING_STEP + 1][FR_MAX_W / RING_STEP + 1];
 
     o.ex = fx_sin(a->yaw), o.ez = fx_cos(a->yaw);
     o.nx = (int32_t)((i64)cl * o.ez >> 14);

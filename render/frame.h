@@ -16,7 +16,8 @@
    The rules:
    - The picture is FR_W x FR_H, row 0 at the top, rows packed: 640 x 360,
      or RD_W x RD_H where the manifest defines them, or for a sized
-     picture, as large as the window (the bands, below).
+     picture, as large as the window (the bands, below, or drawn whole,
+     RD_WHOLE).
    - fr_g and fr_z are the whole frame: one word and one depth per pixel.
      Make words with FR_WORD; bits 24 to 31 are the overlay's level, which
      FR_WORD leaves 0 and the sky fills in (scene.h).
@@ -47,7 +48,23 @@
 
 #include <stdint.h>
 
-#ifdef GAME_MAX_W
+#if defined GAME_MAX_W && defined RD_WHOLE && RD_WHOLE
+/* A sized picture drawn whole (RD_WHOLE 1 with floplib.h's GAME_MAX_W):
+   as large as the window, fr_w by fr_h, up to FR_MAX_W by FR_MAX_H, set
+   by fr_size before a frame, and drawn as a picture of the game's own
+   size is, all at once, with no bands: a game whose passes read the
+   picture back across its rows (an outline round what was drawn) draws
+   it whole in flop_band's band 0 of stage 0, and nothing in the others.
+   Every buffer below is the most's size; a frame uses its first
+   fr_w * fr_h, rows packed. */
+#define RD_BANDS  0
+#define FR_MAX_W  GAME_MAX_W
+#define FR_MAX_H  GAME_MAX_H
+extern int fr_w, fr_h;
+#define FR_W      fr_w
+#define FR_H      fr_h
+void fr_size(int w, int h);
+#elif defined GAME_MAX_W
 /* A sized picture (floplib.h's GAME_MAX_W): the picture is the window's
    own size, fr_w by fr_h, up to FR_MAX_W by FR_MAX_H, and what the game
    draws is kept and drawn a band at a time on the shell's threads (the
