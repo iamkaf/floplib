@@ -59,6 +59,7 @@ quick = "tools/check/check quick"
 full = "tools/check/check full"
 cap_quick = 120                 # seconds, a backstop for a hang
 cap_full = 600
+full_remote = true              # false: the full check always runs here, never on the remote
 trace = '^replay sha256 (\w+)'  # a line of the full check's output whose group the verdict names
 trace_words = "the replay"
 

@@ -122,6 +122,9 @@ def main():
     sha = head()
     if REMOTE or os.environ.get("FLOP_WORKER") == "here":
         said, code = local()
+    elif FULL and not conf.get("check.full_remote", True):
+        say(f"   the worker: {conf.HERE_NAME} (the full check stays here: check.full_remote)")
+        said, code = local()
     elif not tree:
         say(f"   the worker: {conf.HERE_NAME} (uncommitted changes: the remote checks a commit)")
         said, code = local()
