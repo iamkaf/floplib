@@ -10,6 +10,9 @@ origin (y up), its tiers' materials "Seat A", "Seat B" and "Seat A":
   other angles, its edges and its neighbours' meet only nearly.
 - overlap.glb: slice.glb with each tier 1 cm longer at both edges, along
   its own plane, so that it runs on behind its neighbour's.
+- strip.glb: a flat square a metre across, facing up, its middle at the
+  origin, in three bands across: a floor that tests/parts.c stretches
+  into a strip hundreds of metres long.
 
 Python's own; nothing but the test reads them."""
 
@@ -107,9 +110,14 @@ def slice_(more):
     return rows, 1
 
 
+def strip():
+    return [[(-0.5, 0, 0.5 - t / TIERS), (0.5, 0, 0.5 - t / TIERS)] for t in range(TIERS + 1)], 1
+
+
 if __name__ == "__main__":
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
     glb(os.path.join(out, "quarter.glb"), *quarter())
     glb(os.path.join(out, "slice.glb"), *slice_(0))
     glb(os.path.join(out, "overlap.glb"), *slice_(0.01))
+    glb(os.path.join(out, "strip.glb"), *strip())

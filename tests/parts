@@ -1,6 +1,7 @@
 #!/bin/sh
 # tests/parts: a kit's parts drawn many times over (render/model.h's sets of
-# colours, md_attach, the seams between parts, and models out of sight), by tests/parts.c, built
+# colours, md_attach, the seams between parts, models out of sight, and a
+# long face's haze), by tests/parts.c, built
 # by gcc and by clang, each run, and their hashes of the pictures held
 # alike; once as a picture of 640 x 360 and once sized, through the bands
 # (render/frame.h), at 640 x 360, 1280 x 720 and 1920 x 1080. The stands it
@@ -12,10 +13,10 @@ set -eu
 out=build/parts
 tests/kit "$out"
 python3 tests/segments.py "$out"
-for m in quarter slice overlap; do
+for m in quarter slice overlap strip; do
     "$out/glb" -q -t "$out/atlas.flm" "$out/$m.glb" "$out/$m.flm"
 done
-models="$out/atlas.flm $out/body.flm $out/wheel.flm $out/car.flm $out/skinned.flm $out/quarter.flm $out/slice.flm $out/overlap.flm"
+models="$out/atlas.flm $out/body.flm $out/wheel.flm $out/car.flm $out/skinned.flm $out/quarter.flm $out/slice.flm $out/overlap.flm $out/strip.flm"
 sized="-DGAME_MAX_W=1920 -DGAME_MAX_H=1080 -include example/manifest.h"
 files="render/draw.c render/frame.c render/view.c render/tex.c base/fix.c model/flm.c"
 if [ "${1:-}" = --time ]; then

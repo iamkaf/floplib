@@ -8,7 +8,13 @@
    - A vertex is a point in the eye's frame (vw_cam) with a light level and
      a fog amount, each 0 .. 255, which the polygon blends across its face.
      Take them from dr_light and dr_fog: a vertex's light is its face's for
-     flat shading, or its own for smooth.
+     flat shading, or its own for smooth. The fog is blended straight
+     across the picture, so a face hundreds of metres long, its middle
+     near and its ends far in the haze, is hazed as its corners are:
+     with DR_FOG (as models draw) a corner the clip makes at the
+     picture's edge takes its own place's, but a long floor whose haze
+     must be right between them is built of pieces some tens of metres
+     across.
    - dr_poly draws a convex polygon of 3 .. DR_MAXN corners in the ramp
      given (place.h). It clips at VW_NEAR and at the picture's four edges,
      so any corner may be anywhere, behind the eye included.
@@ -53,6 +59,9 @@ static inline int32_t dr_floor(int32_t d, int32_t zoom)
 #define DR_FLAT 2                      /* dr_poly: no texture */
 #define DR_OWN  4                      /* dr_poly: at its own level, never the finish's paving a step down
                                           (draw.c's pave_step): a stone laid and lit by itself */
+#define DR_FOG 32                      /* dr_poly: its corners' fog is dr_fog's, so a corner the clip makes takes
+                                          dr_fog at its own place, not a blend of the ends' (a long face, its ends
+                                          far in the haze and its middle near, took the ends' haze where cut) */
 #define DR_EMIT 8                      /* dr_poly indoors (game.h's RD_INDOOR_POLY): it gives light, at its corners'
                                           levels as given, and the room's light leaves it as it is (a shaft
                                           of light) */

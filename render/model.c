@@ -1127,7 +1127,7 @@ int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const 
         dr_img = &img[map ? map[q->img] : q->img];
         dr_img_lod = q->lod;
         img_box(d, dr_img, dr_img_box);
-        dr_poly_any(d, 3, q->glow && glow_ramp >= 0 ? glow_ramp : 0, flags, a | b | c);
+        dr_poly_any(d, 3, q->glow && glow_ramp >= 0 ? glow_ramp : 0, flags | DR_FOG, a | b | c);
         drawn++;
     }
     dr_img = 0;
@@ -1477,7 +1477,7 @@ static int body_faces(struct posed_body *b)
             b->st.lod = q->lod;
             img_box(d, im, b->st.box);
             b->st.s = b->h.s, b->st.sun = sun;
-            dr_keep(b->out, d, 3, ramp, flags, &b->st);
+            dr_keep(b->out, d, 3, ramp, flags | DR_FOG, &b->st);
             sun = b->st.sun;
             drawn++;
             continue;
@@ -1487,7 +1487,7 @@ static int body_faces(struct posed_body *b)
         dr_img = im;
         dr_img_lod = q->lod;
         img_box(d, im, dr_img_box);
-        dr_poly(d, 3, ramp, flags);
+        dr_poly(d, 3, ramp, flags | DR_FOG);
         sun = dr_sun;
         drawn++;
     }

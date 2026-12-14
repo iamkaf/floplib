@@ -33,6 +33,10 @@
    Out of sight: a model md_draw leaves out, placed all round the eye,
    has every corner beyond one side of the view.
 
+   Long faces: a floor 1400 m long in one piece, cut at the picture's
+   edges, is hazed as the same floor in pieces 20 m wide, near enough,
+   and not as its far ends.
+
    It prints the pictures' hash, which the test built by gcc and by clang
    must print alike. Built sized (render/frame.h's bands), the same
    checks hold through the bands, and with --time W H it times a frame of
@@ -75,7 +79,7 @@ static uint32_t px[FR_MAX_W * FR_MAX_H], want[FR_MAX_W * FR_MAX_H];
 static int W = 640, H = 360, fails;
 static int32_t bent[256][12];          /* the aerial's nodes, bent: its clip half way */
 static uint32_t nblob;
-static int body, car, aerial, quarter, slice, overlap;
+static int body, car, aerial, quarter, slice, overlap, strip;
 
 static void fail(const char *what)
 {
@@ -116,9 +120,9 @@ static void turned(uint32_t yaw, int32_t b[3][3])
 
 static uint32_t load(char **paths, int n)
 {
-    static uint8_t file[8][1 << 18];
-    static const char *const names[8] = { "atlas", "body", "wheel", "car", "aerial", "quarter", "slice", "overlap" };
-    uint32_t size[8], at = 4;
+    static uint8_t file[9][1 << 18];
+    static const char *const names[9] = { "atlas", "body", "wheel", "car", "aerial", "quarter", "slice", "overlap", "strip" };
+    uint32_t size[9], at = 4;
 
     put32(blob, (uint32_t)n);
     for (int k = 0; k < n; k++) {
@@ -135,10 +139,10 @@ static uint32_t load(char **paths, int n)
 
 static void reload(void)
 {
-    if (md_load(blob, nblob) || md_n != 7)
+    if (md_load(blob, nblob) || md_n != 8)
         fail("the kit did not load");
     body = md_find("body"), car = md_find("car"), aerial = md_find("aerial");
-    quarter = md_find("quarter"), slice = md_find("slice"), overlap = md_find("overlap");
+    quarter = md_find("quarter"), slice = md_find("slice"), overlap = md_find("overlap"), strip = md_find("strip");
 }
 
 /* ---------------------------------------------------------------- the oracle */
@@ -526,6 +530,61 @@ static void out_of_sight(void)
         fail("no model left out: the test sees none out of sight");
 }
 
+/* ---------------------------------------------------------------- long faces */
+
+/* A floor 22 m deep, 101 m off past the stands, from x0 to x1 m in
+   pieces each wide m: each piece's two triangles cut by the picture's
+   edges where they reach past them. */
+static void floor_of(int32_t x0, int32_t x1, int32_t wide)
+{
+    struct view vw;
+    int32_t b[3][3] = { { 16384 * wide, 0, 0 }, { 0, 16384, 0 }, { 0, 0, 16384 * 22 } };
+    vw_set(&vw, 0, 37 * FX_M, -83 * FX_M, 0, -0x0d80);
+    begin();
+    for (int32_t x = x0; x < x1; x += wide)
+        md_draw(strip, &vw, (x + wide / 2) * FX_M, 0, 101 * FX_M, (const int32_t (*)[3])b, 16, 0);
+    shot(px);
+}
+
+/* Each corner the clip makes takes the haze of its own place (draw.h's
+   DR_FOG), so a floor 1400 m long in one piece, or 4000, its ends far
+   past the haze, draws as the floor in pieces 20 m wide does, but that
+   its haze is blended straight across the picture between the corners
+   the clip made at its edges, a little paler in the middle, nearer,
+   than the pieces' (14 to 17 levels on average here): not in its far ends'
+   haze, the sky's own colour (120). */
+static void long_faces(void)
+{
+    static uint32_t pieces[FR_MAX_W * FR_MAX_H];
+    static uint8_t in[FR_MAX_W * FR_MAX_H];
+    static const int32_t lens[] = { 1400, 4000 };
+    int seen = 0, most = 0;
+    i64 off = 0;
+
+    reload();
+    floor_of(-700, 700, 20);
+    memcpy(pieces, px, sizeof(uint32_t) * (size_t)(W * H));
+    for (int k = 0; k < W * H; k++)
+        seen += in[k] = fr_z[k] != 0;
+    for (unsigned j = 0; j < sizeof lens / sizeof *lens; j++) {
+        int differ = 0;
+        floor_of(-lens[j] / 2, lens[j] / 2, lens[j]);
+        for (int k = 0; k < W * H; k++) {
+            if (!in[k])
+                continue;
+            for (int sh = 0; sh < 24; sh += 8)
+                off += abs((int)(pieces[k] >> sh & 255) - (int)(px[k] >> sh & 255));
+            differ += pieces[k] != px[k];
+        }
+        most = differ > most ? differ : most;
+    }
+    off /= 2 * 3 * (seen ? seen : 1);
+    printf("long faces: %d pixels of floor; in one piece, %d of them differ from it in pieces, by %d levels on average\n",
+           seen, most, (int)off);
+    if (!seen || off > 32)
+        fail("a long face not drawn as it is in pieces");
+}
+
 /* ---------------------------------------------------------------- the cost */
 
 /* a frame of 22 posed figures (the car, posed) and 200 placements (the
@@ -612,8 +671,8 @@ static int time_it(int frames)
 
 int main(int argc, char **argv)
 {
-    if (argc < 9) {
-        fprintf(stderr, "usage: parts ATLAS BODY WHEEL CAR AERIAL QUARTER SLICE OVERLAP [--time W H [FRAMES]]\n");
+    if (argc < 10) {
+        fprintf(stderr, "usage: parts ATLAS BODY WHEEL CAR AERIAL QUARTER SLICE OVERLAP STRIP [--time W H [FRAMES]]\n");
         return 2;
     }
     for (int k = 0; k < FR_RAMPS; k++)
@@ -625,7 +684,7 @@ int main(int argc, char **argv)
     pl.sun_yaw = 0x6b00, pl.sun_up = 0x1b00, pl.shade = 128;
     pl.sky = (struct sky){ .top = 110, .low = 255, .climb = 0x3700 };
     fr_look(&pl.look);
-    nblob = load(argv + 1, 8);
+    nblob = load(argv + 1, 9);
     reload();
     {
         static struct flm_trs pose[256];
@@ -634,11 +693,11 @@ int main(int argc, char **argv)
         flm_pose(m, 0, 65536 / 2, pose);
         flm_world(m, pose, bent);
     }
-    if (argc >= 12 && !strcmp(argv[9], "--time")) {
-        W = atoi(argv[10]), H = atoi(argv[11]);
+    if (argc >= 13 && !strcmp(argv[10], "--time")) {
+        W = atoi(argv[11]), H = atoi(argv[12]);
         if (W < 16 || H < 16 || W > FR_MAX_W || H > FR_MAX_H)
             return 2;
-        return time_it(argc > 12 ? atoi(argv[12]) : 51);
+        return time_it(argc > 13 ? atoi(argv[13]) : 51);
     }
 #if RD_BANDS
     static const int sizes[][2] = { { 640, 360 }, { 1280, 720 }, { 1920, 1080 } };
@@ -651,9 +710,10 @@ int main(int argc, char **argv)
         posed();
         seams();
         out_of_sight();
+        long_faces();
     }
     attach();
-    fails += changed(RD_BANDS ? 0x793b0c07u : 0x3d1fe681u);
+    fails += changed(RD_BANDS ? 0x6b09b9a4u : 0x18a55dc3u);
     if (fails)
         printf("parts: %d failed, hash %08x\n", fails, pictures);
     else

@@ -1965,7 +1965,8 @@ static int setup(const struct dv *in, int n, int ramp, int cull, int any, const 
                     }
 #endif
                 }
-                o[m++].f = mix(w->f, x->f, t);
+                o[m].f = cull & DR_FOG ? dr_fog(o[m].c) : mix(w->f, x->f, t);
+                m++;
             }
         }
         if (m < 3)
