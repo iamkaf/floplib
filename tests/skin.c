@@ -246,8 +246,8 @@ int main(int argc, char **argv)
         int32_t b[3][3] = { { 16384, 0, 0 }, { 0, 16384, 0 }, { 0, 0, 16384 } };
         flc_pose(&clip, pose, from);
         flm_world(&o->m, pose, world);
-        moves(o, (const int32_t (*)[12])world);
-        place_posed(o, 0, 0, 0, (const int32_t (*)[3])b, 16, 0);
+        moves(&here, o, (const int32_t (*)[12])world);
+        place_posed(&here, o, 0, 0, 0, (const int32_t (*)[3])b, 16, 0);
         for (i = 0; i < o->nv; i++) {
             double want[3], wn[3], got_n[3], len, dot;
             i64 t[3];
@@ -256,7 +256,7 @@ int main(int argc, char **argv)
                 int d = (int)fabs(wp[i][k] - want[k]) + 1;
                 worst = d > worst ? d : worst;
             }
-            skin(o->v0 + i, 1, t);
+            skin(&here, o->v0 + i, 1, t);
             len = sqrt((double)(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]));
             for (k = 0; k < 3; k++)
                 got_n[k] = t[k] / len;
@@ -279,15 +279,15 @@ int main(int argc, char **argv)
         int32_t top = 0, tip = 0, foot = 0;
         flm_rest(&o->m, pose);
         flm_world(&o->m, pose, world);
-        moves(o, (const int32_t (*)[12])world);
-        place_posed(o, 0, 0, 0, (const int32_t (*)[3])b, 16, 0);
+        moves(&here, o, (const int32_t (*)[12])world);
+        place_posed(&here, o, 0, 0, 0, (const int32_t (*)[3])b, 16, 0);
         memcpy(rest, wp, sizeof wp);
         flc_start(&clip, &o->m, sway);
         flc_step(&clip, 65536 / 2);  /* the key at half a second, bent most */
         flc_pose(&clip, pose, from);
         flm_world(&o->m, pose, world);
-        moves(o, (const int32_t (*)[12])world);
-        place_posed(o, 0, 0, 0, (const int32_t (*)[3])b, 16, 0);
+        moves(&here, o, (const int32_t (*)[12])world);
+        place_posed(&here, o, 0, 0, 0, (const int32_t (*)[3])b, 16, 0);
         for (i = 0; i < o->nv; i++)
             top = rest[i][1] > top ? rest[i][1] : top;
         for (i = 0; i < o->nv; i++) {
@@ -306,8 +306,8 @@ int main(int argc, char **argv)
         for (int mirror = 0; mirror < 2; mirror++) {
             int32_t yb[3][3];
             yawed(0x2000, yb);
-            moves(o, (const int32_t (*)[12])world);
-            place_posed(o, 0, 0, 0, (const int32_t (*)[3])yb, 16, mirror);
+            moves(&here, o, (const int32_t (*)[12])world);
+            place_posed(&here, o, 0, 0, 0, (const int32_t (*)[3])yb, 16, mirror);
             for (i = 0; i < o->nt; i++) {
                 const struct tri *q = mt + o->t0 + i;
                 double sum[3] = { 0, 0, 0 }, p[3], nn[3], w[3];
@@ -321,7 +321,7 @@ int main(int argc, char **argv)
                 }
                 for (int r = 0; r < 3; r++)
                     w[r] = (sum[0] * yb[r][0] + sum[1] * yb[r][1] + sum[2] * yb[r][2]) / 16384;
-                posed_normal(q, (const int32_t (*)[3])yb, mirror, 14, n);
+                posed_normal(&here, q, (const int32_t (*)[3])yb, mirror, 14, n);
                 if (n[0] * w[0] + n[1] * w[1] + n[2] * w[2] <= 0) {
                     fail(mirror ? "bent and mirrored, a face's normal turned in" : "bent, a face's normal turned in");
                     break;

@@ -248,6 +248,39 @@ static inline __attribute__((always_inline)) int dr_out(struct cam c)
    them here. */
 void    dr_poly_any(const struct dv *v, int n, int ramp, int cull, int any);
 static inline void dr_poly(const struct dv *v, int n, int ramp, int cull) { dr_poly_any(v, n, ramp, cull, -1); }
+
+/* What dr_poly draws a polygon with besides its corners, as one record:
+   the globals above (dr_img, dr_img_box, dr_img_lod, dr_img_aniso,
+   dr_decal, dr_soft, dr_lay, dr_both, dr_s, dr_sun, shadow.h's sh_on and
+   dr_lamp), which dr_state_now reads. */
+struct dr_state {
+    const struct dr_img *img;
+    uint32_t box[4];
+    int lod, aniso, decal, soft, lay, both;
+    int32_t s, sun;
+    int on;
+    int32_t (*lamp)(int32_t x, int32_t y, int32_t z, int32_t l);
+};
+void dr_state_now(struct dr_state *st);
+/* dr_light, but for the share it leaves in *share, not dr_sun, and with
+   nothing kept: an early job's, as another thread lights its own. */
+int32_t dr_light_share(i64 nx, i64 ny, i64 nz, int32_t *share);
+
+#if RD_BANDS
+/* Polygons set up off the tick, in an early job (frame.h's fr_early),
+   and drawn where the tick kept their place: dr_kept_init and
+   dr_kept_draw in the tick, then dr_keep in the early job, polygon after
+   polygon, as dr_poly would be called, with what each is drawn with in
+   st, never the globals. dr_keep is dr_poly's every step but drawing it:
+   0 if the polygon is out of view, else 1, and st->sun DR_SOME, as
+   dr_poly leaves dr_sun. The tick draws no polygon kept so before its
+   bands; with no room left in the frame (fr_more), what follows is not
+   drawn. Not indoors (game.h's RD_INDOORS), and with no dr_lamp. */
+struct dr_kept { void *first, *last; int lo, hi; };
+void dr_kept_init(struct dr_kept *k);
+void dr_kept_draw(struct dr_kept *k);
+int  dr_keep(struct dr_kept *k, const struct dv *v, int n, int ramp, int cull, struct dr_state *st);
+#endif
 extern int dr_none;                    /* a dev build's (FLOP_DEV): set, nothing rasterized, the geometry worked
                                           out alone (a check's tick before the one it looks at) */
 

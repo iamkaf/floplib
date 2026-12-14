@@ -40,15 +40,18 @@ static void check_light(void)
         mlit[i] = (uint8_t)(85 * (i + 1));
         bounce[i][0] = (uint8_t)(8 * i);
     }
-    assert(colour_light(d, &q, 0, 120) == DR_TINT);
-    assert(dr_s == 80);
+    struct shade h;
+    shade_now(&h);
+    assert(colour_light(d, &q, 0, 120, &h) == DR_TINT);
+    assert(h.s == 80);
     for (int i = 0; i < 3; i++) {
         assert(d[i].l == 50 * (i + 1) + 16);
         assert(d[i].rg == 8 + i * 8 && d[i].bg == -8);
     }
     q.glow = 1;
     glow_ramp = 1;
-    assert(!colour_light(d, &q, 0, 120) && dr_s == -1 && d[0].l == 66);
+    shade_now(&h);
+    assert(!colour_light(d, &q, 0, 120, &h) && h.s == -1 && d[0].l == 66);
     sh_on = 0;
 }
 

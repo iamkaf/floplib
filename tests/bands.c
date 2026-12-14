@@ -272,6 +272,22 @@ static void check_overlap(void)
         }
 }
 
+/* A posed body built in an early job (model.h's md_early) draws what
+   it draws built in the tick, at each size. */
+static void check_early(void)
+{
+    static const int sizes[][2] = { { 640, 360 }, { 1001, 707 } };
+    for (unsigned i = 0; i < sizeof sizes / sizeof *sizes; i++) {
+        int w = sizes[i][0], h = sizes[i][1];
+        md_early = 0, draw(w, h), md_early = 1;
+        bands(want, h, 3);
+        draw(w, h);
+        bands(got, h, 8);
+        if (memcmp(got, want, (size_t)w * h * 4))
+            fail("a posed body built in an early job draws another picture", w, h);
+    }
+}
+
 int main(int argc, char **argv)
 {
     static const int sizes[][2] = { { 640, 360 }, { 1001, 707 }, { 1280, 800 } };
@@ -345,6 +361,7 @@ int main(int argc, char **argv)
     check_paint(8 * FX_M, 512);
     check_window();
     check_overlap();
+    check_early();
     if (fr_dropped)
         fail("jobs dropped", 0, 0);
     if (fails)

@@ -194,7 +194,18 @@ void md_cast(int k, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3], 
 #if MD_POSED
 /* Model k drawn, and cast, at a pose (above): placed as md_draw places
    it, each node first moved to where world (a matrix a node, Q16, glTF's
-   frame) puts it, a node whose hide byte is non-zero left out. */
+   frame) puts it, a node whose hide byte is non-zero left out. It gives
+   the faces drawn, or 1 when the body is built in an early job.
+
+   In a sized picture's bands (render/frame.h), outdoors and with no
+   lamp, md_draw_posed keeps what it was given and leaves the posing,
+   lighting and setting up to an early job (frame.h's fr_early), which
+   keeps the polygons for the world's stage to draw where md_draw_posed
+   stood: the same pixels, off the tick's thread. md_early 0 builds every
+   body in the tick, as without bands. */
+#if RD_BANDS
+extern int md_early;
+#endif
 int md_draw_posed(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3],
                   int32_t scale, int mirror, const int32_t (*world)[12], const uint8_t *hide);
 void md_cast_posed(int k, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3], int32_t scale, int mirror,

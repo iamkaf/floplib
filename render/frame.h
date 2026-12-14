@@ -201,6 +201,10 @@ typedef void fr_job(const void *arg, uint32_t *px, int y0, int y1);
 void  fr_size(int w, int h);
 void *fr_defer(fr_job *fn, int lo, int hi, uint32_t size);
 void *fr_early(fr_job *fn, uint32_t size);
+/* From an early job, on any thread: size bytes more of the frame's room
+   (8-aligned), for the jobs after to read; 0 when the frame has no room
+   left (and fr_dropped counts it). */
+void *fr_more(uint32_t size);
 void  fr_stage(void);
 void  fr_band(uint32_t *px, int band, int stage);
 /* The window: the part of the picture the world is drawn in this frame,

@@ -714,7 +714,7 @@ static int unlit(const struct tri *q, const i64 *n)
    and its normal n (Q14, the world's), turned to the side seen, in the faces' word (draw.h's dr_nrm) */
 /* the triangle's patch of its image, which a slant's taps keep to (draw.h's dr_img_box): its corners' texture
    coordinates' box, in 1/65536 texel; all of the image where they go past its edges (a texture that repeats) */
-static void img_box(const struct dv *d, const struct dr_img *im)
+static void img_box(const struct dv *d, const struct dr_img *im, uint32_t *box)
 {
     int32_t lo[2] = { d[0].u, d[0].v }, hi[2] = { d[0].u, d[0].v };
 
@@ -723,68 +723,89 @@ static void img_box(const struct dv *d, const struct dr_img *im)
         lo[1] = d[j].v < lo[1] ? d[j].v : lo[1], hi[1] = d[j].v > hi[1] ? d[j].v : hi[1];
     }
     if (lo[0] < 0 || lo[1] < 0 || hi[0] > 65536 || hi[1] > 65536) {
-        dr_img_box[0] = dr_img_box[1] = 0, dr_img_box[2] = dr_img_box[3] = 0xffffffffu;
+        box[0] = box[1] = 0, box[2] = box[3] = 0xffffffffu;
         return;
     }
-    dr_img_box[0] = (uint32_t)lo[0] << im->wlog, dr_img_box[1] = (uint32_t)lo[1] << im->hlog;
-    dr_img_box[2] = hi[0] > lo[0] ? ((uint32_t)hi[0] << im->wlog) - 1 : dr_img_box[0];
-    dr_img_box[3] = hi[1] > lo[1] ? ((uint32_t)hi[1] << im->hlog) - 1 : dr_img_box[1];
+    box[0] = (uint32_t)lo[0] << im->wlog, box[1] = (uint32_t)lo[1] << im->hlog;
+    box[2] = hi[0] > lo[0] ? ((uint32_t)hi[0] << im->wlog) - 1 : box[0];
+    box[3] = hi[1] > lo[1] ? ((uint32_t)hi[1] << im->hlog) - 1 : box[1];
+}
+
+/* What lights a model's faces, read at each draw: md_level, md_fill,
+   md_normals, md_colour_light, the glow's ramp and sh_on; and what it
+   leaves for dr_poly, the share (dr_s) and the faces' word (dr_nrm). */
+struct shade {
+    int level, normals, colour, glow, on;
+    uint32_t fill;
+    int32_t s;
+    uint32_t nrm;
+};
+
+static void shade_now(struct shade *h)
+{
+    h->level = md_level, h->normals = md_normals, h->colour = md_colour_light, h->glow = glow_ramp, h->on = sh_on;
+#if RD_TINT
+    h->fill = md_fill;
+#else
+    h->fill = 0;
+#endif
+    h->s = dr_s, h->nrm = dr_nrm;
 }
 
 /* md_level: each corner's light scaled, to 255 at most */
-static void level(struct dv *d)
+static void level(struct dv *d, int lv)
 {
     for (int j = 0; j < 3; j++) {
-        int32_t l = d[j].l * md_level >> 8;
+        int32_t l = d[j].l * lv >> 8;
         d[j].l = l > 255 ? 255 : l < 0 ? 0 : l;
     }
 }
 
-static void lit_after(struct dv *d, const struct tri *q, const i64 *n, i64 seen)
+static void lit_after(struct dv *d, const struct tri *q, const i64 *n, i64 seen, struct shade *h)
 {
     int32_t k = seen <= 0 ? -1 : 1;
 
-    if (!q->glow || glow_ramp < 0)
+    if (!q->glow || h->glow < 0)
         d[0].l = d[1].l = d[2].l = 255;
-    dr_s = q->glow ? 0 : MD_SHARE;
-    dr_nrm = 1u << 24 | (uint32_t)(uint8_t)(int8_t)(k * n[0] * 127 >> 14) | (uint32_t)(uint8_t)(int8_t)(k * n[1] * 127 >> 14) << 8
+    h->s = q->glow ? 0 : MD_SHARE;
+    h->nrm = 1u << 24 | (uint32_t)(uint8_t)(int8_t)(k * n[0] * 127 >> 14) | (uint32_t)(uint8_t)(int8_t)(k * n[1] * 127 >> 14) << 8
            | (uint32_t)(uint8_t)(int8_t)(k * n[2] * 127 >> 14) << 16;
 }
 
 /* md_colour_light: each corner's light scaled by its vertex's grey (v0 the model's first vertex), and the
    share a shadow takes of the face scaled by their mean, so that a shadow leaves what the sky gave it */
-static int colour_light(struct dv *d, const struct tri *q, int v0, int32_t share)
+static int colour_light(struct dv *d, const struct tri *q, int v0, int32_t share, struct shade *h)
 {
     int32_t sum = 0;
 
 #if RD_TINT
-    if (md_colour_light == MD_BOUNCE && !(q->glow && glow_ramp >= 0)) {
+    if (h->colour == MD_BOUNCE && !(q->glow && h->glow >= 0)) {
         for (int j = 0; j < 3; j++) {
             int v = v0 + q->v[j], k = mlit[v];
             const uint8_t *rgb = bounce[v];
-            int g = rgb[1] + (int)(md_fill >> 8 & 255);
+            int g = rgb[1] + (int)(h->fill >> 8 & 255);
             d[j].l = d[j].l * k / 255 + g;
-            d[j].rg = rgb[0] + (int)(md_fill >> 16 & 255) - g;
-            d[j].bg = rgb[2] + (int)(md_fill & 255) - g;
+            d[j].rg = rgb[0] + (int)(h->fill >> 16 & 255) - g;
+            d[j].bg = rgb[2] + (int)(h->fill & 255) - g;
             sum += k;
         }
-        if (md_level < 256)
-            share = md_level > 0 ? share * md_level >> 8 : 0;
-        dr_s = sh_on ? share * sum / (3 * 255) : -1;
+        if (h->level < 256)
+            share = h->level > 0 ? share * h->level >> 8 : 0;
+        h->s = h->on ? share * sum / (3 * 255) : -1;
         return DR_TINT;
     }
 #endif
-    if (!md_colour_light)
+    if (!h->colour)
         return 0;
-    dr_s = -1;
-    if (q->glow && glow_ramp >= 0)
+    h->s = -1;
+    if (q->glow && h->glow >= 0)
         return 0;
     for (int j = 0; j < 3; j++) {
         int32_t k = mlit[v0 + q->v[j]];
         d[j].l = d[j].l * k / 255, sum += k;
     }
-    if (sh_on)
-        dr_s = share * sum / (3 * 255);
+    if (h->on)
+        h->s = share * sum / (3 * 255);
     return 0;
 }
 
@@ -865,15 +886,18 @@ int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const 
             d[j].u = muv[o->v0 + vi][0] + (img_paint[q->img] ? md_paint * 8192 : 0), d[j].v = muv[o->v0 + vi][1];
         }
         if (md_level != 256 && !(q->glow && glow_ramp >= 0))
-            level(d);
+            level(d, md_level);
         int flags = 0;
+        struct shade h;
+        shade_now(&h);
         if (md_normals)
-            lit_after(d, q, n, s);
+            lit_after(d, q, n, s, &h);
         else
-            flags = colour_light(d, q, o->v0, fsun);
+            flags = colour_light(d, q, o->v0, fsun, &h);
+        dr_s = h.s, dr_nrm = h.nrm;
         dr_img = &img[q->img];
         dr_img_lod = q->lod;
-        img_box(d, &img[q->img]);
+        img_box(d, &img[q->img], dr_img_box);
         dr_poly_any(d, 3, q->glow && glow_ramp >= 0 ? glow_ramp : 0, flags, a | b | c);
         drawn++;
     }
@@ -916,13 +940,18 @@ void md_cast(int k, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3], 
 #if MD_POSED
 /* ---------------------------------------------------------------- posed */
 
-static int32_t move[256][12];          /* each node's move from rest to the pose, the renderer's frame, its translation Q12 */
-static int32_t jmove[256][12];         /* each joint's, from where its skin's mesh has a vertex to the pose */
+/* A body's pose: each node's move from rest to the pose, in the
+   renderer's frame, its translation Q12; each joint's, from where its
+   skin's mesh has a vertex to the pose; and its corners where they
+   stand. The tick's own (here), or an early job's. */
+struct posing { int32_t (*move)[12], (*jmove)[12], (*wp)[3]; };
+static int32_t move[256][12], jmove[256][12];
+static const struct posing here = { move, jmove, wp };
 
 /* a direction (any length) through node i's move */
-static void turn(int i, i64 x, i64 y, i64 z, i64 out[3])
+static void turn(const struct posing *P, int i, i64 x, i64 y, i64 z, i64 out[3])
 {
-    const int32_t *d = move[i];
+    const int32_t *d = P->move[i];
     int r;
 
     for (r = 0; r < 3; r++)
@@ -938,30 +967,30 @@ static void frame(int32_t *d)
 }
 
 /* every node's move: world after its rest inverted; every joint's: world after its inverse bind matrix */
-static void moves(const struct md_model *o, const int32_t (*world)[12])
+static void moves(const struct posing *P, const struct md_model *o, const int32_t (*world)[12])
 {
     int i;
 
     for (i = 0; i < o->m.nodes && i < 256; i++) {
-        flm_mul(world[i], unrest[o->n0 + i], move[i]);
-        frame(move[i]);
+        flm_mul(world[i], unrest[o->n0 + i], P->move[i]);
+        frame(P->move[i]);
     }
     for (i = 0; i < o->nj; i++) {
-        flm_mul(world[jnode[o->j0 + i]], jbind[o->j0 + i], jmove[i]);
-        frame(jmove[i]);
+        flm_mul(world[jnode[o->j0 + i]], jbind[o->j0 + i], P->jmove[i]);
+        frame(P->jmove[i]);
     }
 }
 
 /* skinned vertex vi posed: each of its joints' moves of where its mesh
    has it, weighed (or, with turn, its normal's, Q7) */
-static void skin(int vi, int turn, i64 out[3])
+static void skin(const struct posing *P, int vi, int turn, i64 out[3])
 {
     const int32_t *p = skp[vi];
     const int8_t *n = skn[vi];
     i64 sum[3] = { 0, 0, 0 };
 
     for (int e = 0; e < 4; e++) {
-        const int32_t *d = jmove[skj[vi][e]];
+        const int32_t *d = P->jmove[skj[vi][e]];
         i64 w = skw[vi][e];
         if (!w)
             continue;
@@ -976,13 +1005,13 @@ static void skin(int vi, int turn, i64 out[3])
 /* triangle q's outward normal in the world, posed, any length: a rigid
    node's turned as the node is (Q14 with shift 14, Q28 with 0); a skinned one's from its corners
    where they are now (wp), which a skin bends */
-static void posed_normal(const struct tri *q, const int32_t basis[3][3], int mirror, int shift, i64 n[3])
+static void posed_normal(const struct posing *P, const struct tri *q, const int32_t basis[3][3], int mirror, int shift, i64 n[3])
 {
     i64 t[3];
     int j;
 
     if (q->skin) {
-        const int32_t *a = wp[q->v[0]], *b = wp[q->v[1]], *c = wp[q->v[2]];
+        const int32_t *a = P->wp[q->v[0]], *b = P->wp[q->v[1]], *c = P->wp[q->v[2]];
         i64 e0[3] = { (i64)b[0] - a[0], (i64)b[1] - a[1], (i64)b[2] - a[2] };
         i64 e1[3] = { (i64)c[0] - a[0], (i64)c[1] - a[1], (i64)c[2] - a[2] };
         int k = ((q->skin >> 1) ^ (mirror != 0)) & 1 ? -1 : 1;   /* against its winding, or mirrored */
@@ -991,7 +1020,7 @@ static void posed_normal(const struct tri *q, const int32_t basis[3][3], int mir
         n[2] = k * (e1[0] * e0[1] - e1[1] * e0[0]);
         return;
     }
-    turn(tnode[q - mt], q->n[0], q->n[1], q->n[2], t);
+    turn(P, tnode[q - mt], q->n[0], q->n[1], q->n[2], t);
     if (mirror)
         t[0] = -t[0];
     for (j = 0; j < 3; j++)
@@ -1012,7 +1041,7 @@ static void unit14(i64 n[3])
 }
 
 
-static void place_posed(const struct md_model *o, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3],
+static void place_posed(const struct posing *P, const struct md_model *o, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3],
                         int32_t scale, int mirror)
 {
     int i, j;
@@ -1021,17 +1050,17 @@ static void place_posed(const struct md_model *o, int32_t x, int32_t y, int32_t 
         const int32_t *p = mv[o->v0 + i];
         i64 q[3];
         if (vnode[o->v0 + i] == SKINNED)
-            skin(o->v0 + i, 0, q);
+            skin(P, o->v0 + i, 0, q);
         else {
-            const int32_t *d = move[vnode[o->v0 + i]];
+            const int32_t *d = P->move[vnode[o->v0 + i]];
             for (j = 0; j < 3; j++)
                 q[j] = ((d[j * 4] * (i64)p[0] + d[j * 4 + 1] * (i64)p[1] + d[j * 4 + 2] * (i64)p[2]) >> 16) + d[j * 4 + 3];
         }
         if (mirror)
             q[0] = -q[0];
         for (j = 0; j < 3; j++)
-            wp[i][j] = (j == 0 ? x : j == 1 ? y : z)
-                     + (int32_t)((q[0] * basis[j][0] + q[1] * basis[j][1] + q[2] * basis[j][2]) * scale >> 18);
+            P->wp[i][j] = (j == 0 ? x : j == 1 ? y : z)
+                        + (int32_t)((q[0] * basis[j][0] + q[1] * basis[j][1] + q[2] * basis[j][2]) * scale >> 18);
     }
 }
 
@@ -1053,8 +1082,8 @@ static void pose_kept(const struct md_model *o, const int32_t (*world)[12], int3
         && kept_pose.scale == scale && kept_pose.mirror == mirror
         && !__builtin_memcmp(kept_pose.basis, basis, sizeof kept_pose.basis) && !__builtin_memcmp(kept_pose.world, world, bytes))
         return;
-    moves(o, world);
-    place_posed(o, x, y, z, basis, scale, mirror);
+    moves(&here, o, world);
+    place_posed(&here, o, x, y, z, basis, scale, mirror);
     kept_pose.o = o, kept_pose.at[0] = x, kept_pose.at[1] = y, kept_pose.at[2] = z;
     kept_pose.scale = scale, kept_pose.mirror = mirror;
     __builtin_memcpy(kept_pose.basis, basis, sizeof kept_pose.basis);
@@ -1062,62 +1091,99 @@ static void pose_kept(const struct md_model *o, const int32_t (*world)[12], int3
     posed_held = 1;
 }
 
-/* posed vertex i's light, by its normal turned as the pose turns it; -1 without one */
-static int32_t posed_light(const struct md_model *o, int i, const int32_t basis[3][3], int mirror)
+/* A posed body drawn: what md_draw_posed was given and what it reads,
+   and where it works. Drawn in the tick (out 0: dr_poly, with the
+   globals as ever), or in an early job (its polygons kept in out). */
+struct posed_body {
+    const struct md_model *o;
+    struct view v;
+    int32_t basis[3][3];
+    int mirror, paint;
+    const uint8_t *hide;
+    struct shade h;
+    struct dr_state st;                /* dr_poly's, at md_draw_posed */
+    struct posing P;
+    struct cam *cam;
+    int32_t *light, *fog;
+    uint8_t *known;                    /* 1 its fog worked out, 2 its light */
+#if RD_BANDS
+    struct dr_kept *out;
+    const int32_t (*world)[12];
+    int32_t at[3], scale;
+#endif
+};
+
+/* a face's light by its normal, and the share it leaves in *sun: through
+   dr_light in the tick (its lights kept for the frame), else afresh */
+static int32_t lit(const struct posed_body *b, i64 nx, i64 ny, i64 nz, int32_t *sun)
 {
+#if RD_BANDS
+    if (b->out)
+        return dr_light_share(nx, ny, nz, sun);
+#endif
+    (void)b;
+    dr_sun = *sun;
+    int32_t l = dr_light(nx, ny, nz);
+    *sun = dr_sun;
+    return l;
+}
+
+/* posed vertex i's light, by its normal turned as the pose turns it; -1 without one */
+static int32_t posed_light(const struct posed_body *b, int i, int32_t *sun)
+{
+    const struct md_model *o = b->o;
     const int8_t *n = mn[o->v0 + i];
     i64 t[3], w[3];
 
     if (!(n[0] | n[1] | n[2]))
         return -1;
     if (vnode[o->v0 + i] == SKINNED)
-        skin(o->v0 + i, 1, t);
+        skin(&b->P, o->v0 + i, 1, t);
     else
-        turn(vnode[o->v0 + i], n[0], n[1], n[2], t);
-    if (mirror)
+        turn(&b->P, vnode[o->v0 + i], n[0], n[1], n[2], t);
+    if (b->mirror)
         t[0] = -t[0];
     for (int j = 0; j < 3; j++)
-        w[j] = (t[0] * basis[j][0] + t[1] * basis[j][1] + t[2] * basis[j][2]) >> 7;
-    return dr_light(w[0], w[1], w[2]);
+        w[j] = (t[0] * b->basis[j][0] + t[1] * b->basis[j][1] + t[2] * b->basis[j][2]) >> 7;
+    return lit(b, w[0], w[1], w[2], sun);
 }
 
-int md_draw_posed(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3],
-                  int32_t scale, int mirror, const int32_t (*world)[12], const uint8_t *hide)
+/* The body's faces, its corners placed (wp): each turned to the eye lit,
+   fogged and handed on. sun is dr_sun as it goes, which a face's light
+   leaves and a polygon kept sets to DR_SOME. */
+static int body_faces(struct posed_body *b)
 {
-    static struct cam cam[MD_VERTS];
-    static int32_t light[MD_VERTS], fog[MD_VERTS];
-    static uint8_t known[MD_VERTS];    /* 1 its fog worked out, 2 its light */
-    const struct md_model *o;
+    const struct md_model *o = b->o;
+    const struct view *v = &b->v;
+    int32_t (*wp_)[3] = b->P.wp, *light = b->light, *fog = b->fog, sun = b->st.sun;
+    struct cam *cam = b->cam;
+    uint8_t *known = b->known;
     int i, j, drawn = 0, last = -1;
 
-    if (k < 0 || k >= md_n || md[k].m.nodes > 256 || far_off(md + k, v, x, y, z, scale))
-        return 0;
-    o = md + k;
-    pose_kept(o, world, x, y, z, basis, scale, mirror);
     /* Where each corner lands; its fog and light only when a face drawn
        asks. Lighting leaves the light's share in dr_sun, which a face reads
        after: the last corner with a normal is lit here, as when every
        corner was, and a corner lit later keeps dr_sun as it was. */
     for (i = 0; i < o->nv; i++) {
         const int8_t *n = mn[o->v0 + i];
-        cam[i] = vw_cam(v, wp[i][0], wp[i][1], wp[i][2]);
+        cam[i] = vw_cam(v, wp_[i][0], wp_[i][1], wp_[i][2]);
         known[i] = 0;
         last = n[0] | n[1] | n[2] ? i : last;
     }
     if (last >= 0)
-        light[last] = posed_light(o, last, basis, mirror), known[last] = 2;
+        light[last] = posed_light(b, last, &sun), known[last] = 2;
     for (i = 0; i < o->nt; i++) {
         const struct tri *q = mt + o->t0 + i;
         i64 n[3], s;
         struct dv d[3];
-        int32_t flat = -1, fsun = dr_sun;
-        if ((hide && hide[tnode[o->t0 + i]]) || (dr_out(cam[q->v[0]]) & dr_out(cam[q->v[1]]) & dr_out(cam[q->v[2]])))
+        int32_t flat = -1, fsun = sun;
+        if ((b->hide && b->hide[tnode[o->t0 + i]]) || (dr_out(cam[q->v[0]]) & dr_out(cam[q->v[1]]) & dr_out(cam[q->v[2]])))
             continue;
-        posed_normal(q, basis, mirror, 14, n);
-        s = n[0] * (v->x - wp[q->v[0]][0]) + n[1] * (v->y - wp[q->v[0]][1]) + n[2] * (v->z - wp[q->v[0]][2]);
+        posed_normal(&b->P, q, b->basis, b->mirror, 14, n);
+        s = n[0] * (v->x - wp_[q->v[0]][0]) + n[1] * (v->y - wp_[q->v[0]][1]) + n[2] * (v->z - wp_[q->v[0]][2]);
         if (s <= 0 && !q->two)
             continue;
-        if (q->skin && md_normals)
+        if (q->skin && b->h.normals)
             unit14(n);
         for (j = 0; j < 3; j++) {
             int vi = q->v[j];
@@ -1125,35 +1191,138 @@ int md_draw_posed(int k, const struct view *v, int32_t x, int32_t y, int32_t z, 
                 fog[vi] = dr_fog(cam[vi]), known[vi] |= 1;
             d[j].c = cam[vi];
             d[j].f = fog[vi];
-            if (q->glow && glow_ramp >= 0)
+            if (q->glow && b->h.glow >= 0)
                 d[j].l = 255;          /* it gives light: its full colour (md_light) */
             else {
                 if (s > 0 && !(known[vi] & 2)) {
-                    int32_t keep = dr_sun;
-                    light[vi] = posed_light(o, vi, basis, mirror), known[vi] |= 2;
-                    dr_sun = keep;
+                    int32_t keep = sun;
+                    light[vi] = posed_light(b, vi, &keep), known[vi] |= 2;
                 }
                 if (s <= 0 || light[vi] < 0) {
                     if (flat < 0)
-                        flat = s <= 0 ? dr_light(-n[0], -n[1], -n[2]) : dr_light(n[0], n[1], n[2]), fsun = dr_sun;
+                        flat = s <= 0 ? lit(b, -n[0], -n[1], -n[2], &sun) : lit(b, n[0], n[1], n[2], &sun), fsun = sun;
                     d[j].l = flat;
                 } else
                     d[j].l = light[vi];
             }
-            d[j].u = muv[o->v0 + vi][0] + (img_paint[q->img] ? md_paint * 8192 : 0), d[j].v = muv[o->v0 + vi][1];
+            d[j].u = muv[o->v0 + vi][0] + (img_paint[q->img] ? b->paint * 8192 : 0), d[j].v = muv[o->v0 + vi][1];
         }
-        if (md_level != 256 && !(q->glow && glow_ramp >= 0))
-            level(d);
-        int flags = 0;
-        if (md_normals)
-            lit_after(d, q, n, s);
+        if (b->h.level != 256 && !(q->glow && b->h.glow >= 0))
+            level(d, b->h.level);
+        int flags = 0, ramp = q->glow && b->h.glow >= 0 ? b->h.glow : 0;
+        if (b->h.normals)
+            lit_after(d, q, n, s, &b->h);
         else
-            flags = colour_light(d, q, o->v0, fsun);
+            flags = colour_light(d, q, o->v0, fsun, &b->h);
+#if RD_BANDS
+        if (b->out) {
+            b->st.img = &img[q->img];
+            b->st.lod = q->lod;
+            img_box(d, &img[q->img], b->st.box);
+            b->st.s = b->h.s, b->st.sun = sun;
+            dr_keep(b->out, d, 3, ramp, flags, &b->st);
+            sun = b->st.sun;
+            drawn++;
+            continue;
+        }
+#endif
+        dr_s = b->h.s, dr_nrm = b->h.nrm, dr_sun = sun;
         dr_img = &img[q->img];
         dr_img_lod = q->lod;
-        img_box(d, &img[q->img]);
-        dr_poly(d, 3, q->glow && glow_ramp >= 0 ? glow_ramp : 0, flags);
+        img_box(d, &img[q->img], dr_img_box);
+        dr_poly(d, 3, ramp, flags);
+        sun = dr_sun;
         drawn++;
+    }
+    b->st.sun = sun;
+    return drawn;
+}
+
+#if RD_BANDS
+int md_early = 1;
+
+/* an early job: a body posed, lit, and its polygons set up and kept, for
+   the job the tick kept in its place to draw (draw.h's dr_keep) */
+static void body_job(const void *arg, uint32_t *px, int y0, int y1)
+{
+    struct posed_body *b = (struct posed_body *)arg;
+    (void)px, (void)y0, (void)y1;
+    moves(&b->P, b->o, b->world);
+    place_posed(&b->P, b->o, b->at[0], b->at[1], b->at[2], (const int32_t (*)[3])b->basis, b->scale, b->mirror);
+    body_faces(b);
+}
+
+/* md_draw_posed's body kept for an early job: 1, or 0 if it must be
+   drawn now (no room, or what dr_keep cannot do) */
+static int body_early(const struct md_model *o, const struct view *v, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3],
+                      int32_t scale, int mirror, const int32_t (*world)[12], const uint8_t *hide)
+{
+    int nodes = o->m.nodes, nv_ = o->nv;
+    uint32_t at = ((uint32_t)sizeof(struct posed_body) + 7) & ~7u, w, mo, jm, p, c, l, f, k, h, size;
+
+#ifdef FLOP_DEV
+    if (dr_none)
+        return 0;
+#endif
+    if (!md_early || RD_INDOORS || dr_lamp)
+        return 0;
+    w = at, at += (uint32_t)nodes * 48;               /* the pose given */
+    mo = at, at += (uint32_t)nodes * 48;              /* the moves */
+    jm = at, at += (uint32_t)o->nj * 48;
+    p = at, at += (uint32_t)nv_ * 12;                 /* the corners */
+    c = at, at += (uint32_t)nv_ * (uint32_t)sizeof(struct cam);
+    l = at, at += (uint32_t)nv_ * 4;
+    f = at, at += (uint32_t)nv_ * 4;
+    k = at, at += ((uint32_t)nv_ + 7) & ~7u;
+    h = at, at += hide ? ((uint32_t)nodes + 7) & ~7u : 0;
+    size = at + (uint32_t)sizeof(struct dr_kept);
+    uint8_t *m = fr_early(body_job, size);
+    if (!m)
+        return 0;
+    struct posed_body *b = (struct posed_body *)m;
+    struct dr_kept *out = (struct dr_kept *)(m + at);
+    __builtin_memcpy(m + w, world, (uint32_t)nodes * 48);
+    if (hide)
+        __builtin_memcpy(m + h, hide, (uint32_t)nodes);
+    *b = (struct posed_body){ .o = o, .v = *v, .mirror = mirror, .paint = md_paint, .hide = hide ? m + h : 0,
+                        .P = { (int32_t (*)[12])(m + mo), (int32_t (*)[12])(m + jm), (int32_t (*)[3])(m + p) },
+                        .cam = (struct cam *)(m + c), .light = (int32_t *)(m + l), .fog = (int32_t *)(m + f), .known = m + k,
+                        .out = out, .world = (const int32_t (*)[12])(m + w), .at = { x, y, z }, .scale = scale };
+    __builtin_memcpy(b->basis, basis, sizeof b->basis);
+    shade_now(&b->h);
+    dr_state_now(&b->st);
+    dr_kept_init(out);
+    dr_kept_draw(out);
+    return 1;
+}
+#endif
+
+int md_draw_posed(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3],
+                  int32_t scale, int mirror, const int32_t (*world)[12], const uint8_t *hide)
+{
+    static struct cam cam[MD_VERTS];
+    static int32_t light[MD_VERTS], fog[MD_VERTS];
+    static uint8_t known[MD_VERTS];
+    const struct md_model *o;
+    int drawn;
+
+    if (k < 0 || k >= md_n || md[k].m.nodes > 256 || far_off(md + k, v, x, y, z, scale))
+        return 0;
+    o = md + k;
+#if RD_BANDS
+    if (body_early(o, v, x, y, z, basis, scale, mirror, world, hide))
+        drawn = 1, dr_sun = DR_SOME;   /* as when it draws a face */
+    else
+#endif
+    {
+        struct posed_body b = { .o = o, .v = *v, .mirror = mirror, .paint = md_paint, .hide = hide, .P = here,
+                          .cam = cam, .light = light, .fog = fog, .known = known };
+        __builtin_memcpy(b.basis, basis, sizeof b.basis);
+        shade_now(&b.h);
+        b.st.sun = dr_sun;
+        pose_kept(o, world, x, y, z, basis, scale, mirror);
+        drawn = body_faces(&b);
+        dr_sun = b.st.sun;
     }
     dr_img = 0;
     dr_img_lod = 15;
@@ -1182,7 +1351,7 @@ void md_cast_posed(int k, int32_t x, int32_t y, int32_t z, const int32_t basis[3
             continue;
         if (md_cast_sun) {
             i64 n[3];
-            posed_normal(q, basis, mirror, 0, n);
+            posed_normal(&here, q, basis, mirror, 0, n);
             if (unlit(q, n))
                 continue;
         }

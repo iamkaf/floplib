@@ -919,6 +919,18 @@ void *fr_early(fr_job *fn, uint32_t size)
     return l->room + at + 1;
 }
 
+void *fr_more(uint32_t size)
+{
+    struct list *l = kept;
+    uint32_t need = (size + 7) / 8, at = __atomic_fetch_add(&l->used, need, __ATOMIC_RELAXED);
+
+    if (need > ROOM || at > ROOM - need) {
+        __atomic_fetch_add(&fr_dropped, 1, __ATOMIC_RELAXED);
+        return 0;
+    }
+    return l->room + at;
+}
+
 void fr_stage(void)
 {
     if (kept->stage_now + 2 < FLOP_STAGES)

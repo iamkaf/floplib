@@ -135,7 +135,7 @@ void dr_begin(void)
    the light's share it left in dr_sun. dr_begin forgets them. */
 #define LIT 64
 static struct { i64 n[3]; int32_t l, sun; uint32_t frame; } lit_kept[LIT];
-static int32_t light(i64 nx, i64 ny, i64 nz);
+static int32_t light(i64 nx, i64 ny, i64 nz, int32_t *share);
 
 int32_t dr_light(i64 nx, i64 ny, i64 nz)
 {
@@ -149,14 +149,19 @@ int32_t dr_light(i64 nx, i64 ny, i64 nz)
         lit_kept[h].n[1] = ny;
         lit_kept[h].n[2] = nz;
         lit_kept[h].frame = lit_frame;
-        lit_kept[h].l = light(nx, ny, nz);
-        lit_kept[h].sun = dr_sun;
+        lit_kept[h].sun = dr_sun;      /* as it was, where light() leaves it (a normal of no length) */
+        lit_kept[h].l = light(nx, ny, nz, &lit_kept[h].sun);
     }
     dr_sun = lit_kept[h].sun;
     return lit_kept[h].l;
 }
 
-static int32_t light(i64 nx, i64 ny, i64 nz)
+int32_t dr_light_share(i64 nx, i64 ny, i64 nz, int32_t *share)
+{
+    return RD_INDOORS ? 128 : light(nx, ny, nz, share);
+}
+
+static int32_t light(i64 nx, i64 ny, i64 nz, int32_t *share)
 {
     i64 d, len, m = nx < 0 ? -nx : nx;
 
@@ -180,14 +185,14 @@ static int32_t light(i64 nx, i64 ny, i64 nz)
            less only where it grazes. */
         i64 sky, sn;
         len = fx_len(nx, ny, nz);
-        dr_sun = 0;
+        *share = 0;
         if (!len)
             return place->shade;
         sky = place->shade * (len + ny) / (2 * len);
         d = (nx * sun[0] + ny * sun[1] + nz * sun[2]) / len;
         sn = d <= 0 ? 0 : d >= 7000 ? 191 : d >= 2000 ? 128 : d * 128 / 2000;
         sn = sky + sn > 255 ? 255 - sky : sn;
-        dr_sun = (int32_t)sn;
+        *share = (int32_t)sn;
         return (int32_t)(sky + sn);
     }
     len = fx_sqrt((uint64_t)(nx * nx + ny * ny + nz * nz));
@@ -204,7 +209,7 @@ static int32_t light(i64 nx, i64 ny, i64 nz)
         i64 l = sky + (d * (255 - place->shade) >> 14);
         c = c < 0 ? 0 : c * (255 - place->shade) >> 14;
         c = c > l ? l : c;
-        dr_sun = (int32_t)(c > 253 ? 253 : c);
+        *share = (int32_t)(c > 253 ? 253 : c);
         return (int32_t)l;
     }
 }
@@ -1896,16 +1901,165 @@ static void poly_job(const void *arg, uint32_t *px, int y0, int y1)
 }
 #endif
 
-void dr_poly_any(const struct dv *in, int n, int ramp, int cull, int any)
+/* A polygon clipped to the view, projected, culled and set up to fill:
+   its corners in s and its texture's tile in tp (*tx, or 0 for none);
+   with what it is drawn with read from st, never the globals, so an
+   early job may set one up (dr_keep) while another thread does the same.
+   0 if nothing of it is left to draw. */
+static int setup(const struct dv *in, int n, int ramp, int cull, int any, const struct dr_state *st,
+                 struct sv *s, struct tp *tp, const struct tp **tx)
 {
     struct dv buf[2][DR_MAXN + 5];
-    struct sv s[DR_MAXN + 5];
     const struct dv *v = in;
-    int i, k, m, glow = place->glow >> ramp & 1, all = 31;
+    int i, k, m, glow = place->glow >> ramp & 1;
     int32_t below;                     /* the paving a step below its light (pave_step) */
     i64 area = 0;
+
+    /* Sutherland and Hodgman, one plane at a time, for the planes some
+       corner is outside. */
+    for (unsigned planes = (unsigned)any & 31; planes; planes &= planes - 1) {
+        k = __builtin_ctz(planes);
+        struct dv *o = v == buf[0] ? buf[1] : buf[0];
+        for (m = 0, i = 0; i < n; i++) {
+            const struct dv *p = v + i, *q = v + (i + 1 < n ? i + 1 : 0);
+            i64 dp = inside(p->c, k), dq = inside(q->c, k);
+            if (dp >= 0)
+                o[m++] = *p;
+            if ((dp >= 0) != (dq >= 0)) {
+                /* From the corner inside, so that two polygons sharing the
+                   edge, which go along it opposite ways, cut it at the
+                   same point. */
+                const struct dv *w = dp >= 0 ? p : q, *x = dp >= 0 ? q : p;
+                i64 dw = dp >= 0 ? dp : dq, t = (dw << 16) / (dp >= 0 ? dp - dq : dq - dp);
+                o[m].c.r = mix(w->c.r, x->c.r, t);
+                o[m].c.u = mix(w->c.u, x->c.u, t);
+                o[m].c.a = mix(w->c.a, x->c.a, t);
+                o[m].l = mix(w->l, x->l, t);
+                if (MORE && st->img) {
+                    o[m].u = mix(w->u, x->u, t);
+                    o[m].v = mix(w->v, x->v, t);
+#if RD_TINT
+                    if (cull & DR_TINT) {
+                        o[m].rg = (int16_t)mix(w->rg, x->rg, t);
+                        o[m].bg = (int16_t)mix(w->bg, x->bg, t);
+                    }
+#endif
+                }
+                o[m++].f = mix(w->f, x->f, t);
+            }
+        }
+        if (m < 3)
+            return 0;
+        v = o;
+        n = m;
+    }
+    below = glow || (cull & DR_OWN) ? 0 : pave_tab[ramp & (FR_RAMPS - 1)];
+    for (i = 0; i < n; i++) {
+        int32_t a = v[i].c.a < VW_NEAR ? VW_NEAR : v[i].c.a, l = v[i].l, f = v[i].f;
+        s[i].x = FR_W * HALF + (int32_t)((i64)v[i].c.r * VW_F * ONE / a);
+        s[i].y = FR_H * HALF - (int32_t)((i64)v[i].c.u * VW_F * ONE / a);
+        s[i].z = (int32_t)(FR_ZK / a);
+        f = glow ? f / 2 : f;
+        if (st->lamp && seen && !glow) {   /* back into the world: unturn() without its scale */
+            i64 cr = v[i].c.r, cu = v[i].c.u;
+            if (vw.zoom != 256)
+                cr = cr * 256 / vw.zoom, cu = cu * 256 / vw.zoom;
+#if VW_ROLL
+            i64 w[3];
+            vw_back(&vw, cr, cu, v[i].c.a, w);
+            l = st->lamp(vw.x + (int32_t)w[0], vw.y + (int32_t)w[1], vw.z + (int32_t)w[2], l);
+#else
+            i64 h = ((i64)v[i].c.a * vw.cp22 - cu * vw.sp22) >> 22;   /* vw_cam's own sines, Q22 */
+            l = st->lamp(vw.x + (int32_t)((cr * vw.cy22 + h * vw.sy22) >> 22), vw.y + (int32_t)((cu * vw.cp22 + (i64)v[i].c.a * vw.sp22) >> 22),
+                         vw.z + (int32_t)((h * vw.cy22 - cr * vw.sy22) >> 22), l);
+#endif
+        }
+        l -= below;
+        /* Half a step up, so that rounding across the face never takes a
+           level below 0 or above 255. */
+#if RD_TINT
+        s[i].rg = difference(st->img && (cull & DR_TINT) ? v[i].rg : 0);
+        s[i].bg = difference(st->img && (cull & DR_TINT) ? v[i].bg : 0);
+#endif
+        s[i].l = (l < 0 ? 0 : l > 255 ? 255 : l) << 16 | 0x8000;
+        s[i].f = (f < 0 ? 0 : f > 255 ? 255 : f) << 16 | 0x8000;
+    }
+    if ((cull & 1) && !st->both) {
+        for (i = 0; i < n; i++) {
+            const struct sv *p = s + i, *q = s + (i + 1 < n ? i + 1 : 0);
+            area += (i64)p->x * q->y - (i64)q->x * p->y;
+        }
+        if (area <= 0)
+            return 0;
+    }
+    tp->img = 0;
+    if (MORE && st->img) {
+        /* Interpolate offsets from one corner. Translating every UV by
+           whole repeats now leaves the planes unchanged, even on a slope.
+           Add the origin back in Q16 texels when taking each sample. */
+        i64 w = (i64)1 << st->img->wlog, h = (i64)1 << st->img->hlog;
+
+        tp->img = st->img;
+        tp->ou = (uint32_t)(v->u * w);
+        tp->ov = (uint32_t)(v->v * h);
+        *tx = tp;
+        for (i = 0; i < n; i++) {
+            s[i].s = ((((i64)v[i].u - v->u) * w) >> 8) * s[i].z >> 8;
+            s[i].t = ((((i64)v[i].v - v->v) * h) >> 8) * s[i].z >> 8;
+        }
+    } else
+        *tx = glow || (cull & DR_FLAT) || st->decal || st->lay ? 0 : texture(tp, v, n, ramp, s);
+    return n;
+}
+
+/* the light's share, for the shadows (shadow.h): the caller's, or while
+   they are on, what dr_light last gave, unless it glows */
+static uint32_t share(const struct dr_state *st, int ramp)
+{
+    return (uint32_t)(st->s >= 0 ? st->s : st->on && !(place->glow >> ramp & 1) ? st->sun : 0);
+}
+
+void dr_state_now(struct dr_state *st)
+{
+    *st = (struct dr_state){ dr_img, { dr_img_box[0], dr_img_box[1], dr_img_box[2], dr_img_box[3] }, dr_img_lod, dr_img_aniso,
+                             dr_decal, dr_soft, dr_lay, dr_both, dr_s, dr_sun, sh_on, dr_lamp };
+}
+
+#if RD_BANDS
+/* the rows a polygon's job reaches, before they are held to the picture */
+static void rows(const struct sv *s, int n, int *lo, int *hi)
+{
+    int32_t a = s[0].y, b = s[0].y;
+    for (int i = 1; i < n; i++)
+        a = s[i].y < a ? s[i].y : a, b = s[i].y > b ? s[i].y : b;
+    *lo = (a - LAY_REACH) >> SUB, *hi = ((b + LAY_REACH) >> SUB) + 2;
+}
+
+static uint32_t pjob_size(int n, const struct tp *tx)
+{
+    return (uint32_t)(sizeof(struct pjob) + n * sizeof(struct sv) + (tx ? sizeof *tx : 0));
+}
+
+static void pjob_fill(struct pjob *p, const struct sv *s, int n, const struct tp *tx, int ramp, const struct dr_state *st)
+{
+    p->md = (struct mode){ st->decal, st->soft, st->lod, st->aniso, { st->box[0], st->box[1], st->box[2], st->box[3] } };
+    p->base = FR_WORD(ramp, 0, RP_SKY, 0) | share(st, ramp) << 24;
+    p->n = (int16_t)n;
+    p->lay = st->lay && !tx && !(MORE && st->img);
+    p->tp = tx != 0;
+    __builtin_memcpy(p->s, s, n * sizeof *s);
+    if (tx)
+        __builtin_memcpy(p->s + n, tx, sizeof *tx);
+}
+#endif
+
+void dr_poly_any(const struct dv *in, int n, int ramp, int cull, int any)
+{
+    struct sv s[DR_MAXN + 5];
     struct tp tp;
     const struct tp *tx;
+    struct dr_state st;
+    int i, m, glow = place->glow >> ramp & 1, all = 31;
 
 #ifdef FLOP_DEV
     if (dr_none)
@@ -1928,7 +2082,7 @@ void dr_poly_any(const struct dv *in, int n, int ramp, int cull, int any)
     }
     if (any < 0) {                     /* dr_poly: the corners' sides not asked yet */
         for (any = 0, i = 0; i < n; i++) {
-            m = dr_out(v[i].c);
+            m = dr_out(in[i].c);
             any |= m;
             all &= m;
         }
@@ -1940,129 +2094,113 @@ void dr_poly_any(const struct dv *in, int n, int ramp, int cull, int any)
         normal_of = in;                /* its normal is worked out if dr_lamp asks (dr_normal) */
         dr_npoly++;
     }
-    /* Sutherland and Hodgman, one plane at a time, for the planes some
-       corner is outside. */
-    for (unsigned planes = (unsigned)any & 31; planes; planes &= planes - 1) {
-        k = __builtin_ctz(planes);
-        struct dv *o = v == buf[0] ? buf[1] : buf[0];
-        for (m = 0, i = 0; i < n; i++) {
-            const struct dv *p = v + i, *q = v + (i + 1 < n ? i + 1 : 0);
-            i64 dp = inside(p->c, k), dq = inside(q->c, k);
-            if (dp >= 0)
-                o[m++] = *p;
-            if ((dp >= 0) != (dq >= 0)) {
-                /* From the corner inside, so that two polygons sharing the
-                   edge, which go along it opposite ways, cut it at the
-                   same point. */
-                const struct dv *w = dp >= 0 ? p : q, *x = dp >= 0 ? q : p;
-                i64 dw = dp >= 0 ? dp : dq, t = (dw << 16) / (dp >= 0 ? dp - dq : dq - dp);
-                o[m].c.r = mix(w->c.r, x->c.r, t);
-                o[m].c.u = mix(w->c.u, x->c.u, t);
-                o[m].c.a = mix(w->c.a, x->c.a, t);
-                o[m].l = mix(w->l, x->l, t);
-                if (MORE && dr_img) {
-                    o[m].u = mix(w->u, x->u, t);
-                    o[m].v = mix(w->v, x->v, t);
-#if RD_TINT
-                    if (cull & DR_TINT) {
-                        o[m].rg = (int16_t)mix(w->rg, x->rg, t);
-                        o[m].bg = (int16_t)mix(w->bg, x->bg, t);
-                    }
-#endif
-                }
-                o[m++].f = mix(w->f, x->f, t);
-            }
-        }
-        if (m < 3)
-            return;
-        v = o;
-        n = m;
-    }
-    below = glow || (cull & DR_OWN) ? 0 : pave_tab[ramp & (FR_RAMPS - 1)];
-    for (i = 0; i < n; i++) {
-        int32_t a = v[i].c.a < VW_NEAR ? VW_NEAR : v[i].c.a, l = v[i].l, f = v[i].f;
-        s[i].x = FR_W * HALF + (int32_t)((i64)v[i].c.r * VW_F * ONE / a);
-        s[i].y = FR_H * HALF - (int32_t)((i64)v[i].c.u * VW_F * ONE / a);
-        s[i].z = (int32_t)(FR_ZK / a);
-        f = glow ? f / 2 : f;
-        if (dr_lamp && seen && !glow) {   /* back into the world: unturn() without its scale */
-            i64 cr = v[i].c.r, cu = v[i].c.u;
-            if (vw.zoom != 256)
-                cr = cr * 256 / vw.zoom, cu = cu * 256 / vw.zoom;
-#if VW_ROLL
-            i64 w[3];
-            vw_back(&vw, cr, cu, v[i].c.a, w);
-            l = dr_lamp(vw.x + (int32_t)w[0], vw.y + (int32_t)w[1], vw.z + (int32_t)w[2], l);
-#else
-            i64 h = ((i64)v[i].c.a * vw.cp22 - cu * vw.sp22) >> 22;   /* vw_cam's own sines, Q22 */
-            l = dr_lamp(vw.x + (int32_t)((cr * vw.cy22 + h * vw.sy22) >> 22), vw.y + (int32_t)((cu * vw.cp22 + (i64)v[i].c.a * vw.sp22) >> 22),
-                        vw.z + (int32_t)((h * vw.cy22 - cr * vw.sy22) >> 22), l);
-#endif
-        }
-        l -= below;
-        /* Half a step up, so that rounding across the face never takes a
-           level below 0 or above 255. */
-#if RD_TINT
-        s[i].rg = difference(dr_img && (cull & DR_TINT) ? v[i].rg : 0);
-        s[i].bg = difference(dr_img && (cull & DR_TINT) ? v[i].bg : 0);
-#endif
-        s[i].l = (l < 0 ? 0 : l > 255 ? 255 : l) << 16 | 0x8000;
-        s[i].f = (f < 0 ? 0 : f > 255 ? 255 : f) << 16 | 0x8000;
-    }
-    if ((cull & 1) && !dr_both) {
-        for (i = 0; i < n; i++) {
-            const struct sv *p = s + i, *q = s + (i + 1 < n ? i + 1 : 0);
-            area += (i64)p->x * q->y - (i64)q->x * p->y;
-        }
-        if (area <= 0)
-            return;
-    }
-    tp.img = 0;
-    if (MORE && dr_img) {
-        /* Interpolate offsets from one corner. Translating every UV by
-           whole repeats now leaves the planes unchanged, even on a slope.
-           Add the origin back in Q16 texels when taking each sample. */
-        i64 w = (i64)1 << dr_img->wlog, h = (i64)1 << dr_img->hlog;
-
-        tp.img = dr_img;
-        tp.ou = (uint32_t)(v->u * w);
-        tp.ov = (uint32_t)(v->v * h);
-        tx = &tp;
-        for (i = 0; i < n; i++) {
-            s[i].s = ((((i64)v[i].u - v->u) * w) >> 8) * s[i].z >> 8;
-            s[i].t = ((((i64)v[i].v - v->v) * h) >> 8) * s[i].z >> 8;
-        }
-    } else
-        tx = glow || (cull & DR_FLAT) || dr_decal || dr_lay ? 0 : texture(&tp, v, n, ramp, s);
-    {
-        /* the light's share, for the shadows (shadow.h): the caller's, or
-           while they are on, what dr_light last gave, unless it glows */
-        uint32_t sp = (uint32_t)(dr_s >= 0 ? dr_s : sh_on && !glow ? dr_sun : 0);
+    dr_state_now(&st);
+    n = setup(in, n, ramp, cull, any, &st, s, &tp, &tx);
+    if (!n)
+        return;
 #if RD_BANDS
+    {
         /* kept, with all it is drawn with, and drawn a band at a time */
-        int32_t lo = s[0].y, hi = s[0].y;
-        for (i = 1; i < n; i++)
-            lo = s[i].y < lo ? s[i].y : lo, hi = s[i].y > hi ? s[i].y : hi;
-        struct pjob *p = fr_defer(poly_job, (lo - LAY_REACH) >> SUB, ((hi + LAY_REACH) >> SUB) + 2,
-                                  (uint32_t)(sizeof *p + n * sizeof *s + (tx ? sizeof *tx : 0)));
-        if (p) {
-            p->md = (struct mode){ dr_decal, dr_soft, dr_img_lod, dr_img_aniso,
-                                   { dr_img_box[0], dr_img_box[1], dr_img_box[2], dr_img_box[3] } };
-            p->base = FR_WORD(ramp, 0, RP_SKY, 0) | sp << 24;
-            p->n = n;
-            p->lay = dr_lay && !tx && !(MORE && dr_img);
-            p->tp = tx != 0;
-            __builtin_memcpy(p->s, s, n * sizeof *s);
-            if (tx)
-                __builtin_memcpy(p->s + n, tx, sizeof *tx);
-        }
+        int lo, hi;
+        rows(s, n, &lo, &hi);
+        struct pjob *p = fr_defer(poly_job, lo, hi, pjob_size(n, tx));
+        if (p)
+            pjob_fill(p, s, n, tx, ramp, &st);
+    }
 #else
+    {
+        uint32_t base = FR_WORD(ramp, 0, RP_SKY, 0) | share(&st, ramp) << 24;
         for (i = 1; i + 1 < n; i++)
             if (dr_lay && !tx && !(MORE && dr_img))
-                lay_tri(s, s + i, s + i + 1, FR_WORD(ramp, 0, RP_SKY, 0) | sp << 24);
+                lay_tri(s, s + i, s + i + 1, base);
             else
-                tri(s, s + i, s + i + 1, FR_WORD(ramp, 0, RP_SKY, 0) | sp << 24, tx);
-#endif
+                tri(s, s + i, s + i + 1, base, tx);
     }
+#endif
     dr_sun = DR_SOME;
 }
+
+#if RD_BANDS
+/* ---- polygons kept by an early job (draw.h's dr_keep) ---- */
+
+/* A kept polygon: the rows its job reaches, held to the picture, and its
+   size, before its job's arg; kept in chunks taken from the frame's room
+   (frame.h's fr_more), each after the last. */
+struct kept_poly { uint16_t lo, hi; uint32_t size; };
+struct chunk { struct chunk *next; uint32_t used, room; };
+#define CHUNK (32 << 10)
+
+int dr_keep(struct dr_kept *k, const struct dv *in, int n, int ramp, int cull, struct dr_state *st)
+{
+    struct sv s[DR_MAXN + 5];
+    struct tp tp;
+    const struct tp *tx;
+    int i, any = 0, all = 31, lo, hi;
+
+    for (i = 0; i < n; i++) {
+        int m = dr_out(in[i].c);
+        any |= m;
+        all &= m;
+    }
+    if (all)
+        return 0;
+    n = setup(in, n, ramp, cull, any, st, s, &tp, &tx);
+    if (!n)
+        return 0;
+    rows(s, n, &lo, &hi);
+    lo = lo < 0 ? 0 : lo;
+    hi = hi > fr_h ? fr_h : hi;
+    if (lo < hi) {
+        uint32_t size = (pjob_size(n, tx) + 7) & ~7u, need = (uint32_t)sizeof(struct kept_poly) + size;
+        struct chunk *c = k->last;
+        if (!c || c->used + need > c->room) {
+            uint32_t room = need > CHUNK ? need : CHUNK;
+            struct chunk *d = fr_more((uint32_t)sizeof *d + room);
+            if (!d)
+                goto none;
+            d->next = 0, d->used = 0, d->room = room;
+            if (c)
+                c->next = d;
+            else
+                k->first = d;
+            k->last = c = d;
+        }
+        struct kept_poly *e = (struct kept_poly *)((uint8_t *)(c + 1) + c->used);
+        e->lo = (uint16_t)lo, e->hi = (uint16_t)hi, e->size = size;
+        pjob_fill((struct pjob *)(e + 1), s, n, tx, ramp, st);
+        c->used += need;
+        k->lo = lo < k->lo ? lo : k->lo;
+        k->hi = hi > k->hi ? hi : k->hi;
+    }
+none:
+    st->sun = DR_SOME;
+    return 1;
+}
+
+static void kept_job(const void *arg, uint32_t *px, int y0, int y1)
+{
+    const struct dr_kept *k = *(struct dr_kept *const *)arg;
+    if (k->lo >= y1 || k->hi <= y0)
+        return;
+    for (const struct chunk *c = k->first; c; c = c->next)
+        for (uint32_t at = 0; at < c->used;) {
+            const struct kept_poly *e = (const struct kept_poly *)((const uint8_t *)(c + 1) + at);
+            if (e->lo < y1 && e->hi > y0)
+                poly_job(e + 1, px, e->lo > y0 ? e->lo : y0, e->hi < y1 ? e->hi : y1);
+            at += (uint32_t)sizeof *e + e->size;
+        }
+}
+
+void dr_kept_init(struct dr_kept *k)
+{
+    k->first = k->last = 0;
+    k->lo = 1 << 30, k->hi = 0;
+}
+
+void dr_kept_draw(struct dr_kept *k)
+{
+    struct dr_kept **a = fr_defer(kept_job, 0, fr_h, sizeof *a);
+    if (a)
+        *a = k;
+}
+#endif
