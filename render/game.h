@@ -76,6 +76,11 @@
      RD_WATER(g, x, y, z): on a city, a pixel of water (a share of 254),
      its word g and where it is: the game's to move and light. Default
      none.
+   - RD_INK_FONT: the outline font ink.c draws its words in (ink.h's
+     ink_words), a header made by tools/inkfont from the game's own
+     TrueType font (a header name, "x.h" or <x.h>). The game ships its
+     font's notice in its own credits, and pack/credits needs no ink part
+     for it. Default render/ink-font.h, Noto Serif Medium.
    - RD_SPAN(what): the work since the last mark was that name's, for a
      harness that counts. Default nothing.
    - RD_EDGES: a harness's count of how the shadows decided each pixel

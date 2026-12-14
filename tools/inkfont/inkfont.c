@@ -6,6 +6,11 @@
      cc -O2 -o inkfont tools/inkfont/inkfont.c
      inkfont FONT.ttf > render/ink-font.h
 
+   or a game's own font, which render/game.h's RD_INK_FONT names, its
+   header's name given so that the header says whose it is:
+
+     inkfont FONT.ttf NAME.h > NAME.h
+
    The table's grid is GRID font units: a point is kept to the grid, as
    a delta from the point before in a signed byte, and a step longer than
    a byte holds is split with points on the curve between. Each glyph is
@@ -168,7 +173,7 @@ int main(int argc, char **argv)
     static long at[128];
     int codes[128], ncodes = 0, upem, cap;
 
-    if (argc != 2) { fprintf(stderr, "usage: inkfont FONT.ttf > render/ink-font.h\n"); return 2; }
+    if (argc != 2 && argc != 3) { fprintf(stderr, "usage: inkfont FONT.ttf [NAME.h] > render/ink-font.h, or NAME.h\n"); return 2; }
     in = fopen(argv[1], "rb");
     if (!in) { perror(argv[1]); return 1; }
     f = malloc(1 << 24);
@@ -279,8 +284,12 @@ int main(int argc, char **argv)
         }
     }
 
-    printf("/* render/ink-font.h: made by tools/inkfont from a TrueType font; do not edit.\n"
-           "   The outlines are the font's, under its licence (render/ink-font.txt). */\n\n");
+    if (argc == 2)
+        printf("/* render/ink-font.h: made by tools/inkfont from a TrueType font; do not edit.\n"
+               "   The outlines are the font's, under its licence (render/ink-font.txt). */\n\n");
+    else                               /* a game's own (render/game.h's RD_INK_FONT) */
+        printf("/* %s: made by tools/inkfont from a TrueType font; do not edit.\n"
+               "   The outlines are the font's, under its licence, which the game's credits carry. */\n\n", argv[2]);
     printf("#define INK_GRID %d          /* font units to a step of the grid, 1000 to the em */\n", GRID);
     printf("#define INK_CAP %d           /* the capitals' height, in font units */\n", cap);
     printf("#define INK_GLYPHS %d\n\n", ncodes);

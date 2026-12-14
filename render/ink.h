@@ -66,7 +66,8 @@ void ink_quad(int cx, int cy, int x, int y);   /* a curve to (x, y), drawn towar
 void ink_close(void);                          /* back to the contour's start, for a stroke */
 void ink_fill(uint32_t rgb, int a);            /* each contour closed, inside by the winding: overlaps once */
 void ink_stroke(int width, uint32_t rgb, int a);   /* round at the joins and ends */
-/* Words in the outline font (ink-font.h, made by tools/inkfont from a
+/* Words in the outline font (ink-font.h, or the game's own that
+   render/game.h's RD_INK_FONT names, made by tools/inkfont from a
    TrueType font): ASCII's printable letters, and in UTF-8 the six of
    INK_EXTRA; anything else is a space. (x, y) is where the baseline
    starts, size the capitals' height. ink_track spaces the letters wider

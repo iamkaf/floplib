@@ -751,7 +751,11 @@ void ink_stroke(int width, uint32_t rgb, int a)
 
 /* ---- the outline font's words */
 
+#ifdef RD_INK_FONT
+#include RD_INK_FONT                    /* the game's own (game.h) */
+#else
 #include "ink-font.h"
+#endif
 
 int ink_track, ink_slant, ink_wide = 256, ink_halo_w;
 uint32_t ink_halo;

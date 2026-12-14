@@ -15,7 +15,9 @@
 #
 #   opus     sound/opus.c (SFX_OPUS): libopus's BSD notice (opus/COPYING)
 #   ink      render/ink.c: Noto Serif Medium's copyright and the SIL Open
-#            Font License 1.1 (render/ink-font.txt)
+#            Font License 1.1 (render/ink-font.txt); not for a game that
+#            draws in a font of its own (render/game.h's RD_INK_FONT),
+#            whose notice is in the game's own credits
 #   yapper   sound/talk.c: Yapper's MIT notice (yapper/LICENSE) and the
 #            notices of the data its voices hold (yapper/NOTICE)
 #
