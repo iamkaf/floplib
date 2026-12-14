@@ -78,6 +78,8 @@ jobs:
         run: tests/sfx
       - name: Opus, held to libopus's reference vectors
         run: tests/opus
+      - name: An Opus rate picked by masked error
+        run: tests/pick
       - name: The music player
         run: tests/music
       - name: The save in two slots

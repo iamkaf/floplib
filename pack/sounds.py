@@ -13,12 +13,14 @@ The text, '#' to the end of a line a comment, a sound a line:
                    keeps a gun's top and a casing's shimmer, at full scale;
                    a path from the text's folder. Or, for Opus, a loop
                    sheet (a .txt, below): a piece of music, its layers
-        CODEC      mulaw (a byte a sample) for anything with a sharp
-                   attack: IMA ADPCM's step lags a sudden edge and smears
-                   it; adpcm (half that) where its noise stays 30 dB under
-                   the sound: voices, roars, a heartbeat; opus (pack/opus.h:
-                   resampled to 48 kHz and coded by CELT at kbps=), a
-                   quarter of mu-law's bytes or less, for anything long
+        CODEC      opus (pack/opus.h: resampled to 48 kHz and coded by
+                   CELT at kbps=), a quarter of mu-law's bytes or less,
+                   whose short blocks keep a sharp attack, for most
+                   things; mulaw (a byte a sample) for a short click or
+                   step, kept cleaner than Opus under 96 kbps, where it
+                   costs no more on the disk once the section is packed;
+                   adpcm (half that) where its noise stays 30 dB under the
+                   sound, though IMA ADPCM's step lags a sudden edge
         class=C    the sound standard's class (tools/loud/standard.txt):
                    near, far, ui, bed, wind, music, voice, gun, foley, score
                    (default near)
@@ -33,6 +35,13 @@ The text, '#' to the end of a line a comment, a sound a line:
         loop=1     it loops (default 0: once)
         kbps=N     Opus's rate, 6 to 255 kbps (default 32); for a sheet,
                    one for every layer or one a layer, split by / (26/18/20)
+        pick=P     Opus at the rates that keep it as accurate as P, in the
+                   fewest bytes, by pack/pick.h's meter of masked error:
+                   kbps, Opus at kbps= (never more bytes than it); mulaw
+                   or adpcm, that codec at the WAV's rate (no kbps=), and
+                   refused where no Opus to 128 kbps is as accurate (keep
+                   that sound in its codec). Not for a sheet. Each sound
+                   is coded some dozens of times, so it packs slower
 
 A loop sheet, as a music desk hands a piece over: key=value lines, a
 heading, and a row a layer, every number a frame at 48 kHz:
@@ -61,6 +70,7 @@ import sys
 
 OPTIONS = [("--sounds", "content/sounds/sounds.txt")]
 C = ["sounds.c"]
+PICKS = ["kbps", "mulaw", "adpcm"]
 CLASSES = ["near", "far", "ui", "bed", "wind", "music", "voice", "gun", "foley", "score"]
 MOST = {"vol": 65535, "pri": 255, "near": 65535, "vary": 100, "room": 255, "loop": 1}
 DEFAULT = {"vol": 4096, "pri": 128, "near": 0, "vary": 0, "room": 0, "loop": 0}
@@ -146,7 +156,7 @@ def ima(v, pred, index):
     return nib, pred, max(0, min(88, index + MOVES[nib & 7]))
 
 
-def adpcm(x):
+def adpcm_start(x):
     best = None
     for start in range(89):             # the step index that follows its first 256 samples best
         pred, index, err = x[0], start, 0
@@ -155,19 +165,24 @@ def adpcm(x):
             err += (v - pred) * (v - pred)
         if best is None or err < best[0]:
             best = (err, start)
-    pred, index, nibs = x[0], best[1], []
+    return best[1]
+
+
+def adpcm(x):
+    start = adpcm_start(x)
+    pred, index, nibs = x[0], start, []
     for v in x[1:]:
         nib, pred, index = ima(v, pred, index)
         nibs.append(nib)
     if len(nibs) & 1:
         nibs.append(0)
-    return struct.pack("<hBB", x[0], best[1], 0) + bytes(nibs[i] | nibs[i + 1] << 4 for i in range(0, len(nibs), 2))
+    return struct.pack("<hBB", x[0], start, 0) + bytes(nibs[i] | nibs[i + 1] << 4 for i in range(0, len(nibs), 2))
 
 
 def opusenc():
-    """pack/opusenc.c, built once: pack/opus.h, which codes Opus for sounds.c too."""
+    """pack/opusenc.c, built once: pack/opus.h and pick.h, which code Opus for sounds.c too."""
     src = os.path.join(PACK, "opusenc.c")
-    deps = [src, os.path.join(PACK, "opus.h"), os.path.join(PACK, "maker.h")]
+    deps = [src, os.path.join(PACK, "opus.h"), os.path.join(PACK, "pick.h"), os.path.join(PACK, "maker.h")]
     if not os.path.exists(TOOL) or any(os.path.getmtime(TOOL) < os.path.getmtime(d) for d in deps):
         os.makedirs(os.path.dirname(TOOL), exist_ok=True)
         subprocess.run(["cc", "-O2", "-o", TOOL, src], check=True)
@@ -178,10 +193,37 @@ def at48(n, rate):
     return (n * 48000 + rate // 2) // rate
 
 
-def opus(x, rate, loop, kbps):
-    """x at rate, looping from frame loop (None: once), as an Opus stream: its bytes, frames and loop at 48 kHz."""
-    out = subprocess.run([opusenc(), str(rate), str(kbps), str(-1 if loop is None else loop)],
-                         input=struct.pack(f"<{len(x)}h", *x), capture_output=True, check=True).stdout
+def heard(pick, x):
+    """x as a game plays it back in mu-law or ADPCM (sound/sfx.c's frame())."""
+    if pick == "mulaw":
+        out = []
+        for u in mulaw(x):
+            u ^= 0xFF
+            t = ((u & 0x0F) << 3) + 0x84 << ((u & 0x70) >> 4)
+            out.append(0x84 - t if u & 0x80 else t - 0x84)
+        return out
+    pred, index, out = x[0], adpcm_start(x), [x[0]]
+    for v in x[1:]:
+        _, pred, index = ima(v, pred, index)
+        out.append(pred)
+    return out
+
+
+def opus(x, rate, loop, kbps, pick=None, where=None, name=None):
+    """x at rate, looping from frame loop (None: once), as an Opus stream: its bytes, frames and loop at 48 kHz;
+    picked to keep it as accurate as pick (pack/pick.h) if pick is not None."""
+    args = [opusenc(), str(rate), str(kbps), str(-1 if loop is None else loop)]
+    pcm = struct.pack(f"<{len(x)}h", *x)
+    if pick == "kbps":
+        args.append("kbps")
+    elif pick is not None:
+        args.append("like")
+        pcm += struct.pack(f"<{len(x)}h", *heard(pick, x))
+    r = subprocess.run(args, input=pcm, capture_output=True)
+    if r.returncode and pick not in (None, "kbps") and b"as accurate as like" in r.stderr:
+        die(f"{where}: no Opus to 128 kbps keeps {name} as accurate as {pick} does")
+    r.check_returncode()
+    out = r.stdout
     return out, at48(len(x), rate), 0 if loop is None else at48(loop, rate)
 
 
@@ -274,11 +316,11 @@ def read(path):
             if len(w) < 3 or w[2] not in ("mulaw", "adpcm", "opus"):
                 die(f"{where}: NAME FILE mulaw|adpcm|opus key=value ...")
             codec = ("mulaw", "adpcm", "opus").index(w[2])
-            o, seen, kbps = dict(DEFAULT, cls=0), set(), None
+            o, seen, kbps, pick = dict(DEFAULT, cls=0), set(), None, None
             for kv in w[3:]:
                 k, eq, v = kv.partition("=")
-                if not eq or k in seen or (k not in ("class", "kbps") and k not in MOST):
-                    die(f"{where}: {kv} is not one of class= vol= pri= near= vary= room= loop= kbps=, each once")
+                if not eq or k in seen or (k not in ("class", "kbps", "pick") and k not in MOST):
+                    die(f"{where}: {kv} is not one of class= vol= pri= near= vary= room= loop= kbps= pick=, each once")
                 seen.add(k)
                 if k == "class":
                     if v not in CLASSES:
@@ -286,11 +328,17 @@ def read(path):
                     o["cls"] = CLASSES.index(v)
                 elif k == "kbps":
                     kbps = v
+                elif k == "pick":
+                    if v not in PICKS:
+                        die(f"{where}: pick is kbps, mulaw or adpcm")
+                    pick = v
                 else:
                     o[k] = number(v, k, where)
             if kbps is not None and codec != 2:
                 die(f"{where}: kbps= is Opus's")
             is_sheet = len(w[1]) > 4 and w[1].endswith(".txt")
+            if pick is not None and (codec != 2 or is_sheet or (pick != "kbps" and kbps is not None)):
+                die(f"{where}: pick= is Opus's, not a sheet's, and pick=mulaw or adpcm takes no kbps=")
             if is_sheet:
                 if codec != 2 or "loop" in seen:
                     die(f"{where}: a sheet is Opus, and loops as it says (no loop=)")
@@ -325,7 +373,7 @@ def read(path):
                     rate, x = wav(beside(path, w[1]))
                     loop = 0 if o["loop"] else None
                 if codec == 2:
-                    data, frames, loop48 = opus(x, rate, loop, rates[k])
+                    data, frames, loop48 = opus(x, rate, loop, rates[k], pick, where, name)
                     sounds.append((name, 48000, frames, codec, lo, data, layers - 1 if k == 0 else 0, loop48))
                 else:
                     data = adpcm(x) if codec else mulaw(x)

@@ -12,10 +12,10 @@
      ratio of its pitch. A game keeps its recipes in a table of its own
      (sfx_recipes) and plays each by its number.
    - A recording is a sound of the data file's section that pack/sounds.c
-     makes from WAVs: mono, 8-bit mu-law (G.711) for a sharp attack or
-     4-bit IMA ADPCM where that holds, at the rate it was made at (22,050
-     Hz is what floplib's measurements chose), or Opus at 48 kHz (opus.h:
-     a quarter of mu-law's bytes or less), played once or looped,
+     makes from WAVs: mono, Opus at 48 kHz (opus.h: a quarter of mu-law's
+     bytes or less, its rate given or picked by pack/pick.h), or 8-bit
+     mu-law (G.711) for a short click or step, or 4-bit IMA ADPCM where
+     that holds, at the rate it was made at, played once or looped,
      resampled to FLOP_RATE at the pitch it is started at, through a cubic
      (Catmull-Rom) between its samples. sfx_load takes the section,
      checked whole before anything is read from it; sfx_find gives a

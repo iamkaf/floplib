@@ -2,7 +2,7 @@
    text names: sounds.py's maker in C, byte for byte (tests/makers.py),
    which a game needs no Python for. sounds.py says the text and why each
    codec; sound/sfx.c's header comment, the bytes. Opus is coded by
-   pack/opus.h, which this includes. One line builds it:
+   pack/opus.h, and picked by pack/pick.h, which this includes. One line builds it:
 
        cc -O2 floplib/pack/sounds.c -o sounds
 
@@ -11,7 +11,7 @@
    A game whose text is elsewhere can build it with -DSOUNDS_TEXT="..."
    (the example does, in example/sounds.c). */
 #define _CRT_SECURE_NO_WARNINGS        /* MSVC: fopen is fine */
-#include "opus.h"
+#include "pick.h"
 
 #ifndef SOUNDS_TEXT
 #define SOUNDS_TEXT "content/sounds/sounds.txt"
@@ -21,6 +21,7 @@
 
 static const char *const classes[] = { "near", "far", "ui", "bed", "wind", "music", "voice", "gun", "foley", "score" };
 static const char *const keys[] = { "vol", "pri", "near", "vary", "room", "loop", "kbps" };
+static const char *const picks[] = { "kbps", "mulaw", "adpcm" };
 static const long least[] = { 0, 0, 0, 0, 0, 0, 6 }, most[] = { 65535, 255, 65535, 100, 255, 1, 255 },
                   fallback[] = { 4096, 128, 0, 0, 0, 0, 32 };
 #define KEYS 7
@@ -137,12 +138,13 @@ static int ima(int32_t v, int32_t *pred, int *index)
     return nib;
 }
 
-static void adpcm(mk_buf *out, const int16_t *x, uint32_t n)
+/* the step index that follows x's first 256 samples best */
+static int adpcm_start(const int16_t *x, uint32_t n)
 {
-    int best = 0, index, have = 0, low = -1;
+    int best = 0, index, have = 0;
     long long least = 0;
     int32_t pred;
-    for (int start = 0; start < 89; start++) {   /* the step index that follows its first 256 samples best */
+    for (int start = 0; start < 89; start++) {
         long long err = 0;
         pred = x[0], index = start;
         for (uint32_t i = 1; i < n && i <= 256; i++) {
@@ -152,6 +154,13 @@ static void adpcm(mk_buf *out, const int16_t *x, uint32_t n)
         if (!have || err < least)
             have = 1, least = err, best = start;
     }
+    return best;
+}
+
+static void adpcm(mk_buf *out, const int16_t *x, uint32_t n)
+{
+    int best = adpcm_start(x, n), index, low = -1;
+    int32_t pred;
     mk_le(out, (uint16_t)x[0], 2);
     mk_le(out, (unsigned)best, 1);
     mk_le(out, 0, 1);
@@ -165,6 +174,29 @@ static void adpcm(mk_buf *out, const int16_t *x, uint32_t n)
     }
     if (low >= 0)
         mk_le(out, (unsigned)low, 1);
+}
+
+/* sounds.py's heard(): x as a game plays it back in mu-law (pick 1) or ADPCM (2), sound/sfx.c's frame() */
+static int16_t *heard(int pick, const int16_t *x, uint32_t n)
+{
+    int16_t *y = mk_grow(0, sizeof *y * n);
+    if (pick == 1) {
+        mk_buf u = { 0 };
+        mulaw(&u, x, n);
+        for (uint32_t i = 0; i < n; i++) {
+            uint32_t b = u.b[i] ^ 0xffu;
+            int32_t t = (int32_t)(((b & 0x0f) << 3) + 0x84) << ((b & 0x70) >> 4);
+            y[i] = (int16_t)(b & 0x80 ? 0x84 - t : t - 0x84);
+        }
+        free(u.b);
+    } else {
+        int32_t pred = x[0];
+        int index = adpcm_start(x, n);
+        y[0] = x[0];
+        for (uint32_t i = 1; i < n; i++)
+            ima(x[i], &pred, &index), y[i] = (int16_t)pred;
+    }
+    return y;
 }
 
 /* os.path.join(os.path.dirname(path), file) */
@@ -275,9 +307,9 @@ static void read_text(const char *path)
     lines = mk_lines(path, &count);
     for (int l = 0; l < count; l++) {
         char *w[64], *hash = strchr(lines[l], '#'), *kbps = 0;
-        int n, codec;
+        int n, codec, pick = -1;
         long o[KEYS];
-        int cls = 0, seen[KEYS + 1] = { 0 };
+        int cls = 0, seen[KEYS + 2] = { 0 };
         if (hash)
             *hash = 0;
         n = mk_split(lines[l], w, 64, -1);
@@ -297,13 +329,21 @@ static void read_text(const char *path)
                 *eq = 0, v = eq + 1;
                 if (!strcmp(w[i], "class"))
                     k = KEYS;
+                if (!strcmp(w[i], "pick"))
+                    k = KEYS + 1;
                 for (int j = 0; j < KEYS; j++)
                     if (!strcmp(w[i], keys[j]))
                         k = j;
             }
             if (k < 0 || seen[k]++)
-                mk_die("%s:%d: %s is not one of class= vol= pri= near= vary= room= loop= kbps=, each once", path, l + 1, w[i]);
-            if (k == KEYS) {
+                mk_die("%s:%d: %s is not one of class= vol= pri= near= vary= room= loop= kbps= pick=, each once", path, l + 1, w[i]);
+            if (k == KEYS + 1) {
+                for (int p = 0; p < 3; p++)
+                    if (!strcmp(v, picks[p]))
+                        pick = p;
+                if (pick < 0)
+                    mk_die("%s:%d: pick is kbps, mulaw or adpcm", path, l + 1);
+            } else if (k == KEYS) {
                 cls = -1;
                 for (int c = 0; c < (int)(sizeof classes / sizeof classes[0]); c++)
                     if (!strcmp(v, classes[c]))
@@ -323,6 +363,8 @@ static void read_text(const char *path)
             mk_die("%s:%d: kbps= is Opus's", path, l + 1);
         size_t len = strlen(w[1]);
         int is_sheet = len > 4 && !strcmp(w[1] + len - 4, ".txt");
+        if (pick >= 0 && (codec != 2 || is_sheet || (pick && kbps)))
+            mk_die("%s:%d: pick= is Opus's, not a sheet's, and pick=mulaw or adpcm takes no kbps=", path, l + 1);
         row rows[LAYERS + 1];
         int layers = 1;
         if (is_sheet) {
@@ -366,7 +408,15 @@ static void read_text(const char *path)
                 loop = loops ? (uint32_t)(in - st) : 0;
             }
             s->o[5] = loops;
-            if (codec == 2) {
+            if (codec == 2 && pick >= 0) {
+                int16_t *like = pick ? heard(pick, x + start, frames) : 0;
+                s->frames = pick_stream(&s->data, x + start, frames, rate, loops, loop, (int)rates[k], like);
+                if (!s->frames)
+                    mk_die("%s:%d: no Opus to %d kbps keeps %s as accurate as %s does", path, l + 1,
+                           pk_rates[PK_RATES - 1], w[0], picks[pick]);
+                s->rate = OPUS_RATE, s->loop = opus_at48(loop, rate);
+                free(like);
+            } else if (codec == 2) {
                 s->frames = opus_stream(&s->data, x + start, frames, rate, loops, loop, (int)rates[k]);
                 s->rate = OPUS_RATE, s->loop = opus_at48(loop, rate);
             } else {

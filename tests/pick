@@ -1,0 +1,22 @@
+#!/bin/sh
+# tests/pick: pack/pick.h, by tests/pick.c, built by gcc and by clang, and
+# again by each at -O3 for this machine with every multiply-add fused that
+# may be: the meter measures no error as none, and noise 12 dB louder as
+# 12 dB more masked error; each signal picked to match Opus at a rate is
+# no bigger and no less accurate than that coding, and alike twice; picked
+# to match mu-law, no less accurate, or refused; and
+# every build prints the same, so each picks alike. Run from the
+# repository's root; into build/pick/.
+set -eu
+out=build/pick
+mkdir -p "$out"
+for cc in gcc clang; do
+    $cc -std=c11 -O2 -Wall -Wextra -Werror -I . -o "$out/pick-$cc" tests/pick.c
+    $cc -std=gnu11 -O3 -march=native -ffp-contract=fast -I . -o "$out/pick-$cc-fused" tests/pick.c
+done
+for b in pick-gcc pick-clang pick-gcc-fused pick-clang-fused; do
+    "$out/$b" > "$out/$b.txt" || { grep FAIL "$out/$b.txt" >&2; exit 1; }
+    cmp -s "$out/pick-gcc.txt" "$out/$b.txt" || { echo "FAIL tests/pick: $b picks otherwise than gcc's" >&2; exit 1; }
+done
+cat "$out/pick-gcc.txt"
+echo "ok: tests/pick"

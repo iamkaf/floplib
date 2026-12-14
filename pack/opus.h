@@ -43,6 +43,10 @@
 #pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
 #endif
 #endif
+#ifdef PACK_OPUS_DECODE                /* pack/pick.h's: both in one unit, so opus_custom.h declares both */
+#define CELT_ENCODER_C
+#include "../opus/celt_decoder.c"
+#endif
 #include "../opus/celt_encoder.c"
 #include "../opus/celt.c"
 #include "../opus/bands.c"
@@ -167,9 +171,11 @@ static int16_t *opus_resample(const int16_t *x, uint32_t n, uint32_t rate, int l
 }
 
 /* m frames of x at 48 kHz, looping from frame loop if loops, onto out as a
-   stream of op_packets(m) packets at kbps; band: the rate it was made at,
-   which says where the band ends */
-static void opus_code(mk_buf *out, const int16_t *x, uint32_t m, int loops, uint32_t loop, int kbps, uint32_t band)
+   stream of op_packets(m) packets at kbps, or each packet at its own rate
+   in rates (bits a second) if rates is not 0 (pack/pick.h's); band: the
+   rate it was made at, which says where the band ends */
+static void opus_code_rates(mk_buf *out, const int16_t *x, uint32_t m, int loops, uint32_t loop, int kbps,
+                            const int *rates, uint32_t band)
 {
     static const int ends[4] = { 13, 17, 19, 21 };
     int bw = band <= 8000 ? 0 : band <= 16000 ? 1 : band <= 24000 ? 2 : 3, err;
@@ -194,6 +200,8 @@ static void opus_code(mk_buf *out, const int16_t *x, uint32_t m, int loops, uint
             uint64_t t = (uint64_t)k * OPUS_FRAMES + i;
             pcm[i] = t < m ? x[t] : loops ? x[loop + (uint32_t)((t - m) % (m - loop))] : 0;
         }
+        if (rates && opus_custom_encoder_ctl(e, OPUS_SET_BITRATE(rates[k])) != OPUS_OK)
+            mk_die("the coder refuses a rate of %d", rates[k]);
         n = celt_encode_with_ec(e, pcm, OPUS_FRAMES, pkt + 1, 1275, NULL);
         if (n < 1)
             mk_die("the coder fails (%d)", n);
@@ -206,6 +214,11 @@ static void opus_code(mk_buf *out, const int16_t *x, uint32_t m, int loops, uint
         mk_put(out, pkt, (size_t)n);
     }
     free(e);
+}
+
+static void opus_code(mk_buf *out, const int16_t *x, uint32_t m, int loops, uint32_t loop, int kbps, uint32_t band)
+{
+    opus_code_rates(out, x, m, loops, loop, kbps, 0, band);
 }
 
 /* a recording: n frames of x at rate, looping from frame loop if loops, as a

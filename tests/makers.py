@@ -308,8 +308,11 @@ def sounds_text(rnd, files):
     lines = [f"# sounds at random{sp()}# and a comment"]
     for i in range(rnd.randint(1, 8)):
         w = [f"s{i}", rnd.choice(files), rnd.choice(["mulaw", "adpcm", "opus"])]
-        for k in rnd.sample(["class", "vol", "pri", "near", "vary", "room", "loop", "kbps"], rnd.randint(0, 8)):
-            if k == "class":
+        for k in rnd.sample(["class", "vol", "pri", "near", "vary", "room", "loop", "kbps", "pick"], rnd.randint(0, 9)):
+            if k == "pick":
+                if w[2] == "opus" and rnd.random() < 0.3 or rnd.random() < 0.03:
+                    w.append("pick=" + rnd.choice(["kbps"] * 4 + sounds.PICKS + ["flat"] * (rnd.random() < 0.1)))
+            elif k == "class":
                 w.append("class=" + rnd.choice(sounds.CLASSES))
             elif k == "kbps":
                 if w[2] == "opus" or rnd.random() < 0.05:
@@ -351,6 +354,11 @@ def check_sounds(made):
     count += alike("tests' WAVs in Opus, at every kbps, looping and not", sounds, made, "sounds", sounds=write(
         os.path.join(OUT, "sounds-opus.txt"), "".join(f"{os.path.splitext(f)[0]} {f} opus kbps={6 + i * 31} loop={i & 1}\n"
                                                       for i, f in enumerate(files))))
+    count += alike("tests' WAVs in Opus, picked to match Opus at every kbps, and ADPCM and mu-law, looping and not", sounds,
+                   made, "sounds", sounds=write(os.path.join(OUT, "sounds-pick.txt"), "".join(
+                       f"{os.path.splitext(f)[0]} {f} opus pick=kbps kbps={6 + i * 31} loop={i & 1}\n"
+                       f"{os.path.splitext(f)[0]}-adpcm {f} opus pick=adpcm loop={i >> 1 & 1}\n"
+                       for i, f in enumerate(files) if f not in ("one.wav", "two.wav")) + "hush quiet.wav opus pick=mulaw\n"))
     for f, frames in (("layer-a.wav", 9600), ("layer-b.wav", 4800), ("layer-mix.wav", 9600), ("cue.wav", 7000)):
         wavfile(f, 48000, frames, seed=frames)
     sheet = "master=layer-mix.wav\nsample_rate=48000\nloop_out_exclusive=true\nfile start loop_in loop_out length\n"
@@ -372,7 +380,12 @@ def check_sounds(made):
     bad = {"a key it does not know": "a mono22.wav mulaw colour=red\n", "a key twice": "a mono22.wav mulaw vol=1 vol=2\n",
            "a class twice": "a mono22.wav mulaw class=far class=ui\n", "a class it does not know": "a mono22.wav mulaw class=loud\n",
            "a codec it does not know": "a mono22.wav flac\n", "no codec": "a mono22.wav\n",
-           "kbps= on mu-law": "a mono22.wav mulaw kbps=32\n", "a kbps of 5": "a mono22.wav opus kbps=5\n",
+           "kbps= on mu-law": "a mono22.wav mulaw kbps=32\n", "pick= on mu-law": "a mono22.wav mulaw pick=kbps\n",
+           "a pick it does not know": "a mono22.wav opus pick=flat\n", "a pick twice": "a mono22.wav opus pick=kbps pick=kbps\n",
+           "pick=mulaw with kbps=": "a mono22.wav opus pick=mulaw kbps=32\n",
+           "pick= on a sheet": "a piece.txt opus pick=kbps\n",
+           "noise picked to match mu-law, which no Opus does": "a mono22.wav opus pick=mulaw\n",
+           "a frame picked to match ADPCM, which keeps it exactly": "a one.wav opus pick=adpcm\n", "a kbps of 5": "a mono22.wav opus kbps=5\n",
            "a kbps of 256": "a mono22.wav opus kbps=256\n", "two kbps for one sound": "a mono22.wav opus kbps=20/30\n",
            "a kbps of nothing": "a mono22.wav opus kbps=\n", "three kbps for two layers": "a piece.txt opus kbps=8/9/10\n",
            "a sheet in mu-law": "a piece.txt mulaw\n", "loop= on a sheet": "a piece.txt opus loop=1\n",
