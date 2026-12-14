@@ -384,6 +384,7 @@ static void stages(u32 *px, u32 h, u32 n)
     }
 }
 
+#ifndef FLOP_DEV
 /* Its last stage: begun, so that this thread may tick the next meanwhile
    (floplib.h), and ended; or both at once. */
 static void last_begin(u32 *px)
@@ -403,6 +404,7 @@ static void stages_last(u32 *px)
     last_begin(px);
     last_end();
 }
+#endif
 #endif
 
 /* ---- X11 ---- */

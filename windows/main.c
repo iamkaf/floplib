@@ -830,6 +830,7 @@ static void stages(uint32_t n)
     }
 }
 
+#ifndef FLOP_DEV
 /* Its last stage: begun, so that this thread may tick the next meanwhile
    (floplib.h), and ended; or both at once. */
 static void last_begin(void)
@@ -843,6 +844,7 @@ static void last_end(void)
     stage_end();
     last_took = last_done - last_at;
 }
+#endif
 #else
 static void paint(HANDLE to)
 {
