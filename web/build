@@ -24,7 +24,8 @@
 # and maskable-512.png (what it shows inside the middle 72 in 100, for
 # Android's round masks) are copied beside it, and the last three listed in
 # OUT/web/manifest.webmanifest, which a phone's "Add to home screen"
-# installs the page from, full screen. Those beside it work only where the
+# installs the page from, as an app of its own (standalone: under the
+# phone's own bar; a core may offer full screen, FLOP_WANT_FULL). Those beside it work only where the
 # folder is served, not from disk. GAME_COLOR, a string in the manifest
 # ("#29385d"), is the browser bar's and the installed page's colour (black
 # without it).
@@ -123,7 +124,7 @@ if [ -n "$icons" ]; then
         if [ -n "$w" ] && [ -n "$h" ]; then
             if [ "$w" -lt "$h" ]; then orient=portrait; else orient=landscape; fi
         fi
-        printf '{\n  "name": "%s",\n  "short_name": "%s",\n  "start_url": ".",\n  "display": "fullscreen",\n  "orientation": "%s",\n  "background_color": "%s",\n  "theme_color": "%s",\n  "icons": [%s\n  ]\n}\n' \
+        printf '{\n  "name": "%s",\n  "short_name": "%s",\n  "start_url": ".",\n  "display": "standalone",\n  "orientation": "%s",\n  "background_color": "%s",\n  "theme_color": "%s",\n  "icons": [%s\n  ]\n}\n' \
             "$json" "$json" "$orient" "$colour" "$colour" "$list" > "$o/manifest.webmanifest"
         head="$head<link rel=\"manifest\" href=\"manifest.webmanifest\">
 "

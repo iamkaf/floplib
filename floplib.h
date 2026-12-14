@@ -280,6 +280,9 @@ static inline int flop_key(const struct flop_input *in, unsigned k)
 #define FLOP_WANT_WINDOW  1u     /* a window, not the whole screen */
 #define FLOP_WANT_POINTER 2u     /* the core draws its pointer */
 #define FLOP_WANT_MOUSE   4u     /* the core turns a view by the mouse */
+#define FLOP_WANT_FULL    8u     /* the web page full screen, now: on the tick a tap on the core's
+                                    own button for it came (flop_touch's full), which the page asks
+                                    the browser for while the tap still counts as the player's */
 
 /* flop_feel(n, f), read after any tick for each slot with a pad in it:
    what the core asks pad n to do, each part of it for a pad that can,
@@ -421,12 +424,17 @@ void        flop_feel(uint32_t pad, struct flop_feel *f);
    flop_touch gets the first finger as the mouse instead: FLOP_MOUSE_AT
    where it is and FLOP_MOUSE_LEFT while it touches (and for one tick
    after a tap). Other shells never call it, and a core need not define
-   it. */
+   it. full is 1 while a tap could take the page full screen: a touch
+   screen, a browser that lets a page, and the page not full screen
+   already; a core that draws a button for it then, and sets
+   FLOP_WANT_FULL on the tick it is tapped, gives the player the whole
+   screen. */
 #define FLOP_TOUCHES 5
 
 struct flop_touch {
     uint8_t n;                 /* fingers in p */
-    uint8_t spare[3];          /* 0 */
+    uint8_t full;              /* 1: a tap could take the page full screen (FLOP_WANT_FULL) */
+    uint8_t spare[2];          /* 0 */
     struct {
         uint16_t id;
         uint8_t  down;         /* 1 touching; 0 lifted since the last tick */

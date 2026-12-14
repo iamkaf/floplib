@@ -55,7 +55,7 @@ p=$o/icons/web
     ! grep -q '<!--@HEAD@-->\|"@COLOR@"' "$p/index.html" &&
     for n in apple-touch-180 icon-192 icon-512 maskable-512; do cmp -s "$o/icons/in/$n.png" "$p/$n.png" || exit 1; done &&
     node -e 'const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-        const ok = m.name === "floplib example" && m.display === "fullscreen" && m.orientation === "landscape" &&
+        const ok = m.name === "floplib example" && m.display === "standalone" && m.orientation === "landscape" &&
             m.theme_color === "#29385d" && m.background_color === "#29385d" &&
             m.icons.map(i => i.src + " " + i.sizes + " " + i.purpose).join(", ") ===
             "icon-192.png 192x192 any, icon-512.png 512x512 any, maskable-512.png 512x512 maskable";

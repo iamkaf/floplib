@@ -25,7 +25,8 @@
        API, a pad with the standard mapping as XInput's; rumble where the
        browser has it.
      - Fingers go to flop_touch where the core has it, else the first is the
-       mouse (floplib.h).
+       mouse (floplib.h); with them, whether a tap could take the page full
+       screen, which the page does when the core asks (FLOP_WANT_FULL).
      - The save is kept in localStorage, under the game's id and its save's
        name, both slots, in base64.
      - The page ticks only while it is shown; hidden, the game waits, silent.
@@ -368,6 +369,9 @@ function still() {
 
 /* ---- a tick ---- */
 const hasTouch = typeof X.flop_touch === "function";
+/* a tap could take the page full screen: a touch screen, a browser that lets a page, and not full already */
+const coarse = matchMedia("(pointer: coarse)"), installedFull = matchMedia("(display-mode: fullscreen)");
+const canFull = () => !!document.fullscreenEnabled && !document.fullscreenElement && coarse.matches && !installedFull.matches;
 function input() {
   const dv = new DataView(mem.buffer);
   for (let i = 0; i < 32; i++) dv.setUint8(INPUT + i, down[i] | pressed[i]);
@@ -380,6 +384,7 @@ function input() {
   if (hasTouch) {
     const n = Math.min(list.length, 5);
     dv.setUint8(TOUCH, n);
+    dv.setUint8(TOUCH + 1, canFull() ? 1 : 0);
     for (let i = 0; i < n; i++) {
       const f = list[i], o = TOUCH + 4 + 12 * i;
       dv.setUint16(o, f.id, true); dv.setUint8(o + 2, f.down); dv.setUint8(o + 3, 0);
@@ -419,8 +424,13 @@ function tick() {
   if (times.length > 120) times.shift();
   sound();
   poll(0);
+  const was = want;
   want = X.flop_want();
   if (!(want & 4)) release();
+  if (want & 8 && !(was & 8) && canFull()) {    /* the core's button for it tapped: full screen */
+    const p = document.documentElement.requestFullscreen({ navigationUI: "hide" });
+    if (p) p.catch(() => {});
+  }
   feel(bits);
   if (quit) end();
 }
