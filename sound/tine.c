@@ -23,6 +23,11 @@ static struct {
 static const uint8_t *tn_sec;          /* the section the slots are of, never hashed */
 static uint64_t tn_work[TN_WORK / 8];
 static int16_t tn_out[TN_PCM];
+#if TN_KEEP
+static uint64_t tn_keep[TN_KEEP / 8];  /* the bank's templates, between its pieces */
+#else
+#define tn_keep 0
+#endif
 
 static uint32_t tn_u32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
@@ -31,6 +36,7 @@ void tn_reset(void)
     memset(&t, 0, sizeof t);
     t.job = t.need = -1;
     tn_sec = 0;
+    tine_keep(tn_keep, TN_KEEP);   /* what was kept forgotten too, so a replay renders alike */
 }
 
 uint32_t tn_hash(void)

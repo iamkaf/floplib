@@ -20,6 +20,9 @@ for cc in gcc clang; do
     # shellcheck disable=SC2086
     $cc -std=c11 -O2 -Wall -Wextra -Werror -include example/manifest.h -I . $defs -o "$out/tine-$cc" tests/tine.c $src -lm
 done
+# the same with a bank's templates kept across its pieces: every sample the same, some ready sooner
+# shellcheck disable=SC2086
+gcc -std=c11 -O2 -Wall -Wextra -Werror -include example/manifest.h -I . $defs '-DTN_KEEP=(8u<<20)' -o "$out/tine-keep" tests/tine.c $src -lm
 cp tests/music.tine "$out/"
 printf 'loop music.tine tine piece=0 loop=1 class=music\nonce music.tine tine piece=1 class=music\n' > "$out/sounds.txt"
 "$out/sounds" --sounds "$out/sounds.txt" > "$out/snds"
@@ -28,6 +31,8 @@ for cc in gcc clang; do
     tail -1 "$out/trace-$cc"
 done
 cmp -s "$out/trace-gcc" "$out/trace-clang" || { echo "FAIL tests/tine: gcc's and clang's traces differ" >&2; exit 1; }
+"$out/tine-keep" run "$out/snds" > "$out/trace-keep" || { grep FAIL "$out/trace-keep" >&2; exit 1; }
+echo "tine: all held with the templates kept"
 san=
 for cc in clang gcc; do
     # shellcheck disable=SC2086

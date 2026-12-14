@@ -21,13 +21,16 @@
      convolution keep 16 MB of their own: about 45 MB is enough for a
      77-second piece. A piece the arena or the pool cannot hold, or whose
      bank is damaged, never plays.
+   - Given TN_KEEP bytes that hold every template of a bank, each is made
+     once for all its pieces (tine_keep), and a piece after the first
+     starts and renders sooner; tn_reset forgets them.
 
    Every number here is the same on every machine: the work is counted,
    never timed, so a replay renders, holds and plays alike. The state is
    one struct, hashed by tn_hash (sound/music.c folds it into mu_hash);
    the samples are what the bank says they are, and not hashed. A game
-   sets MU_TINE in its manifest, and TN_WORK, TN_PCM and TN_BUDGET to
-   change them, and compiles this file, with -O2 (it includes tine/). */
+   sets MU_TINE in its manifest, and TN_WORK, TN_PCM, TN_KEEP and
+   TN_BUDGET to change them, and compiles this file, with -O2 (it includes tine/). */
 
 #ifndef TINE_SOUND_H
 #define TINE_SOUND_H
@@ -42,6 +45,9 @@
 #endif
 #ifndef TN_BUDGET
 #define TN_BUDGET 2000000              /* units of work a tick */
+#endif
+#ifndef TN_KEEP
+#define TN_KEEP 0                      /* bytes kept for a bank's templates (tine_keep), 0 for none */
 #endif
 #ifndef TN_LEAD
 #define TN_LEAD 24000                  /* frames ready ahead before a piece starts (0.5 s) */
