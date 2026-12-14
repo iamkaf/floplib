@@ -628,7 +628,7 @@ def game_shells(c, d):
                 exe = name[:-len(".parts")]
                 # An icon, windows/build's: the game's master, from its root.
                 master = ["--icon", os.path.join(d, "..", "content", "art", "icon.png")] \
-                    if " icon     resources" in given else []
+                    if " data     icon\n" in given else []
                 run(c["xz"], system, os.path.join(d, system, linked), os.path.join(d, system, "linked.map"),
                     os.path.join(o, exe), *master)
                 same(f"{d}'s {exe}, by pack.c", os.path.join(d, exe), os.path.join(o, exe))

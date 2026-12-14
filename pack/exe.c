@@ -766,7 +766,7 @@ static int pack_windows(int argc, char **argv)
     tally_lines(&b, &t, 1);
     free_tally(&t);
     if (res.n)
-        line(&b, "%-9s icon     resources", commas(res.n));
+        line(&b, "%-9s data     icon", commas(res.n));
     line(&b, "%-9s padding  alignment", commas(file.n - hdrsize - stubsize - stream.n - res.n));
     char *parts_path = text("%s.parts", out);
     write_text(parts_path, &b);

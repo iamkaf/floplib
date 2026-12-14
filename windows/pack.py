@@ -153,7 +153,7 @@ def write_parts(path, img, lmap, stub, hdrsize, stubsize, streamsize, iconsize, 
     lines.append(f"{streamsize:<9,} packed   program, unpacked to {len(mem):,} bytes")
     lines += [f"  {n:<7,} {k:8} {lab}" for (k, lab), n in tally(prog).items()]
     if iconsize:
-        lines.append(f"{iconsize:<9,} icon     resources")
+        lines.append(f"{iconsize:<9,} data     icon")
     lines.append(f"{filesize - hdrsize - stubsize - streamsize - iconsize:<9,} padding  alignment")
     with open(path, "w") as f:
         f.write("\n".join(lines) + "\n")
