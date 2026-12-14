@@ -65,6 +65,8 @@ extern int fr_w, fr_h;
 #define RD_BANDS  0
 #define FR_W      GAME_W
 #define FR_H      GAME_H
+#define FR_MAX_W  FR_W
+#define FR_MAX_H  FR_H
 #else
 #define RD_BANDS  0
 #define FR_W      640

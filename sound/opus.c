@@ -21,6 +21,10 @@
 #define OVERRIDE_OPUS_FREE 1
 #define OVERRIDE_OPUS_ALLOC_SCRATCH 1
 #ifndef OP_SCRATCH
+#ifndef __SSE__
+#define HAVE_LRINTF 1                  /* without SSE (wasm32), float_cast.h's float2int is lrintf, which the fixed
+                                          point decoder never calls, and not floor from math.h */
+#endif
 #define OP_SCRATCH 16384               /* the decoder takes 8.7 KB at most, stereo and damaged packets among them (tests/opus) */
 #endif
 static char op_scratch[OP_SCRATCH] __attribute__((aligned(16)));
