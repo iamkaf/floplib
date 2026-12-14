@@ -322,29 +322,136 @@ def wide(name, n, shared):
     return g.save(name)
 
 
-def check_v3(name, glb, flags=()):
-    """version 3, as glb writes it, against version 2, as glb -2 writes it: the bytes tests/reference.py's pack3
-    makes of it, from gcc and clang; and back, by the reader built by gcc and by clang, to the version 2 file, byte for
-    byte, or, with the roundings (flags -n 2 -k 10), to the bytes the reference's unpack3 makes. Returns the version 2
-    and version 3 files."""
-    v2p, v3p, ups = f"{OUT}/{name}.v2.flm", f"{OUT}/{name}.v3{''.join(flags)}.flm", {}
+def court():
+    """build/tests/court.glb: a world as a level is made, unlit, its light baked into its vertices' colours (a bounce in
+    red, green and blue, kept to 32 levels, and an occlusion in alpha), each face's corners their own colour: walls of
+    blocks on a half-metre grid, each face flat; a floor of tiles on the same grid, in eight colours; a hill whose
+    heights are on no grid, each corner a colour of its own. Version 4 keeps the walls' and the floor's axes and the
+    hill's across by tables, the walls' colours by a palette of more than 256 and the floor's of fewer, and the hill's
+    heights and colours as they are."""
+    import random
+    rnd = random.Random(5)
+    g = Maker()
+    level = lambda x: (int(x * 31.999) * 4) / 255.0
+
+    def block(P, N, C, idx, lo, hi, light, k=0):
+        for axis in range(3):
+            for side in (0, 1):
+                quad = []
+                for a in (0, 1):
+                    for b in (0, 1):
+                        c = list(lo)
+                        c[axis] = (lo, hi)[side][axis]
+                        u, v = (axis + 1) % 3, (axis + 2) % 3
+                        c[u], c[v] = (lo, hi)[a][u], (lo, hi)[b][v]
+                        quad.append(c)
+                n = [0.0, 0.0, 0.0]
+                n[axis] = 1.0 if side else -1.0
+                order = (0, 1, 3, 0, 3, 2) if side else (0, 3, 1, 0, 2, 3)
+                for k in order:
+                    c = quad[k]
+                    idx.append(len(P) // 3)
+                    P += c
+                    N += n
+                    lit = light(c, axis)
+                    C += [level(lit), level((0.5 * lit + 0.3 * k) % 1.0), level(0.3 + 0.2 * side), 1.0 - 0.3 * (c[1] == 0)]
+    P, N, C, idx = [], [], [], []
+    for i in range(14):
+        for k in range(3):
+            lo = [0.5 * i, 0.5 * k, 0.0] if i % 2 else [0.0, 0.5 * k, 0.5 * i]
+            hi = [lo[0] + 0.5, lo[1] + 0.5, lo[2] + 0.5]
+            block(P, N, C, idx, lo, hi, k=k, light=lambda c, ax, i=i: (0.15 * c[0] + 0.11 * c[1] + 0.07 * c[2] + 0.05 * ax + 0.013 * i) % 1.0)
+    walls = {"attributes": {"POSITION": g.acc("VEC3", P), "NORMAL": g.acc("VEC3", N), "COLOR_0": g.acc("VEC4", C)},
+             "indices": g.acc("SCALAR", idx, 5125), "material": 0}
+    P, C, idx = [], [], []
+    for i in range(12):
+        for k in range(12):
+            tint = [(0.2, 0.3, 0.1), (0.4, 0.2, 0.1), (0.1, 0.1, 0.3), (0.3, 0.3, 0.3)][(i // 3 + k // 3) % 4]
+            for a, b in ((0, 0), (1, 1), (1, 0), (0, 0), (0, 1), (1, 1)):
+                idx.append(len(P) // 3)
+                P += [0.5 * (i + a), 0.0, 0.5 * (k + b)]
+                C += [level(tint[0]), level(tint[1]), level(tint[2]), 1.0 - 0.25 * ((i + a) % 2)]
+    floor = {"attributes": {"POSITION": g.acc("VEC3", P), "COLOR_0": g.acc("VEC4", C)}, "indices": g.acc("SCALAR", idx, 5125),
+             "material": 0}
+    n, P, N, C, idx = 18, [], [], [], []
+    h = [[2.0 * rnd.random() for _ in range(n)] for _ in range(n)]
+    for z in range(n):
+        for x in range(n):
+            P += [8.0 + 0.25 * x, h[z][x], 0.25 * z]
+            dx, dz = h[z][min(x + 1, n - 1)] - h[z][max(x - 1, 0)], h[min(z + 1, n - 1)][x] - h[max(z - 1, 0)][x]
+            N += face_normal([0, 0, 0], [0, -dz, 0.5], [0.5, -dx, 0])
+            C += [rnd.random(), rnd.random(), rnd.random(), 1.0]
+    for z in range(n - 1):
+        for x in range(n - 1):
+            a, b = z * n + x, z * n + x + 1
+            idx += [a, a + n, b, b, a + n, b + n]
+    hill = {"attributes": {"POSITION": g.acc("VEC3", P), "NORMAL": g.acc("VEC3", N), "COLOR_0": g.acc("VEC4", C)},
+            "indices": g.acc("SCALAR", idx, 5125), "material": 0}
+    g.j["meshes"] = [{"name": "walls", "primitives": [walls]}, {"name": "floor", "primitives": [floor]},
+                     {"name": "hill", "primitives": [hill]}]
+    g.j["materials"] = [{"name": "stone", "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 1]},
+                         "extensions": {"KHR_materials_unlit": {}}}]
+    g.j["extensionsUsed"] = ["KHR_materials_unlit"]
+    g.j["nodes"] = [{"name": "walls", "mesh": 0}, {"name": "floor", "mesh": 1}, {"name": "hill", "mesh": 2}]
+    g.j["scenes"], g.j["scene"] = [{"nodes": [0, 1, 2]}], 0
+    return g.save("court")
+
+
+def check_packed(name, glb, flags=()):
+    """versions 3 and 4, as glb writes them, against version 2, as glb -2 writes it: the bytes tests/reference.py's
+    pack3 and pack4 make of it, from gcc and clang; and back, by the reader built by gcc and by clang, to the version 2
+    file, byte for byte, or, with the roundings (flags -n 2 -k 10), to the bytes the reference's unpack3 makes.
+    Returns the version 2, 3 and 4 files."""
+    tag = "".join(flags)
+    v2p = f"{OUT}/{name}.v2.flm"
     run(f"{OUT}/glb-gcc", "-q", "-2", glb, v2p, cwd=ROOT)
-    for cc in ("gcc", "clang"):
-        run(f"{OUT}/glb-{cc}", "-q", *flags, glb, v3p + "." + cc, cwd=ROOT)
     v2 = open(os.path.join(ROOT, v2p), "rb").read()
-    v3 = open(os.path.join(ROOT, v3p + ".gcc"), "rb").read()
     deg, kb = (2, 10) if flags else (None, None)
-    if v3 != open(os.path.join(ROOT, v3p + ".clang"), "rb").read():
-        fail(f"{name}{' rounded' if flags else ''}: version 3 from clang differs from gcc's")
+    made = {}
+    for version, extra in ((3, ["-3"]), (4, [])):
+        path = f"{OUT}/{name}.v{version}{tag}.flm"
+        for cc in ("gcc", "clang"):
+            run(f"{OUT}/glb-{cc}", "-q", *extra, *flags, glb, path + "." + cc, cwd=ROOT)
+        made[version] = open(os.path.join(ROOT, path + ".gcc"), "rb").read()
+        if made[version] != open(os.path.join(ROOT, path + ".clang"), "rb").read():
+            fail(f"{name}{' rounded' if flags else ''}: version {version} from clang differs from gcc's")
+    v3, v4 = made[3], made[4]
     if v3 != reference.pack3(v2, deg, kb):
         fail(f"{name}{' rounded' if flags else ''}: version 3 is not tests/reference.py's pack3")
+    if v4 != reference.pack4(v3):
+        fail(f"{name}{' rounded' if flags else ''}: version 4 is not tests/reference.py's pack4")
     want = v2 if not flags else reference.unpack3(v3)
-    for cc in ("gcc", "clang"):
-        run(f"{OUT}/unpack-{cc}", v3p + ".gcc", v3p + ".u2", cwd=ROOT)
-        if open(os.path.join(ROOT, v3p + ".u2"), "rb").read() != want:
-            fail(f"{name}{' rounded' if flags else ''}: the reader built by {cc} does not unpack version 3 "
-                 f"to {'version 2' if not flags else 'the reference'}")
-    return v2, v3
+    if reference.unpack(v4) != want:
+        fail(f"{name}{' rounded' if flags else ''}: tests/reference.py's unpack4 does not give version 3 back")
+    for version in (3, 4):
+        path = f"{OUT}/{name}.v{version}{tag}.flm"
+        for cc in ("gcc", "clang"):
+            run(f"{OUT}/unpack-{cc}", path + ".gcc", path + ".u2", cwd=ROOT)
+            if open(os.path.join(ROOT, path + ".u2"), "rb").read() != want:
+                fail(f"{name}{' rounded' if flags else ''}: the reader built by {cc} does not unpack version {version} "
+                     f"to {'version 2' if not flags else 'the reference'}")
+    return v2, v3, v4
+
+
+def check_damaged(names):
+    """each model's version 3 and 4, damaged a thousand ways (bytes changed, the file cut short), unpacked by the
+    reader built with the address and undefined-behaviour sanitizers into room no bigger than it asks: refused or
+    unpacked, never read or written outside what it was given"""
+    exe = f"{OUT}/unpack-san"
+    for cc in ("gcc", "clang"):        # whichever has its sanitizers' libraries here
+        if not subprocess.run([cc, "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-o", exe,
+                               "tests/unpack.c"], cwd=ROOT, capture_output=True).returncode:
+            break
+    else:
+        fail("tests/unpack.c: neither gcc nor clang builds with the address sanitizer here")
+        return
+    for name in names:
+        for version in (3, 4):
+            r = subprocess.run([exe, "--damage", "1000", f"{OUT}/{name}.v{version}.flm.gcc"], cwd=ROOT, capture_output=True)
+            if r.returncode:
+                fail(f"{name}: version {version} damaged: {(r.stderr or r.stdout).decode()[-400:]}")
+            else:
+                print(f"  {name}: version {version} damaged a thousand ways: {r.stdout.decode().strip()}")
 
 
 def check_model(name, winexe, glb=None):
@@ -434,17 +541,17 @@ def check_model(name, winexe, glb=None):
     if section(v2_of(first), 18) != want:
         fail(f"{name}: {section(first, 18)} bytes of pixels, not {want}: a texture's are in it twice")
 
-    v2, _ = check_v3(name, glb)
-    r2, r3 = check_v3(name, glb, ("-n", "2", "-k", "10"))
+    v2, v3, _ = check_packed(name, glb)
+    _, _, r4 = check_packed(name, glb, ("-n", "2", "-k", "10"))
     lz = lambda b: len(lzma.compress(b, format=lzma.FORMAT_RAW, filters=LZMA))
     print(f"  {name}: {len(exact) + len(rest) + len(pose)} lines as the reference's; "
-          f"{os.path.getsize(os.path.join(ROOT, glb))} bytes of .glb; after LZMA {lz(v2)} as version 2, {lz(first)} as 3, "
-          f"{lz(r3)} rounded")
+          f"{os.path.getsize(os.path.join(ROOT, glb))} bytes of .glb; after LZMA {lz(v2)} as version 2, {lz(v3)} as 3, "
+          f"{lz(first)} as 4, {lz(r4)} rounded")
     return exact, seen
 
 
 def v2_of(flm):
-    return reference.unpack3(flm) if flm[4] == 3 else flm
+    return reference.unpack(flm)
 
 
 def section(flm, k):
@@ -566,18 +673,33 @@ def main():
         fail(f"rested: the clip of held channels is {held}, not one channel kept")
     # a kit of faceted actors as made: flat meshes, corners once, keys as frames
     check_model("faceted", winexe, os.path.relpath(faceted(), ROOT))
-    v3 = open(os.path.join(OUT, "faceted.flm"), "rb").read()
-    meshes = reference._sections(v3, 20, 88)[2]
-    fps = [a[13] for a in (reference._sections(v3, 20, 88)[6][16 * i:16 * i + 16] for i in range(3))]
+    v4 = open(os.path.join(OUT, "faceted.flm"), "rb").read()
+    meshes = reference._sections(v4, 21, 92)[2]
+    fps = [a[13] for a in (reference._sections(v4, 21, 92)[6][16 * i:16 * i + 16] for i in range(3))]
     if [meshes[56 * i + 54] >> 4 for i in range(len(meshes) // 56)] != [1, 0] or fps != [24, 30, 0]:
         fail(f"faceted: flat meshes {[meshes[56 * i + 54] >> 4 for i in range(len(meshes) // 56)]}, not the ball alone; "
              f"frames a second {fps}, not 24, 30 and none")
     # indices in three planes: in both versions, and in version 2 alone
     for name, n, shared in (("wide", 129, False), ("wide-2", 120, True)):
-        v2, v3 = check_v3(name, os.path.relpath(wide(name, n, shared), ROOT))
-        if (v2[6], v3[6]) != (1, 0 if shared else 1):
-            fail(f"{name}: indices in three planes {v2[6]} in version 2, {v3[6]} in version 3")
-        print(f"  {name}: {len(v2)} bytes as version 2, {len(v3)} as 3, three planes in {'version 2' if shared else 'both'}")
+        v2, v3, v4 = check_packed(name, os.path.relpath(wide(name, n, shared), ROOT))
+        if (v2[6], v3[6], v4[6]) != (1, 0 if shared else 1, 0 if shared else 1):
+            fail(f"{name}: indices in three planes {v2[6]} in version 2, {v3[6]} in version 3, {v4[6]} in version 4")
+        print(f"  {name}: {len(v2)} bytes as version 2, {len(v3)} as 3, {len(v4)} as 4, "
+              f"three planes in {'version 2' if shared else 'all three'}")
+    # a world as a level is made: axes by tables, colours by palettes, wide and narrow
+    check_model("court", winexe, os.path.relpath(court(), ROOT))
+    v4 = open(os.path.join(OUT, "court.flm"), "rb").read()
+    S = reference._sections(v4, 21, 92)
+    how = [S[2][56 * i + 55] for i in range(len(S[2]) // 56)]
+    nt = sum(bin(h & 7).count("1") for h in how)
+    ne = sum(c + 1 for c in S[20][:nt])
+    sizes = [x + 1 for x in reference._unplanes(S[20][nt + 2 * ne:nt + 2 * ne + 2 * sum(h >> 3 & 1 for h in how)], 2)]
+    if how != [15, 15, 5] or len(sizes) != 2 or not sizes[0] > 256 >= sizes[1]:
+        fail(f"court: meshes kept as {how}, palettes of {sizes}: not the walls' and floor's axes and colours by tables "
+             f"and palettes, of more than 256 colours and of fewer, the hill's across alone")
+    else:
+        print(f"  court: tables on {nt} axes, palettes of {sizes[0]} and {sizes[1]} colours")
+    check_damaged(("faceted", "court", "animated"))
     check_shared(walked)
     check_maker()
     check_rebuild()
