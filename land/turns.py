@@ -143,12 +143,6 @@ class Turn:
             self.id = None
 
 
-def holders():
-    """The turns that hold the remote now, as "who: what" each."""
-    state = _locked(lambda s: (settle(s), s)[1])
-    return [f"{t['who']}: {t['what']}" for t in state["turns"] if t["pool"] == POOL and t.get("got")]
-
-
 def give_way(say):
     """Inside a turn held by a lane, between its runs (a tool that asks for
     the remote again inside its turn): while a turn of main's waits for the

@@ -3,9 +3,8 @@
 
 A job (a lane's quick check, main's check after, a tour) asks for a worker
 here and gets the remote (tools/land/land.toml's [remote]: a Windows
-machine's WSL, land/remote.py) when it says it has room and nobody holds
-its turn (land/turns.py: a job on Windows itself, which runs above all of
-WSL there), this machine otherwise. Nothing ever fails because the remote is away: a job the remote
+machine's WSL, land/remote.py) when it says it has room, this machine
+otherwise. Nothing ever fails because the remote is away: a job the remote
 does not answer, or answers with anything but what the job asks of it,
 runs again here, which says so.
 
@@ -38,10 +37,6 @@ def room():
         return 0, "no remote (tools/land/land.toml names none)"
     if os.environ.get("FLOP_WORKER") == "here":
         return 0, "FLOP_WORKER=here"
-    import turns
-    holding = [] if turns.held() else turns.holders()
-    if holding:     # a job on the remote's own side (Windows), which outranks all of WSL there
-        return 0, f"{conf.REMOTE}'s turn is held ({'; '.join(holding)})"
     try:
         p = remote("up", capture_output=True, text=True, timeout=UP_TIMEOUT)
     except subprocess.TimeoutExpired:
