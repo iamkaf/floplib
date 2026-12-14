@@ -186,8 +186,12 @@ void fr_near(int32_t z);
      what the game lays over the picture after that (its HUD, ink.h) is
      not smoothed.
    - fr_band(px, band, stage) is flop_band's: it does that band's jobs
-     of the stage. fr_size starts a frame: it forgets the last one's
-     jobs.
+     of the stage. fr_size starts a frame: it forgets the jobs of the
+     frame before the last, and keeps the next frame's jobs apart from
+     the last one's, whose last stage may still be drawn while the next
+     tick runs (floplib.h). So a job of the last stage (the smoothing,
+     and what is laid over it) reads only its arg's copy, the picture's
+     buffers and what never changes, never what a tick changes.
    What reads the picture back while the game draws has no band to read:
    marks (dr_mark), the hiding tiles (dr_hide), colours of their own
    (fr_own_*), the levels' shadows (shadow.c's pass), the roll (fr_roll),

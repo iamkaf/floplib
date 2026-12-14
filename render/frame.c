@@ -844,28 +844,34 @@ uint8_t fr_irow[FR_MAX_H];             /* a row holds an image's pixel this fram
 
 /* The jobs: each a span of rows and where its function and arg are kept,
    in order, and where each stage begins. 256 K jobs and 24 MB of args
-   hold a frame of 60 thousand polygons with room to spare. */
+   hold a frame of 60 thousand polygons with room to spare. Two lists, a
+   frame's each in turn: the tick keeps its jobs in the one the bands are
+   not drawing, so the next tick may begin while the last stage of this
+   one is still drawn (floplib.h). */
 #define JOBS (1 << 18)
 #define ROOM (3 << 20)                 /* in 8-byte words */
-static struct { uint16_t lo, hi; uint32_t at; } job[JOBS];
-static uint64_t room[ROOM];
-static uint32_t njob, used, staged[FLOP_STAGES - 1];
-static int stage_now;
-/* The early jobs (fr_early): where each is kept, in order. */
 #define EARLY 4096
-static uint32_t early[EARLY], nearly;
+static struct list {
+    struct { uint16_t lo, hi; uint32_t at; } job[JOBS];
+    uint64_t room[ROOM];
+    uint32_t njob, used, staged[FLOP_STAGES - 1];
+    int stage_now;
+    uint32_t early[EARLY], nearly;     /* the early jobs (fr_early): where each is kept, in order */
+} lists[2];
+static struct list *kept = lists, *drawn = lists + 1;   /* the list the tick keeps jobs in; the one the bands draw */
 
 void fr_size(int w, int h)
 {
     w = w < 16 ? 16 : w > FR_MAX_W ? FR_MAX_W : w;
     h = h < 16 ? 16 : h > FR_MAX_H ? FR_MAX_H : h;
-    fr_w = w;
-    fr_h = h;
+    if (w != fr_w || h != fr_h)        /* written only when it changes: the last stage may be reading them */
+        fr_w = w, fr_h = h;
     /* 90 degrees across at 16 by 9 (320 at 640 x 360), and never less
        either way: wider shows more across, taller more down */
     vw_f = w / 2 < h * 8 / 9 ? w / 2 : h * 8 / 9;
-    njob = used = nearly = 0;
-    stage_now = 0;
+    kept = drawn == lists ? lists + 1 : lists;
+    kept->njob = kept->used = kept->nearly = 0;
+    kept->stage_now = 0;
     fr_wx0 = fr_wy0 = 0, fr_wx1 = w, fr_wy1 = h;
 }
 
@@ -879,69 +885,74 @@ void fr_window(int x0, int y0, int x1, int y1)
 
 void *fr_defer(fr_job *fn, int lo, int hi, uint32_t size)
 {
-    uint32_t need = 1 + (size + 7) / 8, at = used;
+    struct list *l = kept;
+    uint32_t need = 1 + (size + 7) / 8, at = l->used;
 
     lo = lo < 0 ? 0 : lo;
     hi = hi > fr_h ? fr_h : hi;
     if (lo >= hi)
         return 0;
-    if (njob == JOBS || need > ROOM - used || size > 65535) {
+    if (l->njob == JOBS || need > ROOM - l->used || size > 65535) {
         fr_dropped++;
         return 0;
     }
-    job[njob].lo = (uint16_t)lo;
-    job[njob].hi = (uint16_t)hi;
-    job[njob++].at = at;
-    __builtin_memcpy(room + at, &fn, sizeof fn);
-    used += need;
-    return room + at + 1;
+    l->job[l->njob].lo = (uint16_t)lo;
+    l->job[l->njob].hi = (uint16_t)hi;
+    l->job[l->njob++].at = at;
+    __builtin_memcpy(l->room + at, &fn, sizeof fn);
+    l->used += need;
+    return l->room + at + 1;
 }
 
 void *fr_early(fr_job *fn, uint32_t size)
 {
-    uint32_t need = 1 + (size + 7) / 8, at = used;
+    struct list *l = kept;
+    uint32_t need = 1 + (size + 7) / 8, at = l->used;
 
-    if (nearly == EARLY || size > ROOM * 8 || need > ROOM - used) {
+    if (l->nearly == EARLY || size > ROOM * 8 || need > ROOM - l->used) {
         fr_dropped++;
         return 0;
     }
-    early[nearly++] = at;
-    __builtin_memcpy(room + at, &fn, sizeof fn);
-    used += need;
-    return room + at + 1;
+    l->early[l->nearly++] = at;
+    __builtin_memcpy(l->room + at, &fn, sizeof fn);
+    l->used += need;
+    return l->room + at + 1;
 }
 
 void fr_stage(void)
 {
-    if (stage_now + 2 < FLOP_STAGES)
-        staged[++stage_now] = njob;
+    if (kept->stage_now + 2 < FLOP_STAGES)
+        kept->staged[++kept->stage_now] = kept->njob;
 }
 
 void fr_band(uint32_t *px, int band, int stage)
 {
     int y0 = band * FR_BAND, y1 = y0 + FR_BAND > fr_h ? fr_h : y0 + FR_BAND;
+    struct list *l = stage ? drawn : kept;
     uint32_t a, b, i;
 
     if (y0 >= y1)
         return;
     if (!stage) {                      /* the early jobs, shared out over the bands in turn */
         uint32_t bands = (uint32_t)(fr_h + FR_BAND - 1) / FR_BAND;
-        for (i = (uint32_t)band; i < nearly; i += bands) {
+        if (!band)                     /* the stages after draw this list, whatever the next tick keeps */
+            drawn = l;
+        for (i = (uint32_t)band; i < l->nearly; i += bands) {
             fr_job *fn;
-            __builtin_memcpy(&fn, room + early[i], sizeof fn);
-            fn(room + early[i] + 1, px, y0, y1);
+            __builtin_memcpy(&fn, l->room + l->early[i], sizeof fn);
+            fn(l->room + l->early[i] + 1, px, y0, y1);
         }
         return;
     }
-    if (--stage > stage_now)
+    if (--stage > l->stage_now)
         return;
-    a = staged[stage];
-    b = stage < stage_now ? staged[stage + 1] : njob;
+    a = l->staged[stage];
+    b = stage < l->stage_now ? l->staged[stage + 1] : l->njob;
     for (i = a; i < b; i++)
-        if (job[i].lo < y1 && job[i].hi > y0) {
+        if (l->job[i].lo < y1 && l->job[i].hi > y0) {
             fr_job *fn;
-            __builtin_memcpy(&fn, room + job[i].at, sizeof fn);
-            fn(room + job[i].at + 1, px, job[i].lo > y0 ? job[i].lo : y0, job[i].hi < y1 ? job[i].hi : y1);
+            __builtin_memcpy(&fn, l->room + l->job[i].at, sizeof fn);
+            fn(l->room + l->job[i].at + 1, px, l->job[i].lo > y0 ? l->job[i].lo : y0, l->job[i].hi < y1 ? l->job[i].hi : y1);
         }
 }
 

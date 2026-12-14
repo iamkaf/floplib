@@ -299,6 +299,9 @@ static void futex(u32 *a, i64 op, u32 v)   /* FUTEX_WAIT_PRIVATE 128, FUTEX_WAKE
     __asm__ volatile("syscall" : "+a"(n) : "D"(a), "S"(op), "d"(v), "r"(r10) : "rcx", "r11", "memory");
 }
 
+static u64 last_at, last_done, last_took;   /* when the last stage began and its last band was done; how long it took */
+static u32 stage_w;               /* the stage begun: wake's count */
+
 static void bands_take(u32 stage)
 {
     u32 t = __atomic_load_n(&ticket, __ATOMIC_ACQUIRE);
@@ -308,7 +311,10 @@ static void bands_take(u32 stage)
         if (!__atomic_compare_exchange_n(&ticket, &t, t + 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) continue;
         t++;
         flop_band(band_px, b, band_stage);
-        if (__atomic_add_fetch(&finished, 1, __ATOMIC_ACQ_REL) == nbands) futex(&finished, 129, 1);
+        if (__atomic_add_fetch(&finished, 1, __ATOMIC_ACQ_REL) == nbands) {
+            if (band_stage == FLOP_STAGES - 1) last_done = now();
+            futex(&finished, 129, 1);
+        }
     }
 }
 
@@ -347,21 +353,55 @@ static void bands_start(void)
     }
 }
 
-/* Every band of every stage of the picture the last tick kept. */
-static void bands(u32 *px, u32 h)
+/* A stage begun on the workers; and ended, this thread taking what bands
+   are left and waiting for the rest. */
+static void stage_begin(u32 *px, u32 st)
 {
+    u32 w = __atomic_load_n(&wake, __ATOMIC_RELAXED) + 1;
     band_px = px;
+    band_stage = st;
+    stage_w = w;
+    __atomic_store_n(&finished, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&ticket, (w & 0xffff) << 16, __ATOMIC_RELEASE);
+    __atomic_store_n(&wake, w, __ATOMIC_RELEASE);
+    if (workers) futex(&wake, 129, workers);
+}
+
+static void stage_end(void)
+{
+    u32 f;
+    bands_take(stage_w);
+    while ((f = __atomic_load_n(&finished, __ATOMIC_ACQUIRE)) < nbands) futex(&finished, 128, f);
+}
+
+/* The first n stages of the picture the last tick kept. */
+static void stages(u32 *px, u32 h, u32 n)
+{
     nbands = FLOP_BANDS(h);
-    for (u32 st = 0; st < FLOP_STAGES; st++) {
-        u32 w = __atomic_load_n(&wake, __ATOMIC_RELAXED) + 1, f;
-        band_stage = st;
-        __atomic_store_n(&finished, 0, __ATOMIC_RELEASE);
-        __atomic_store_n(&ticket, (w & 0xffff) << 16, __ATOMIC_RELEASE);
-        __atomic_store_n(&wake, w, __ATOMIC_RELEASE);
-        if (workers) futex(&wake, 129, workers);
-        bands_take(w);
-        while ((f = __atomic_load_n(&finished, __ATOMIC_ACQUIRE)) < nbands) futex(&finished, 128, f);
+    for (u32 st = 0; st < n; st++) {
+        stage_begin(px, st);
+        stage_end();
     }
+}
+
+/* Its last stage: begun, so that this thread may tick the next meanwhile
+   (floplib.h), and ended; or both at once. */
+static void last_begin(u32 *px)
+{
+    last_at = now();
+    stage_begin(px, FLOP_STAGES - 1);
+}
+
+static void last_end(void)
+{
+    stage_end();
+    last_took = last_done - last_at;
+}
+
+static void stages_last(u32 *px)
+{
+    last_begin(px);
+    last_end();
 }
 #endif
 
@@ -1374,6 +1414,129 @@ static int is(const u8 *f, int n, const char *s)
     return j == n && !s[j];
 }
 
+/* ---- the loop's steps ---- */
+
+static u64 next, retry_sound;     /* when the next tick is due; when to try the sound again */
+static u32 shown, cursor, waited; /* the screen asked for, the cursor shown; the game waiting, not in front */
+#if FLOP_SIZED && !defined FLOP_DEV
+static int ahead, done;           /* the next tick ticked already, under the last stage; the core asked to quit */
+#endif
+
+/* The window's events and the sound's; 1 if the game runs (in front),
+   0 if it waits. */
+static int devices(void)
+{
+    if (asked) quit(0);           /* asked to end from outside: as from the menu, saving */
+    events();
+    if (pfd < 0 && now() >= retry_sound) {
+        sound();
+        retry_sound = now() + 2000000000ul;
+    }
+    if (pfd >= 0) {
+        int connecting = chan == ~0u;
+        pump();
+        if (connecting && chan != ~0u) stream_ready();
+        else if (connecting && now() >= retry_sound) disconnect_sound();
+    }
+    return front && mapped;
+}
+
+/* What the devices did, for the tick. */
+static void gather(void)
+{
+    if (waited) waited = 0, next = now();
+    for (int i = 0; i < 32; i++) in.keys[i] = held[i] | tapped[i], tapped[i] = 0;
+    in.mouse = (u8)(buttons | btapped);
+    btapped = 0;
+    in.x = in.y = 0;
+    if (!grabbed && want & FLOP_WANT_POINTER && seen) {   /* the system's pointer, in the picture */
+        in.mouse |= FLOP_MOUSE_AT | (cursor && cursor != blank ? FLOP_MOUSE_SHOWN : 0);
+        in.x = ax;
+        in.y = ay;
+    }
+    in.wheel = (int8_t)(wheel < -127 ? -127 : wheel > 127 ? 127 : wheel);
+    wheel -= in.wheel;
+    pad_poll(&in);
+}
+
+/* Ready for a tick: 1, the devices gathered. Not in front: no grab and
+   no tick; silence a tick, which keeps the stream going, and the last
+   picture again where the window needs it; 0. */
+static int ready(void)
+{
+    if (!devices()) {
+        ungrab();
+        if (redraw) {
+            redraw = 0;
+            again();
+        }
+        if (!waited) __builtin_memset(au.s, 0, sizeof au.s);
+        waited = 1;
+        if (chan != ~0u) psend(&au, 20 + sizeof au.s);
+        i64 ts[2] = { 0, 1000000000 / FLOP_HZ };
+        sc(SYS_clock_nanosleep, 1, 0, (i64)ts);
+        return 0;
+    }
+    gather();
+    return 1;
+}
+
+#if FLOP_SIZED && !defined FLOP_DEV
+/* The same at once, under the last stage: 0 if the game waits, which
+   the next turn of the loop sees to. */
+static int ready_now(void)
+{
+    if (!devices()) return 0;
+    gather();
+    return 1;
+}
+#endif
+
+/* After a tick: what the core asks for: the save, the screen, the
+   cursor, the grab, each pad's feel. */
+static void ticked(void)
+{
+    keep(0);                      /* an arrival's save, written as the game goes on */
+    in.dx = in.dy = 0;
+    u32 was = want;
+    want = flop_want();
+    for (int i = 0; i < FLOP_PADS; i++)   /* what the core asks of each pad */
+        if (in.pads >> i & 1) {
+            struct flop_feel f;
+            flop_feel((u32)i, &f);
+            pad_feel(i, &f);
+        }
+    if ((want & 0xff01) != shown) screen(shown = want & 0xff01);
+    u32 cur = want & FLOP_WANT_MOUSE ? blank : want & FLOP_WANT_POINTER ? pointer() : 0;
+    cur = want & FLOP_WANT_POINTER && !cur ? blank : cur;   /* no arrow: the core draws its own */
+    if (cur != cursor) {
+        u32 ca[4] = { 2 | 4 << 16, wid, 0x4000, cursor = cur };   /* ChangeWindowAttributes: cursor */
+        xsend(ca, sizeof ca);
+    }
+    if (!(want & FLOP_WANT_MOUSE))
+        ungrab();
+    else if (!grabbed && (!(want & 1) || arm || (inside && was & FLOP_WANT_POINTER)))
+        grab();
+    in.ntyped = 0;
+}
+
+/* Steer the clock: a fuller buffer than the target slows the ticks; and
+   wait for the next tick's time. */
+static void pace(void)
+{
+    i64 e = pfd >= 0 ? fill - TARGET : 0;
+    if (e > 8192) {               /* a backlog, after the output stalled: drop it */
+        psend(flush, 35);
+        e = 0;
+    }
+    if (e < -8192) e = -8192;
+    next += 1000000000 / FLOP_HZ + e * 16;
+    u64 t = now();
+    if ((i64)(t - next) > 100000000) next = t;
+    i64 ts[2] = { next / 1000000000, next % 1000000000 };
+    while (sc(SYS_clock_nanosleep, 1, 1, (i64)ts) == -4) {}
+}
+
 static void run(void)
 {
     char *d = env_get("DISPLAY"), *a = env_get("XAUTHORITY"), *h = env_get("HOME");
@@ -1634,56 +1797,40 @@ static void run(void)
 #endif
     want = flop_want();
 
-    u64 retry_sound = 0;
-
-    u64 next = now();
+    next = now();
+    shown = opened & 0xff01;      /* the settings', if not as it opened */
 #ifdef FLOP_DEV
     u64 second = next;
     u32 frames = 0, ns = 0, fps = 0;
 #endif
-    u32 shown = opened & 0xff01, cursor = 0, waited = 0;   /* the settings', if not as it opened */
     for (;;) {
-        if (asked) quit(0);       /* asked to end from outside: as from the menu, saving */
-        events();
-        if (pfd < 0 && now() >= retry_sound) {
-            sound();
-            retry_sound = now() + 2000000000ul;
+#if FLOP_SIZED && !defined FLOP_DEV
+        if (!ahead) {             /* not ticked already, under the last picture's last stage */
+            if (!ready()) continue;
+            layout();             /* the window's size, for this tick's picture */
+            done = flop_tick(&in, fr.px, au.s);
         }
-        if (pfd >= 0) {
-            int connecting = chan == ~0u;
-            pump();
-            if (connecting && chan != ~0u) stream_ready();
-            else if (connecting && now() >= retry_sound) disconnect_sound();
-        }
-        /* Not in front: no grab and no tick; silence a tick, which keeps
-           the stream going, and the last picture again where the window
-           needs it. */
-        if (!front || !mapped) {
-            ungrab();
-            if (redraw) {
-                redraw = 0;
-                again();
-            }
-            if (!waited) __builtin_memset(au.s, 0, sizeof au.s);
-            waited = 1;
-            if (chan != ~0u) psend(&au, 20 + sizeof au.s);
-            i64 ts[2] = { 0, 1000000000 / FLOP_HZ };
-            sc(SYS_clock_nanosleep, 1, 0, (i64)ts);
-            continue;
-        }
-        if (waited) waited = 0, next = now();
-        for (i = 0; i < 32; i++) in.keys[i] = held[i] | tapped[i], tapped[i] = 0;
-        in.mouse = (u8)(buttons | btapped);
-        btapped = 0;
-        in.x = in.y = 0;
-        if (!grabbed && want & FLOP_WANT_POINTER && seen) {   /* the system's pointer, in the picture */
-            in.mouse |= FLOP_MOUSE_AT | (cursor && cursor != blank ? FLOP_MOUSE_SHOWN : 0);
-            in.x = ax;
-            in.y = ay;
-        }
-        in.wheel = (int8_t)(wheel < -127 ? -127 : wheel > 127 ? 127 : wheel);
-        wheel -= in.wheel;
-        pad_poll(&in);
+        ahead = 0;
+        ticked();
+        stages(fr.px, ph, FLOP_STAGES - 1);   /* the picture the tick kept, but its last stage, on every thread */
+        if (chan != ~0u) psend(&au, 20 + sizeof au.s + sizeof au.q);   /* the tick's sound, before the next tick's */
+        /* Behind the clock: the next tick begins on this thread while the
+           others draw the last stage (floplib.h), and the picture shows
+           when both are done. Never at a new size, which the last stage
+           draws at. */
+        u32 fw, fh;
+        fit(&fw, &fh);
+        if (!done && workers && fw == pw && fh == ph && (i64)(now() + last_took - next - 1000000000 / FLOP_HZ) >= 0) {
+            last_begin(fr.px);
+            if (ready_now()) done = flop_tick(&in, fr.px, au.s), ahead = 1;
+            last_end();
+        } else
+            stages_last(fr.px);
+        show();
+        if (done && !ahead) quit(0);
+        pace();
+#else
+        if (!ready()) continue;
 #ifdef FLOP_DEV
 #if FLOP_SIZED
         int hold = flop_dev_before_sized(&in, fr.px, pw, ph, ns, fps);   /* before the clock starts */
@@ -1695,37 +1842,12 @@ static void run(void)
         int done = hold ? 0 : flop_tick(&in, fr.px, au.s);
         if (hold) __builtin_memset(au.s, 0, sizeof au.s);  /* held by the tools: silence */
 #else
-#if FLOP_SIZED
-        layout();                 /* the window's size, for this tick's picture */
-#endif
         int done = flop_tick(&in, fr.px, au.s);
 #endif
 #if FLOP_SIZED
-        bands(fr.px, ph);         /* the picture the tick kept, drawn on every thread */
+        stages(fr.px, ph, FLOP_STAGES);   /* the picture the tick kept, drawn on every thread */
 #endif
-        keep(0);                  /* an arrival's save, written as the game goes on */
-        in.dx = in.dy = 0;
-        /* What the core asks for: the screen, the cursor, the grab. */
-        u32 was = want;
-        want = flop_want();
-        for (i = 0; i < FLOP_PADS; i++)   /* what the core asks of each pad */
-            if (in.pads >> i & 1) {
-                struct flop_feel f;
-                flop_feel((u32)i, &f);
-                pad_feel(i, &f);
-            }
-        if ((want & 0xff01) != shown) screen(shown = want & 0xff01);
-        u32 cur = want & FLOP_WANT_MOUSE ? blank : want & FLOP_WANT_POINTER ? pointer() : 0;
-        cur = want & FLOP_WANT_POINTER && !cur ? blank : cur;   /* no arrow: the core draws its own */
-        if (cur != cursor) {
-            u32 ca[4] = { 2 | 4 << 16, wid, 0x4000, cursor = cur };   /* ChangeWindowAttributes: cursor */
-            xsend(ca, sizeof ca);
-        }
-        if (!(want & FLOP_WANT_MOUSE))
-            ungrab();
-        else if (!grabbed && (!(want & 1) || arm || (inside && was & FLOP_WANT_POINTER)))
-            grab();
-        in.ntyped = 0;
+        ticked();
 #ifdef FLOP_DEV
         u64 t1 = now();
         ns = t1 - t0;
@@ -1737,23 +1859,11 @@ static void run(void)
         flop_dev_after(fr.px);    /* what the tools draw over it */
 #endif
 #endif
-
         show();
         if (chan != ~0u) psend(&au, 20 + sizeof au.s + sizeof au.q);
         if (done) quit(0);
-
-        /* Steer the clock: a fuller buffer than the target slows the ticks. */
-        i64 e = pfd >= 0 ? fill - TARGET : 0;
-        if (e > 8192) {           /* a backlog, after the output stalled: drop it */
-            psend(flush, 35);
-            e = 0;
-        }
-        if (e < -8192) e = -8192;
-        next += 1000000000 / FLOP_HZ + e * 16;
-        u64 t = now();
-        if ((i64)(t - next) > 100000000) next = t;
-        i64 ts[2] = { next / 1000000000, next % 1000000000 };
-        while (sc(SYS_clock_nanosleep, 1, 1, (i64)ts) == -4) {}
+        pace();
+#endif
     }
 }
 

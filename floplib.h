@@ -375,6 +375,14 @@ _Static_assert(sizeof(struct flop_trigger) == 12 && __builtin_offsetof(struct fl
      pixels holds w by h, rows packed, and a band writes its own rows
      of it and no other. The bands may be drawn again, all of them, for
      the same tick: the same pixels (a dev build's held frames).
+   - The shell may begin the next tick while the last stage is still
+     being drawn: flop_tick (and flop_size, at the same size) on one
+     thread while the other threads draw the bands of stage
+     FLOP_STAGES - 1, which are all done before stage 0 of that next
+     tick begins. So nothing the last stage reads may change in a tick:
+     its jobs read what is kept with them, the picture's own buffers and
+     what never changes. A shell does so only when it is behind its
+     clock, so a game that keeps up shows each picture as soon as ever.
    - The picture is the same however its bands are shared out: the same
      tick at the same size draws the same pixels on one thread or many.
      A harness draws at FLOP_W by FLOP_H, so that its pictures compare.
