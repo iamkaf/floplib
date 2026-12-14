@@ -86,6 +86,9 @@ jobs:
         run: tests/land
       - name: A mark in a dev build
         run: tests/marks
+      # The runner's Node and Chrome; the page's part skips without one.
+      - name: The web shell
+        run: tests/web/check
       # The DualSense reports held to ds5-native's Rust crate, at the commit
       # ds5/ds5.sha256 pins, which the check fetches.
       - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1

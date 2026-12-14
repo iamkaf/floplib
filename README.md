@@ -7,7 +7,7 @@
   <picture><source media="(prefers-color-scheme: dark)" srcset="https://shieldcn.dev/badge/Written_in-freestanding_C-a78bfa.svg?logo=lu:Code&amp;variant=secondary&amp;mode=dark" /><img alt="Written in freestanding C" src="https://shieldcn.dev/badge/Written_in-freestanding_C-a78bfa.svg?logo=lu:Code&amp;variant=secondary&amp;mode=light" /></picture>
 </p>
 
-An SDK for making whole games that fit on one 1.44 MB floppy disk and run natively from it, on Linux and Windows.
+An SDK for making whole games that fit on one 1.44 MB floppy disk and run natively from it, on Linux and Windows, and in a browser.
 
 It was drawn out of Pinion, an open-world RPG on a floppy, for Racing Stars, a 3D racing game. Both games are private for now.
 
@@ -95,6 +95,15 @@ With `--image` instead of `--core`, neither executable contains the core. The da
 
 Each build packs its executable with floplib's packer, `flop-pack` (step 4): `pack/flop-pack`, a shell script, compiles it once with the machine's C compiler (`$CC`, else `cc`) into a cache (`$FLOPLIB_BIN`, else `~/.cache/floplib/bin`) and runs it. Set `FLOP_PACK` to use one you built or downloaded instead.
 
+**A web build (optional).** The same core plays in a browser, from one HTML file that holds it in WebAssembly with the data file: no Emscripten and no C library, only clang and wasm-ld. Compile the core's sources for wasm32 with the flags `web/build --flags` prints, then link them with `web/build`:
+
+```sh
+clang $(floplib/web/build --flags) -O2 -include manifest.h -c core.c -o web/core.o   # and each of the core's files
+floplib/web/build --core "web/core.o web/rt.o ..." manifest.h build                  # build/web/index.html
+```
+
+The page draws the picture on a canvas scaled by whole screen pixels, portrait or landscape, plays the sound through Web Audio, reads the keyboard, the mouse, the pads (the Gamepad API) and a touch screen, and keeps the save in `localStorage`. It opens from a plain folder or straight from disk. A core may define `flop_touch` (`floplib.h`) to read the fingers itself; without it the first finger is the mouse. A manifest may include the game's own and change its `GAME_W` and `GAME_H`, for a picture stood upright on a phone. `node floplib/web/page.mjs build/web/index.html --touch` plays the page in a headless Chrome at a phone's size and times its ticks; it can take a still or a clip, and fingers from a script.
+
 **4. Pack the data file.** List your sections in the file your manifest names as `GAME_SECTIONS`, one maker per line. A maker is a program in any language, or a C file the packer compiles. It prints each section as a `TAG SIZE` line followed by its bytes.
 
 The packer is one C program, `flop-pack`. `floplib/pack/flop-pack` builds it and runs it, or download it from a [release](https://github.com/iamkaf/floplib/releases) (Linux, macOS and Windows), or build it yourself. It needs no library beyond C's own:
@@ -137,6 +146,7 @@ A Python packer, `pack/pack`, is the reference, for makers written as Python mod
 |---|---|
 | `floplib.h` | The contract between a core and a shell. Start here. |
 | `linux/` | The Linux shell: a static x86-64 program with no C library. It talks to X11 and PulseAudio directly, reads pads through evdev, and reads a DualSense through hidraw. Over USB, a DualSense's haptics go to its own sound card (`hap.c`). |
+| `web/` | The web shell: the core in WebAssembly and a page (`shell.html`) with a canvas, Web Audio, the keyboard, the mouse, the Gamepad API, touch and `localStorage`, in one HTML file (`build`); `page.mjs` plays a page in a headless Chrome. |
 | `windows/` | The Windows shell: Win32, waveOut, XInput, and a DualSense through HID, its haptics over USB going to its own sound card (`hap.c`). It is cross-built on Linux with clang and lld-link. |
 | `render/` | A software 3D renderer: textured, lit and fogged polygons, terrain, sky and shadows. Your game configures it in its own `render-game.h`, and `render/game.h` lists the options. With `RD_ROLL` in its manifest the view rolls, for a game that flies. `particle.h` draws fire, smoke, sparks, debris and trails from a pool the game keeps outside its state. `text.c` is a 5×7 font, drawn at any scale with a shadow, and `ink.c` the HUD of a game drawn at the window's size, smooth at any size: boxes, lines and that font's words; and finer, in sixteenths of its unit, hairline rules, rings, filled and stroked paths of curves, and words in an outline font (Noto Serif, made into a table by `tools/inkfont`). |
 | `base/` | Helpers for the core: fixed-point maths, SSE2, data-file sections, loading a core from the data file, the loading picture, key tables, the DualSense, and the feel of a blow (`jolt.h`: a hit-stop, a slow motion, a shaken view, and a pad's thumps as a haptic waveform or as rumble). |
