@@ -1096,6 +1096,12 @@ static int image(int argc, char **argv)
     for (size_t i = 0; i < nrels; i++)
         put4(&deltas, (uint32_t)(rels[i] - (i ? rels[i - 1] : 0)));
     lzma1(&relocations, deltas.b, deltas.n, 6, 0, NULL);      /* pack/image's: preset 6 */
+    /* The loader unpacks the image's streams into its bss, the decoder's
+       scratch and then the relocations' table, before the core has it: a
+       core whose bss is smaller is given the pages it needs past its own. */
+    uint64_t room = (end + PAGE - 1) / PAGE * PAGE, bss = scratch > deltas.n ? scratch : deltas.n;
+    if (total - room < bss)
+        total = room + (bss + PAGE - 1) / PAGE * PAGE;
     put4(&section, (uint32_t)total);
     put4(&section, (uint32_t)lo);
     put4(&section, (uint32_t)text_end);
@@ -1104,9 +1110,6 @@ static int image(int argc, char **argv)
     put4(&section, (uint32_t)relocations.n);
     put(&section, relocations.b, relocations.n);
     put(&section, packed.b, packed.n);
-    uint64_t room = (end + PAGE - 1) / PAGE * PAGE;
-    if (total - room < (scratch > deltas.n ? scratch : deltas.n))
-        stop("the bss cannot hold the decoder scratch or the relocation table");
     save(p_core, section.b, section.n);
     buf parts = { 0 };
     char *l = text("# the core's image, %s bytes, %zu relocations, written by floplib's pack/image\n", commas(end), nrels);

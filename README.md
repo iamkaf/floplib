@@ -93,7 +93,7 @@ floplib/linux/build   --core "core.o rt.o" manifest.h build   # build/LINUX.COM,
 floplib/windows/build --core "core.o rt.o" manifest.h build   # build/WINDOWS.EXE, from clang objects
 ```
 
-With `--image` instead of `--core`, neither executable contains the core. The data file carries it once, compiled by gcc, and both shells load it from there. Windows then runs exactly the same instructions as Linux, and the core takes space on the disk only once.
+With `--image` instead of `--core`, neither executable contains the core. The data file carries it once, compiled by gcc, and both shells load it from there. Windows then runs exactly the same instructions as Linux, and the core takes space on the disk only once. The shell unpacks the image using its bss as the decoder's scratch; a core whose bss is smaller is given the room it needs past its own, so no core pads its bss for it.
 
 If your game has a master icon at `content/art/icon.png` (the one `pack/icon.c` reads), `windows/build` gives `WINDOWS.EXE` that icon as its resources, at 16, 32, 48 and 256 pixels, each a PNG, which Explorer, a shortcut and the taskbar show. They stay in the packed file, uncompressed, as Windows reads them: a flat icon costs a few KB, a detailed one 40 to 50 (the `.parts` file's `data icon` line). `flop-pack windows ... --icon PNG` does the same for any master of at least 256 pixels.
 

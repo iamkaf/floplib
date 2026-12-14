@@ -224,11 +224,13 @@ def main():
     deltas = b"".join(struct.pack("<I", b - a) for a, b in zip([0] + rels, rels))
     relocations = lzma.compress(deltas, format=lzma.FORMAT_RAW,
                                 filters=[{"id": lzma.FILTER_LZMA1, "preset": 6}])
+    # The loader unpacks the image's streams into its bss, the decoder's
+    # scratch and then the relocations' table, before the core has it: a
+    # core whose bss is smaller is given the pages it needs past its own.
+    room = -(-end // PAGE) * PAGE
+    total = max(total, room + -(-max(scratch, len(deltas)) // PAGE) * PAGE)
     section = (struct.pack("<6I", total, code, text_end, entries, len(rels), len(relocations))
                + relocations + packed)
-    room = -(-end // PAGE) * PAGE
-    if total - room < max(scratch, len(deltas)):
-        die("the bss cannot hold the decoder scratch or the relocation table")
     open(os.path.join(out, "CORE"), "wb").write(section)
     with open(os.path.join(out, "CORE.parts"), "w") as f:
         f.write(f"# the core's image, {end:,} bytes, {len(rels)} relocations, written by floplib's pack/image\n")

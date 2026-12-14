@@ -26,8 +26,10 @@ game refuses. Of:
   than the decoder's 8 MiB packed into a file the game refused;
 - the example's core linked as an image (tests/pack/table.c), its CORE,
   core.img and CORE.parts by pack/image and by pack.c's image, and --blind
-  too; and an image with an 8 KB stack frame (tests/pack/deep.c), which
-  both refuse;
+  too; a core whose bss is smaller than the decoder's scratch
+  (tests/pack/small.c), its CORE alike by each and loaded by base/image.c
+  into just the memory it asks (tests/pack/run.c); and an image with an 8 KB stack frame
+  (tests/pack/deep.c), which both refuse;
 - the example's executables, linked by linux/build and windows/build
   and packed by pack.c (flop-pack linux and windows, pack/exe.c), and by
   linux/pack.py and windows/pack.py, with their .parts; by the SDK's
@@ -313,11 +315,13 @@ def image(c):
     link = ["gcc", "-nostdlib", "-nostartfiles", "-pie", "-Wl,--gc-sections", "-Wl,--build-id=none",
             "-Wl,-z,norelro", "-Wl,--no-dynamic-linker", "-Wl,--no-warn-rwx-segments", "-Wl,-T,pack/image.ld"]
 
-    def linked(name, extra=()):
+    example_core = ("example/core.c", "base/rt.c", "base/data.c", "heddle/unpack.c", "tests/pack/table.c", *EFFECTS)
+
+    def linked(name, srcs):
         o = os.path.join(d, name)
         os.makedirs(o, exist_ok=True)
         objs = []
-        for src in ("example/core.c", "base/rt.c", "base/data.c", "heddle/unpack.c", "tests/pack/table.c", *EFFECTS, *extra):
+        for src in srcs:
             obj = os.path.join(o, os.path.basename(src)[:-2] + ".o")
             run("gcc", *flags, "-c", src, "-o", obj, cwd=ROOT)
             objs.append(obj)
@@ -325,7 +329,7 @@ def image(c):
         run(*link, f"-Wl,-Map,{mapfile}", "-o", elf, *objs, cwd=ROOT)
         return elf, mapfile
 
-    elf, mapfile = linked("core", [bulk(d)])
+    elf, mapfile = linked("core", [*example_core, bulk(d)])
     for blind in ([], ["--blind"]):
         py, cc, sdk = (os.path.join(d, k + "".join(blind)) for k in ("py", "c", "sdk"))
         os.makedirs(py), os.makedirs(cc), os.makedirs(sdk)
@@ -349,7 +353,34 @@ def image(c):
     check("the example's core has relocations and a grouped member",
           struct.unpack_from("<I", core, 16)[0] >= 12 and core[24 + struct.unpack_from("<I", core, 20)[0]:][:4]
           in (b"HDB2", b"HDX2"), "the member is solid: the image is too small to test its blocks")
-    elf, mapfile = linked("deep", ["tests/pack/deep.c"])
+    # A core whose bss is smaller than the decoder's scratch: the section
+    # asks for the pages it needs past it, and the loader takes it so.
+    elf, mapfile = linked("small", ["tests/pack/small.c", "tests/pack/table.c"])
+    syms = dict(reversed(l.split()[::2]) for l in run("nm", elf, cwd=ROOT).stdout.decode().splitlines())
+    bss = int(syms["__bss_end"], 16) - -(-int(syms["__end"], 16) // 4096) * 4096
+    runner = os.path.join(OUT, "run")
+    r = subprocess.run(["gcc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-DHEDDLE_CHECKED", "-include",
+                        "example/manifest.h", "tests/pack/run.c", "base/image.c", "heddle/unpack.c",
+                        "heddle/unsplit.c", "-o", runner], cwd=ROOT, capture_output=True, text=True)
+    check("tests/pack/run.c builds with base/image.c", not r.returncode, r.stderr.strip())
+    got = []
+    for who, cmd in (("pack/image", [sys.executable, "pack/image"]), ("pack.c", [c["xz"], "image"])):
+        o = os.path.join(d, "small-" + who.replace("/", "-"))
+        os.makedirs(o)
+        r = subprocess.run([*cmd, elf, mapfile, o], cwd=ROOT, capture_output=True, text=True)
+        core = read(os.path.join(o, "CORE")) if not r.returncode else bytes(40)
+        total, relbytes = struct.unpack_from("<I", core, 0)[0], struct.unpack_from("<I", core, 20)[0]
+        scratch = struct.unpack_from("<I", core, 24 + relbytes + 8)[0]                   # the member's
+        room = total - (-(-struct.unpack_from("<I", core, 24 + relbytes + 4)[0] // 4096) * 4096)
+        check(f"{who} packs a core whose bss is smaller than the decoder's scratch",
+              not r.returncode and bss < scratch <= room, r.stderr.strip() or
+              f"its bss {bss:,}, the scratch {scratch:,}, the section's bss {room:,}")
+        ran = subprocess.run([runner, os.path.join(o, "CORE")], capture_output=True, text=True)
+        check(f"{who}'s image of that core loads and runs, in just the memory it asks",
+              not ran.returncode and ran.stdout.split()[:1] == [str(total)], ran.stderr.strip() or f"exit {ran.returncode}")
+        got.append(core)
+    check("that core's CORE, alike by each packer", got[0] == got[1], "they differ")
+    elf, mapfile = linked("deep", [*example_core, "tests/pack/deep.c"])
     os.makedirs(os.path.join(d, "deep-out"))
     for who, cmd in (("pack/image", [sys.executable, "pack/image"]), ("pack.c", [c["sdk"], "image"])):
         r = subprocess.run([*cmd, elf, mapfile, os.path.join(d, "deep-out")], cwd=ROOT, capture_output=True, text=True)

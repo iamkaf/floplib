@@ -6,7 +6,10 @@
    which the loader relocates), then from the next page the code, to
    __text_end, and the read-only data, to __end; then, from the next page
    to __bss_end, the bss, which the loader allocates as zeros and unpacks
-   the image's streams into before it puts the image together. */
+   the image's streams into before it puts the image together. A core
+   whose bss is smaller than those streams need is given the pages past
+   __bss_end that they do (the section's first u32, the memory in all,
+   which image writes), so no core pads its bss for them. */
 
 ENTRY(flop_table)
 SECTIONS
