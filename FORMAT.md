@@ -117,7 +117,7 @@ A position is `origin + (q << shift)` for each axis, q a u16 from the stream; a 
 | 16 u16 | its base colour's texture, or none |
 | 18 u16 | 0 |
 
-A face's colour is the base colour times its texture's texel times its vertices' colour.
+A face's colour is the base colour times its texture's texel times its vertices' colour. A game finds a material by its name (render/model.h's `md_paint_name`, `md_recolour`), so materials that play one part across a kit share one name (`Seat A`, `kit_shirt`).
 
 **Texture** (24): a base colour texture, decoded.
 

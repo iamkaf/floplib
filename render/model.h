@@ -70,6 +70,21 @@
    on world[i] times the node's rest matrix inverted (flm_invert of
    flm_world's at flm_rest, then flm_mul).
 
+   Seams: parts drawn by md_draw calls of their own (a stand's tiers in
+   segments round a pitch) meet without a pixel between them where their
+   meeting corners land on the same world point, to the unit: draw.c cuts
+   an edge two faces share at the same points from either side and
+   covers each pixel along it once. Parts moved and turned by quarter
+   turns do, made to meet where their maker put their corners on 1/16 m
+   (which the importer keeps exactly). Parts turned by other angles meet only
+   nearly: by fx_sin's turns (within 0.002) up to centimetres apart at a
+   stand's size, by fx_turn's (fix.h, to the nearest unit) a few
+   millimetres, and a pixel's centre falls in such a gap here and there.
+   So a kit whose parts are turned so runs each part on past where it
+   meets the next by a centimetre, along its own faces, behind its
+   neighbour as the eye sees it, and its game turns them by fx_turn
+   (tests/parts holds the three).
+
    Light: what gives it, and the place's. A game names the colours that
    give light (lamps, lit windows, neon) in md_glow_rgb before md_load: a
    triangle whose texel at its middle is one of them gives light, as does

@@ -31,6 +31,11 @@ typedef int64_t i64;
 int32_t  fx_sin(uint32_t a);            /* Q14 */
 int32_t  fx_cos(uint32_t a);            /* Q14 */
 int32_t  fx_sin8(uint32_t a);           /* Q14, a in 1/256 of a unit: between fx_sin's entries */
+/* a's sine and cosine, each Q14 to the nearest unit, where fx_sin is
+   within 0.002 (33 units): for what must meet what was placed by another
+   turn, as parts of a ring do (render/model.h's seams). A quarter turn's
+   are exactly 0 and 16384. Some 40 multiplies; nothing kept. */
+void     fx_turn(uint32_t a, int32_t *s, int32_t *c);
 int32_t  fx_sin22(uint32_t a);          /* the same in Q22 */
 uint32_t fx_sqrt(uint64_t v);           /* floor of the square root */
 uint32_t fx_hash(uint32_t x, uint32_t y);

@@ -28,6 +28,31 @@ int32_t fx_cos(uint32_t a)
     return fx_sin(a + 0x4000);
 }
 
+/* fx_turn: the series for sine and cosine in Q30, over an eighth of a
+   turn at most (x <= pi/4, so the terms after x^9 / 9! and x^10 / 10! are
+   below 2^-30), and the rest of the turn by its symmetries. */
+void fx_turn(uint32_t a, int32_t *s, int32_t *c)
+{
+    uint32_t q = (a & 0xffff) >> 14, t = a & 0x3fff, u = t > 0x2000 ? 0x4000 - t : t;
+    i64 x = (i64)u * 6746518852ll >> 16, x2 = x * x >> 30, sn = x, cs = 1ll << 30, ts = x, tc = 1ll << 30;   /* 2 pi, Q30 */
+    int32_t si, co, k;
+
+    for (k = 1; k <= 5; k++) {
+        ts = -(ts * x2 >> 30) / ((2 * k) * (2 * k + 1));
+        tc = -(tc * x2 >> 30) / ((2 * k - 1) * (2 * k));
+        sn += ts, cs += tc;
+    }
+    si = (int32_t)((sn + (1 << 15)) >> 16), co = (int32_t)((cs + (1 << 15)) >> 16);
+    if (t > 0x2000)                    /* past an eighth: the other's */
+        k = si, si = co, co = k;
+    switch (q) {
+    case 0:  *s = si, *c = co; break;
+    case 1:  *s = co, *c = -si; break;
+    case 2:  *s = -si, *c = -co; break;
+    default: *s = -co, *c = si; break;
+    }
+}
+
 /* fx_sin between its table's entries, a in 1/256 of a unit: the table
    steps every 16 units (1/4096 of a turn, over half a pixel across the
    picture), so a camera turned slowly by fx_sin stood still for frames

@@ -1,0 +1,34 @@
+#!/bin/sh
+# tests/parts: a kit's parts drawn many times over (render/model.h's sets of
+# colours, md_attach, and the seams between parts), by tests/parts.c, built
+# by gcc and by clang, each run, and their hashes of the pictures held
+# alike; once as a picture of 640 x 360 and once sized, through the bands
+# (render/frame.h), at 640 x 360, 1280 x 720 and 1920 x 1080. The stands it
+# rings a pitch with are made by tests/segments.py. Run from the
+# repository's root; into build/parts/.
+#   tests/parts --time W H [FRAMES]   times a frame of 22 figures and 200
+#   placements, with sets and without, sized, by cc at a core's -Os.
+set -eu
+out=build/parts
+tests/kit "$out"
+python3 tests/segments.py "$out"
+for m in quarter slice overlap; do
+    "$out/glb" -q -t "$out/atlas.flm" "$out/$m.glb" "$out/$m.flm"
+done
+models="$out/atlas.flm $out/body.flm $out/wheel.flm $out/car.flm $out/skinned.flm $out/quarter.flm $out/slice.flm $out/overlap.flm"
+sized="-DGAME_MAX_W=1920 -DGAME_MAX_H=1080 -include example/manifest.h"
+files="render/draw.c render/frame.c render/view.c render/tex.c base/fix.c model/flm.c"
+if [ "${1:-}" = --time ]; then
+    shift
+    "${CC:-cc}" -std=c11 -Os -DMD_POSED=1 $sized -I tests -I . -o "$out/time" tests/parts.c $files -lm
+    exec "$out/time" $models --time "$@"
+fi
+for way in plain sized; do
+    flags=; [ $way = sized ] && flags=$sized
+    for cc in gcc clang; do
+        $cc -O2 -Wall -Wextra -Werror -DMD_POSED=1 $flags -I tests -I . -o "$out/parts-$cc" tests/parts.c $files -lm
+        "$out/parts-$cc" $models > "$out/$way-$cc.txt" || { cat "$out/$way-$cc.txt"; exit 1; }
+        cat "$out/$way-$cc.txt"
+    done
+    cmp -s "$out/$way-gcc.txt" "$out/$way-clang.txt" || { echo "tests/parts: gcc's and clang's pictures differ ($way)" >&2; exit 1; }
+done
