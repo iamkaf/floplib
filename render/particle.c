@@ -363,6 +363,22 @@ struct mist {
     uint32_t rgb;
 };
 
+/* The steps k, 0 .. n, at which a + k * d is in 0 .. (128 << 14) - 1: from *lo to before *hi. */
+static void within(i64 a, i64 d, int n, int *lo, int *hi)
+{
+    const i64 end = 128 << 14;
+    i64 l, h;
+
+    if (d > 0)
+        l = a >= 0 ? 0 : (-a + d - 1) / d, h = a >= end ? 0 : (end - a + d - 1) / d;
+    else if (d < 0)
+        l = a < end ? 0 : (a - end) / -d + 1, h = a < 0 ? 0 : a / -d + 1;
+    else
+        l = 0, h = a >= 0 && a < end ? n : 0;
+    l = l > n ? n : l, h = h > n ? n : h;
+    *lo = (int)l, *hi = (int)(h < l ? l : h);
+}
+
 static void mist_job(const void *arg, uint32_t *px, int y0, int y1)
 {
     const struct mist *m = arg;
@@ -370,12 +386,21 @@ static void mist_job(const void *arg, uint32_t *px, int y0, int y1)
     (void)px;
     if (left < 0) left = 0;
     if (right > FR_W) right = FR_W;
+    if (right <= left)
+        return;
     for (int y = y0; y < y1; y++) {
         int u = (64 << 14) + (left - m->x) * m->dx + (y - m->y) * m->dy;
         int v = (64 << 14) + (y - m->y) * m->dx - (left - m->x) * m->dy;
-        for (int x = left; x < right; x++, u += m->dx, v -= m->dy) {
+        int lu, hu, lv, hv;
+        /* only the run of the row inside the mask's square: the pixels
+           each side of it were passed over one by one */
+        within(u, m->dx, right - left, &lu, &hu);
+        within(v, -(i64)m->dy, right - left, &lv, &hv);
+        int lo = lu > lv ? lu : lv, hi = hu < hv ? hu : hv;
+        u += lo * m->dx, v -= lo * m->dy;
+        for (int x = left + lo; x < left + hi; x++, u += m->dx, v -= m->dy) {
             int i = y * FR_W + x;
-            if ((unsigned)u >= 128 << 14 || (unsigned)v >= 128 << 14 || fr_z[i] >= m->front)
+            if (fr_z[i] >= m->front)
                 continue;
             const uint8_t *p = m->mask + (v >> 14) * 128 + (u >> 14);
             int a = *p;
