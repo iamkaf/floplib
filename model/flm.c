@@ -977,7 +977,7 @@ int flm_unpack(const void *data, uint32_t size, void *room, uint32_t cap, uint32
                     for (ci = 0; ci < 3; ci++) {
                         uint32_t code = f.s[S_IDX][i + ci] | (uint32_t)f.s[S_IDX][ni3 + i + ci] << 8 |
                                         (f.wide ? (uint32_t)f.s[S_IDX][2 * ni3 + i + ci] << 16 : 0);
-                        if (code > chw || (!code && chw >= vc))
+                        if (code > chw || chw - code >= vc)   /* a corner of this mesh, even if a part's record is damaged */
                             return -2;
                         t[ci] = chw - code, chw += !code;
                         for (k = 0; k < 3; k++)
