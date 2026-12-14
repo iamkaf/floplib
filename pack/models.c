@@ -1,7 +1,8 @@
 /* pack/models.c: MODL, every model a game draws, as render/model.h's blob:
    each .glb in a folder (content/models/ if not named), by its file name
    without .glb, made into floplib's model format (FORMAT.md) by floplib's
-   importer, tools/glb/glb.c, which it builds beside the models it makes.
+   importer, tools/glb/glb.c, which tools/glb/build builds beside the
+   models it makes.
    The models' textures are kept once, in one file they share (glb -t),
    which comes first, named "atlas"; the models follow by name, in byte
    order. Positions are kept to 1/4096 m (glb -p 12), which a person's
@@ -61,7 +62,7 @@ static void run(const char *cmd, const char *what)
 
 int main(int argc, char **argv)
 {
-    const char *dir = "content/models", *into = "build/models", *cc = getenv("CC");
+    const char *dir = "content/models", *into = "build/models";
     char *names[MODELS], cmd[4096], glb[1024], src[1024];
     int n = 0;
     mk_who = "models";
@@ -92,14 +93,14 @@ int main(int argc, char **argv)
     if (!n)
         mk_die("no .glb in %s", dir);
 
-    /* the importer, beside this file (floplib's tools/glb/glb.c), built once and again when it changes */
+    /* the importer, beside this file (floplib's tools/glb/glb.c), built by tools/glb/build: once, and again
+       when its sources change, by their bytes (a pinned copy of floplib keeps older times) */
     size_t at = strlen(__FILE__);
     while (at && __FILE__[at - 1] != '/' && __FILE__[at - 1] != '\\')
         at--;
-    snprintf(src, sizeof src, "%.*s../tools/glb/glb.c", (int)at, __FILE__);
+    snprintf(src, sizeof src, "%.*s../tools/glb/build", (int)at, __FILE__);
     snprintf(glb, sizeof glb, "%s/glb", into);
-    snprintf(cmd, sizeof cmd, "mkdir -p %s && { [ %s -nt %s ] || %s -O2 -o %s %s -lm; }", quote(into), quote(glb), quote(src),
-             cc && *cc ? cc : "cc", quote(glb), quote(src));
+    snprintf(cmd, sizeof cmd, "sh %s %s", quote(src), quote(glb));
     run(cmd, "cannot build floplib's importer");
     snprintf(cmd, sizeof cmd, "%s/atlas.flm", into);
     remove(cmd);

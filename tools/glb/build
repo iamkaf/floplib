@@ -1,0 +1,23 @@
+#!/bin/sh
+# tools/glb/build OUT: builds floplib's importer (glb.c, beside this) into
+# OUT with $CC (else cc), and builds it again only when glb.c, stb_image.h,
+# this script or the compiler's name has changed since: by their bytes, not
+# their times, for a game's pinned copy of floplib keeps floplib's commit
+# times, which may be older than the importer it built before. OUT.sum
+# keeps their sum (POSIX cksum). A game's model maker runs it before each
+# import:
+#
+#     sh game/floplib/tools/glb/build build/tools/glb
+set -e
+[ $# -eq 1 ] || { echo "usage: tools/glb/build OUT" >&2; exit 2; }
+here=$(dirname "$0")
+out=$1
+cc=${CC:-cc}
+sum=$({ printf '%s\n' "$cc"; cat "$here/glb.c" "$here/stb_image.h" "$0"; } | cksum)
+if [ -x "$out" ] && [ -f "$out.sum" ] && [ "$(cat "$out.sum")" = "$sum" ]; then
+    exit 0
+fi
+mkdir -p "$(dirname "$out")"
+rm -f "$out.sum"
+$cc -O2 -o "$out" "$here/glb.c" -lm
+printf '%s\n' "$sum" >"$out.sum"

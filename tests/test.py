@@ -18,7 +18,8 @@ skinned one with a clip more whose channels hold their nodes' rest values,
 imports with each of those left out, as the reference leaves them out, and
 the one channel off its rest kept. The MODL maker (pack/models.c), built
 by gcc and by clang, makes render/model.h's blob of a game's models, each
-as glb -t makes it. The clip player
+as glb -t makes it; tools/glb/build, which builds the importer for it,
+builds it again when a source changes, by its bytes. The clip player
 (model/clip.c, by tests/clip.c) loops, holds, ends and fades as clip.h
 says, the same from gcc and clang. model/flm.c and model/clip.c build freestanding for Linux and
 Windows with nothing undefined. Last, what each model costs: its .glb,
@@ -519,6 +520,41 @@ def check_maker():
     print(f"  pack/models.c: MODL of {len(body)} bytes, {', '.join(names)}, as glb -t makes them")
 
 
+def check_rebuild():
+    """tools/glb/build, which builds the importer for pack/models.c and a game's maker: built once, not again while
+    its sources are the same, and again when one changes, even to a time older than the importer's, as a pinned copy
+    of floplib keeps its commit's times"""
+    top, before = os.path.join(OUT, "rebuild"), len(fails)
+    shutil.rmtree(top, ignore_errors=True)
+    src = os.path.join(top, "glb")
+    os.makedirs(src)
+    for f in ("glb.c", "stb_image.h", "build"):
+        shutil.copy(os.path.join(ROOT, "tools", "glb", f), src)
+    exe = os.path.join(top, "tools", "glb")
+    old = 1_000_000_000                # a time older than any build: the importer's after each, the source's before
+
+    def built():
+        run("sh", os.path.join(src, "build"), exe)
+        fresh = os.stat(exe).st_mtime != old
+        os.utime(exe, (old, old))
+        return fresh
+
+    if not built():
+        fail("tools/glb/build: no importer built")
+    if built():
+        fail("tools/glb/build: the importer built again from the same sources")
+    with open(os.path.join(src, "glb.c"), "a") as f:
+        f.write("\n/* changed */\n")
+    os.utime(os.path.join(src, "glb.c"), (old - 1, old - 1))
+    if not built():
+        fail("tools/glb/build: glb.c changed, to an older time, and the importer not built again")
+    if built():
+        fail("tools/glb/build: the importer built again from the same sources")
+    shutil.rmtree(top)
+    if len(fails) == before:
+        print("  tools/glb/build: the importer built again when its source changes, by its bytes, not its time")
+
+
 def main():
     winexe = build()
     print(f"models: {', '.join(MODELS)}" + ("" if winexe else " (no Windows' clang run)"))
@@ -544,6 +580,7 @@ def main():
         print(f"  {name}: {len(v2)} bytes as version 2, {len(v3)} as 3, three planes in {'version 2' if shared else 'both'}")
     check_shared(walked)
     check_maker()
+    check_rebuild()
     if fails:
         print(f"{len(fails)} failed")
         sys.exit(1)
