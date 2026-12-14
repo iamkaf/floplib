@@ -6,7 +6,9 @@
    both ways; at each, the bands done in order, in reverse, on 3 threads
    and on 8, and in order again, give the same picture, pixel for pixel;
    every pixel is written; no job is dropped; a frame's last stage drawn
-   after the next frame's jobs are kept gives the same picture; and it
+   after the next frame's jobs are kept gives the same picture; polygons
+   drawn first in a frame, nearest first (draw.h's dr_near_first), give
+   the picture they give in order, ties of depth and all; and it
    prints a hash of the
    pictures, which the same test built by gcc and by clang must print
    alike.
@@ -288,6 +290,82 @@ static void check_early(void)
     }
 }
 
+/* Polygons drawn first in their frame, nearest first (draw.h's
+   dr_near_first), draw what they draw in order, at each size: panels laid
+   over panels, back to front, a smaller one on each and every other in
+   the very plane of the one before it, nearer, so drawn before it (their
+   depths' ties, which the one kept first wins), and a model (model.h's md_near_first) drawn first. */
+static void near_scene(int w, int h, int order)
+{
+    struct view vw;
+
+    fr_size(w, h);
+    vw_set(&vw, 0, 0, 0, 0x0300, 0x0100);
+    fr_clear();
+    dr_begin();
+    if (!fr_fresh())
+        fail("nothing but the clear kept, and not fresh", w, h);
+    uint32_t from = fr_kept();
+    dr_img = &floor_img;
+    for (int k = 0; k < 18; k++) {     /* back to front, each smaller; every other in the plane of the last, lower */
+        int32_t z = (22 - k + k % 2) * FX_M / 2, r = (22 - k) * FX_M / 10, x = (k % 5 - 2) * FX_M / 4;
+        int32_t lo = k % 2 ? -r : -2 * r, hi = k % 2 ? 0 : r;   /* the second of a pair: its lower half, nearer */
+        struct dv d[4];                /* tilted back: z grows by a quarter of y */
+        d[0] = corner(&vw, x - r, lo, z + lo / 4, 0, 0);
+        d[1] = corner(&vw, x - r, hi, z + hi / 4, 16 << 16, 0);
+        d[2] = corner(&vw, x + r, hi, z + hi / 4, 16 << 16, 20 << 16);
+        d[3] = corner(&vw, x + r, lo, z + lo / 4, 0, 20 << 16);
+        dr_poly(d, 4, RP_STONE + k % 3, 0);
+    }
+    dr_img = 0;
+    if (order) {
+        fr_job *fn;
+        void *first = fr_kept_arg(from, &fn);
+        dr_near_first(from);
+        if (fr_kept_arg(from, &fn) == first)
+            fail("panels kept back to front, and not drawn nearest first", w, h);
+    }
+    sky_draw(&vw);
+    fr_finish(0);
+}
+
+static void model_first(int w, int h, int order)
+{
+    struct view vw;
+    int32_t b[3][3] = { { 0, 0, -16384 }, { 0, 16384, 0 }, { 16384, 0, 0 } };
+
+    fr_size(w, h);
+    vw_set(&vw, 0, 0, 0, 0, 0x0200);
+    fr_clear();
+    dr_begin();
+    md_near_first = order;
+    md_draw(md_find("car"), &vw, FX_M / 3, -FX_M, 4 * FX_M, (const int32_t (*)[3])b, 16, 0);
+    md_near_first = 0;
+    md_draw(md_find("body"), &vw, -FX_M, -FX_M / 2, 5 * FX_M, (const int32_t (*)[3])b, 16, 0);
+    sky_draw(&vw);
+    fr_finish(0);
+}
+
+static void check_near(void)
+{
+    static const int sizes[][2] = { { 640, 360 }, { 1001, 707 } };
+    for (unsigned i = 0; i < sizeof sizes / sizeof *sizes; i++) {
+        int w = sizes[i][0], h = sizes[i][1];
+        near_scene(w, h, 0);
+        bands(want, h, 1);
+        near_scene(w, h, 1);
+        bands(got, h, 8);
+        if (memcmp(got, want, (size_t)w * h * 4))
+            fail("panels drawn nearest first draw another picture", w, h);
+        model_first(w, h, 0);
+        bands(want, h, 1);
+        model_first(w, h, 1);
+        bands(got, h, 3);
+        if (memcmp(got, want, (size_t)w * h * 4))
+            fail("a model drawn nearest first draws another picture", w, h);
+    }
+}
+
 int main(int argc, char **argv)
 {
     static const int sizes[][2] = { { 640, 360 }, { 1001, 707 }, { 1280, 800 } };
@@ -362,6 +440,7 @@ int main(int argc, char **argv)
     check_window();
     check_overlap();
     check_early();
+    check_near();
     if (fr_dropped)
         fail("jobs dropped", 0, 0);
     if (fails)

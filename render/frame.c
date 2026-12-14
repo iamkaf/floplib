@@ -859,6 +859,8 @@ static struct list {
     uint32_t early[EARLY], nearly;     /* the early jobs (fr_early): where each is kept, in order */
 } lists[2];
 static struct list *kept = lists, *drawn = lists + 1;   /* the list the tick keeps jobs in; the one the bands draw */
+static uint32_t cleared = ~0u;         /* the jobs kept when fr_clear's was (fr_fresh), or none this frame */
+uint16_t fr_ord[FR_MAX_W * FR_MAX_H];
 
 void fr_size(int w, int h)
 {
@@ -872,6 +874,7 @@ void fr_size(int w, int h)
     kept = drawn == lists ? lists + 1 : lists;
     kept->njob = kept->used = kept->nearly = 0;
     kept->stage_now = 0;
+    cleared = ~0u;
     fr_wx0 = fr_wy0 = 0, fr_wx1 = w, fr_wy1 = h;
 }
 
@@ -976,7 +979,42 @@ static void clear_job(const void *arg, uint32_t *px, int y0, int y1)
 
 void fr_clear(void)
 {
-    fr_defer(clear_job, 0, fr_h, 0);
+    cleared = fr_defer(clear_job, 0, fr_h, 0) ? kept->njob : ~0u;
+}
+
+uint32_t fr_kept(void)
+{
+    return kept->njob;
+}
+
+void *fr_kept_arg(uint32_t i, fr_job **fn)
+{
+    __builtin_memcpy(fn, kept->room + kept->job[i].at, sizeof *fn);
+    return kept->room + kept->job[i].at + 1;
+}
+
+int fr_fresh(void)
+{
+    return kept->njob == cleared;
+}
+
+/* A counting sort, largest key first, stable: two passes over the keys. */
+void fr_order(uint32_t from, const uint16_t *key)
+{
+    static uint32_t at[FR_KEYS + 1];
+    static struct { uint16_t lo, hi; uint32_t at; } moved[JOBS];
+    uint32_t n = kept->njob - from, i;
+
+    if (from > kept->njob || n < 2)
+        return;
+    __builtin_memset(at, 0, sizeof at);
+    for (i = 0; i < n; i++)
+        at[FR_KEYS - (key[i] & (FR_KEYS - 1))]++;
+    for (i = 1; i <= FR_KEYS; i++)
+        at[i] += at[i - 1];
+    for (i = 0; i < n; i++)
+        __builtin_memcpy(&moved[at[FR_KEYS - 1 - (key[i] & (FR_KEYS - 1))]++], &kept->job[from + i], sizeof moved[0]);
+    __builtin_memcpy(&kept->job[from], moved, n * sizeof moved[0]);
 }
 
 static void near_job(const void *arg, uint32_t *px, int y0, int y1)

@@ -46,7 +46,7 @@ int md_paint;
 const uint32_t *md_glow_rgb;
 int md_glow_n;
 int md_glow_emissive;
-int md_far, md_cast_sun;
+int md_far, md_cast_sun, md_near_first;
 int md_normals;
 int md_colour_light;
 #if RD_TINT
@@ -836,6 +836,10 @@ int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const 
     if (k < 0 || k >= md_n || far_off(md + k, v, x, y, z, scale))
         return 0;
     o = md + k;
+#if RD_BANDS
+    /* drawn first in its frame: kept as ever, then drawn nearest first */
+    uint32_t from = md_near_first && fr_fresh() ? fr_kept() : ~0u;
+#endif
     const int32_t (*points)[3] = wp;
     /* A static mesh exported in world coordinates needs no transform. */
     if (!x && !y && !z && !mirror && scale == 16 &&
@@ -906,6 +910,10 @@ int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const 
     dr_img_box[0] = dr_img_box[1] = 0, dr_img_box[2] = dr_img_box[3] = 0xffffffffu;
     if (md_normals || md_colour_light)
         dr_s = -1;
+#if RD_BANDS
+    if (from != ~0u)
+        dr_near_first(from);
+#endif
     return drawn;
 }
 

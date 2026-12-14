@@ -280,6 +280,15 @@ struct dr_kept { void *first, *last; int lo, hi; };
 void dr_kept_init(struct dr_kept *k);
 void dr_kept_draw(struct dr_kept *k);
 int  dr_keep(struct dr_kept *k, const struct dv *v, int n, int ramp, int cull, struct dr_state *st);
+/* The polygons kept since fr_kept() was `from`, drawn nearest first (by
+   each one's farthest corner):
+   for less of the picture drawn over, the same picture. Each keeps its
+   place in the order it was kept, and a pixel's depth's tie goes to the
+   one kept first, as drawn in order. For what is drawn first in its frame
+   (frame.h's fr_fresh, which says every depth is 0 but what these draw),
+   all images on faces (draw.h's dr_img), none a decal, soft or laid, at
+   most 65536 of them; else left in order. */
+void dr_near_first(uint32_t from);
 #endif
 extern int dr_none;                    /* a dev build's (FLOP_DEV): set, nothing rasterized, the geometry worked
                                           out alone (a check's tick before the one it looks at) */

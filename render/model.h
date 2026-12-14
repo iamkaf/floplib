@@ -110,6 +110,14 @@
    nothing. Both are 0 at first: every model drawn however small, every
    triangle cast.
 
+   Nearest first: a game whose world is one big model, its faces kept in
+   whatever order its maker wrote them (a material at a time, layers laid
+   over layers), sets md_near_first, and in a sized picture's bands
+   (frame.h) a model drawn first in its frame, right after fr_clear, has
+   its faces drawn nearest first (draw.h's dr_near_first), so a face behind
+   another is passed over before its texture is read: the same picture,
+   to the pixel, and much less of it drawn over. 0 at first: in order.
+
    The limits are a game's to raise, by defining them before this header
    is first included (its render-game.h): MD_MODELS, MD_VERTS, MD_TRIS,
    MD_IMAGES, MD_TEX, MD_TEXELS, MD_PIXELS, MD_PIECES, MD_NODES (one
@@ -153,6 +161,7 @@ extern int md_glow_n;                  /* how many */
 extern int md_glow_emissive;           /* 1: a material with an emissive colour gives light: read at md_load */
 extern int md_far;                     /* pixels: a model narrower on the picture is not drawn; 0 draws every one */
 extern int md_cast_sun;                /* 1: md_cast hands the mask only what faces the sun, and what is double-sided */
+extern int md_near_first;              /* 1: a model drawn first in its frame is drawn nearest first (below) */
 extern int md_normals;                 /* 1: the game lights the picture after it is drawn (below) */
 #if RD_TINT
 /* MD_BOUNCE in md_colour_light reads vertex alpha as the occlusion

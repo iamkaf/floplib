@@ -288,7 +288,7 @@ struct tp {
    word (dr_mark, dr_hide, dr_nbuf) are not kept: a sized picture has
    none. */
 #if RD_BANDS
-struct mode { int decal, soft, lod, aniso; uint32_t box[4]; };
+struct mode { int decal, soft, lod, aniso; uint32_t box[4]; uint16_t seq, ord; };   /* seq: its place, ord set (dr_near_first) */
 #define MODE_ARG , const struct mode *md, int by0, int by1
 #define MODE_PASS , md, by0, by1
 #define M_DECAL (md->decal)
@@ -992,6 +992,11 @@ static void img_smooth(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int
     int behind = 1;
     int repeat = !M_BOX[0] && !M_BOX[1] && M_BOX[2] == 0xffffffffu && M_BOX[3] == 0xffffffffu;
     const uint32_t *lev[16];           /* where each level starts in mip */
+    /* drawn out of order (dr_near_first): a depth's tie is won by the
+       polygon that was kept first, as drawn in order; one behind is never
+       a tie */
+    uint16_t *od = md->ord ? fr_ord + y * FR_W : 0, sq = md->seq;
+    i64 tie = od ? 1 : 0;
 
     (void)by0, (void)by1;
     top = top < 0 ? 0 : top > 15 ? 15 : top;
@@ -1002,7 +1007,7 @@ static void img_smooth(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int
         int n = xe - x < SPAN ? xe - x : SPAN, k;
         /* Hidden spans need neither perspective divides nor mip
            selection. Restart at exactly the same span boundary. */
-        for (k = 0; k < n && ZI(zq + zqx * k) <= zb[x + k]; k++)
+        for (k = 0; k < n && ZI(zq + zqx * k) + tie <= zb[x + k]; k++)
             ;
         if (k == n) {
             x += n;
@@ -1073,7 +1078,7 @@ static void img_smooth(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int
             lvl_of(&l1, im, lev[L + 1], L + 1, M_BOX);
         for (k = 0; k < n; k++, x++, zq += zqx, l += dl, f += df, u += (uint32_t)du, v += (uint32_t)dv TINT_STEP) {
             uint32_t c;
-            if (ZI(zq) <= zb[x])
+            if (ZI(zq) <= zb[x] && !(od && ZI(zq) == zb[x] && sq < od[x]))
                 continue;
             if (nt == 1) {
                 c = bilinear(&l0, pal, ipx, u, v, repeat, kk);
@@ -1097,6 +1102,8 @@ static void img_smooth(const struct tp *tp, uint32_t *g, int32_t *zb, int x, int
             g[x] = base | (l >> 16 & 255) << 8 | (f >> 16 & 255) << 16;
             ic[x] = tinted(c, tint);
             iz[x] = ZI(zq);
+            if (od)
+                od[x] = sq;
             any = 1;
         }
         u0 = u1;
@@ -1521,9 +1528,14 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
         if (solid) {
             uint64_t z = kz + (uint64_t)zx * x;
             int i = y * FR_W + x, any = 0;
+#if RD_BANDS
+            uint16_t *od = md->ord ? fr_ord : 0, sq = md->seq;   /* drawn out of order: img_smooth's ties */
+#else
+            uint16_t *od = 0, sq = 0;
+#endif
 
             for (; x < xe; x++, i++, z += (uint64_t)zx, l += gx[0], f += gx[1] TINT_STEP)
-                if (ZI(z) > fr_z[i]) {
+                if (ZI(z) > fr_z[i] || (od && ZI(z) == fr_z[i] && sq < od[i])) {
                     /* The texel at each pixel drawn, as img_span() reads
                        it: the same picture even if what is drawn changes it. */
                     uint32_t col = solid->pal[solid->px[0]];
@@ -1534,6 +1546,8 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
                     fr_ic[i] = tinted(col, tint);
                     if (M_NBUF)
                         M_NBUF[i] = dr_nrm;
+                    if (od)
+                        od[i] = sq;
                     any = 1;
                 }
             if (any)
@@ -2048,7 +2062,7 @@ static uint32_t pjob_size(int n, const struct tp *tx)
 
 static void pjob_fill(struct pjob *p, const struct sv *s, int n, const struct tp *tx, int ramp, const struct dr_state *st)
 {
-    p->md = (struct mode){ st->decal, st->soft, st->lod, st->aniso, { st->box[0], st->box[1], st->box[2], st->box[3] } };
+    p->md = (struct mode){ st->decal, st->soft, st->lod, st->aniso, { st->box[0], st->box[1], st->box[2], st->box[3] }, 0, 0 };
     p->base = FR_WORD(ramp, 0, RP_SKY, 0) | share(st, ramp) << 24;
     p->n = (int16_t)n;
     p->lay = st->lay && !tx && !(MORE && st->img);
@@ -2195,6 +2209,36 @@ static void kept_job(const void *arg, uint32_t *px, int y0, int y1)
                 poly_job(e + 1, px, e->lo > y0 ? e->lo : y0, e->hi < y1 ? e->hi : y1);
             at += (uint32_t)sizeof *e + e->size;
         }
+}
+
+/* The polygons kept since `from`, nearest first (draw.h). */
+void dr_near_first(uint32_t from)
+{
+    static uint16_t key[1 << 16];
+    uint32_t n = fr_kept() - from, i;
+
+    if (fr_kept() < from || n < 2 || n > 1u << 16)
+        return;
+    for (i = 0; i < n; i++) {
+        fr_job *fn;
+        const struct pjob *p = fr_kept_arg(from + i, &fn);
+        if (fn != poly_job || p->lay || !p->tp || p->md.decal || p->md.soft)
+            return;                    /* only images on faces have the ties kept: drawn in order */
+        /* by its farthest corner: a panel laid over a larger one is
+           drawn first, where by the nearest it would be the larger */
+        int32_t z = p->s[0].z;
+        for (int j = 1; j < p->n; j++)
+            z = p->s[j].z < z ? p->s[j].z : z;
+        uint32_t u = z < 1 ? 1 : (uint32_t)z;
+        int e = 31 - __builtin_clz(u);   /* that corner's inverse depth, 128 steps an octave */
+        key[i] = (uint16_t)(e << 7 | ((e >= 7 ? u >> (e - 7) : u << (7 - e)) & 127));
+    }
+    for (i = 0; i < n; i++) {
+        fr_job *fn;
+        struct pjob *p = fr_kept_arg(from + i, &fn);
+        p->md.seq = (uint16_t)i, p->md.ord = 1;
+    }
+    fr_order(from, key);
 }
 
 void dr_kept_init(struct dr_kept *k)
