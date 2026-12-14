@@ -2,7 +2,7 @@
 """windows/pack.py: pack a linked Windows executable into one that unpacks
 itself.
 
-    python3 floplib/windows/pack.py LINKED.EXE LINKED.MAP OUT.EXE
+    python3 floplib/windows/pack.py LINKED.EXE LINKED.MAP OUT.EXE [--icon PNG]
 
 LINKED.MAP is lld-link's -lldmap. Beside OUT.EXE it writes OUT.EXE.parts,
 what the file is made of, as linux/pack.py does.
@@ -23,6 +23,12 @@ loader still finds and fills the imports in .stub; the stub fills in the
 rest. Any other shape of input is
 refused: the packer was not written for it.
 
+With --icon, the game's icon from its master (../pack/icon.py says it)
+follows the streams in .stub, 8-byte aligned, as the program's resources
+(../pack/icon.py's rsrc(): RT_ICON and RT_GROUP_ICON), with data directory
+2 naming them, so Explorer, a shortcut and the taskbar show it: they read
+a program's resources from its file, which keeps .stub as it is.
+
 The reference: floplib's packer in C packs the same way (flop-pack
 windows, pack/exe.c), which windows/build runs and which needs no Python;
 tests/pack.py holds its files to these, byte for byte.
@@ -33,7 +39,9 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "heddle"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "pack"))
 import heddle  # noqa: E402  ../heddle/heddle.py
+import icon  # noqa: E402  ../pack/icon.py
 
 WRITE, EXEC, CODE, DATA = 0x80000000, 0x20000000, 0x20, 0x40
 FNV_SEED = 0x811C9DC5  # stub.c
@@ -119,7 +127,7 @@ def imports(img, ptr, va, size):
     return out
 
 
-def write_parts(path, img, lmap, stub, hdrsize, stubsize, streamsize, filesize, start, mem):
+def write_parts(path, img, lmap, stub, hdrsize, stubsize, streamsize, iconsize, filesize, start, mem):
     """OUT.EXE.parts, all of it exact."""
     va = stub["va"]
     body = [None] * stubsize
@@ -144,15 +152,20 @@ def write_parts(path, img, lmap, stub, hdrsize, stubsize, streamsize, filesize, 
     lines += [f"{n:<9,} {k:8} {lab}" for (k, lab), n in tally(body).items()]
     lines.append(f"{streamsize:<9,} packed   program, unpacked to {len(mem):,} bytes")
     lines += [f"  {n:<7,} {k:8} {lab}" for (k, lab), n in tally(prog).items()]
-    lines.append(f"{filesize - hdrsize - stubsize - streamsize:<9,} padding  alignment")
+    if iconsize:
+        lines.append(f"{iconsize:<9,} icon     resources")
+    lines.append(f"{filesize - hdrsize - stubsize - streamsize - iconsize:<9,} padding  alignment")
     with open(path, "w") as f:
         f.write("\n".join(lines) + "\n")
 
 
 def main():
-    if len(sys.argv) != 4:
-        die("usage: windows/pack.py LINKED.EXE LINKED.MAP OUT.EXE")
-    src, mapfile, out = sys.argv[1:]
+    args, master = sys.argv[1:], None
+    if len(args) == 5 and args[3] == "--icon":
+        args, master = args[:3], args[4]
+    if len(args) != 3:
+        die("usage: windows/pack.py LINKED.EXE LINKED.MAP OUT.EXE [--icon PNG]")
+    src, mapfile, out = args
     img = bytearray(open(src, "rb").read())
     pe = struct.unpack_from("<I", img, 0x3C)[0]
     if img[:2] != b"MZ" or img[pe:pe + 6] != b"PE\0\0\x64\x86":
@@ -235,6 +248,17 @@ def main():
                      scratch, prog[0]["vsize"])
     stubsize = len(body)
     body += stream
+    res = b""
+    if master:
+        if ndir < 3:
+            die("no data directory 2, for the icon")
+        body += bytes(-len(body) % 8)
+        try:
+            res = icon.rsrc(master, stub["va"] + len(body))
+        except SystemExit as e:     # icon.py's words, in the packer's name
+            die(str(e).removeprefix("floplib pack/icon.py: "))
+        struct.pack_into("<II", img, opt + 112 + 16, stub["va"] + len(body), len(res))
+        body += res
 
     # The headers as linked, less the DOS program, so that four section
     # headers fit in one 512-byte block; then .stub alone.
@@ -256,10 +280,10 @@ def main():
     data += bytes(up(len(data), falign) - len(data))
     with open(out, "wb") as f:
         f.write(data)
-    write_parts(out + ".parts", img, lmap, stub, hdrsize, stubsize, len(stream), len(data),
+    write_parts(out + ".parts", img, lmap, stub, hdrsize, stubsize, len(stream), len(res), len(data),
                 start, mem)
     print(f"{out}: {len(data)} bytes; program {len(mem)} bytes packed to {len(stream)}, "
-          f"stub with decoder and imports {stubsize}")
+          f"stub with decoder and imports {stubsize}" + (f", icon {len(res)}" if res else ""))
 
 
 if __name__ == "__main__":

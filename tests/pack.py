@@ -33,6 +33,10 @@ game refuses. Of:
   linux/pack.py and windows/pack.py, with their .parts; by the SDK's
   encoder, the same but for the stream, which unpacks to the same
   program; and the inputs both refuse, in the same words;
+- the example's Windows executable with an icon (--icon), packed by each
+  from three masters (a soft-edged square at 320 pixels, all clear, and
+  noise): its resources read back as Explorer reads them, each picture
+  Pillow's reduction of the master; and the masters both refuse;
 - cards made by card.h (tests/pack/card.c) and by card.py, and those both
   refuse;
 - the example built whole (example/build) with no Python on PATH.
@@ -64,6 +68,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(ROOT, "pack"))
 import card  # noqa: E402  pack/card.py
 import datafile  # noqa: E402  pack/datafile.py
+import icon  # noqa: E402  pack/icon.py
 fails = []
 
 
@@ -434,6 +439,110 @@ def shells(c):
               said[0] == said[1] and said[0][0] and why in said[0][1], f"{said[0]} against {said[1]}")
 
 
+def resources(path):
+    """The icon a packed executable gives Explorer: [(side, PNG)] as its
+    RT_GROUP_ICON 1 lists its RT_ICONs, each found through data directory
+    2 and checked to lie in .stub, in the file."""
+    f = read(path)
+    pe = struct.unpack_from("<I", f, 0x3C)[0]
+    nsec, optsize = struct.unpack_from("<H12xH", f, pe + 6)
+    opt = pe + 24
+    rva, size = struct.unpack_from("<II", f, opt + 112 + 16)
+    o = opt + optsize + 40 * (nsec - 1)
+    name, (vsize, va, raw, ptr) = f[o:o + 8].rstrip(b"\0"), struct.unpack_from("<IIII", f, o + 8)
+    assert name == b".stub" and va <= rva and rva + size <= va + min(vsize, raw), "not in .stub"
+
+    def at(r):
+        assert va <= r < va + raw, f"rva {r:#x} outside .stub"
+        return ptr + r - va
+
+    def entries(r):
+        named, ids = struct.unpack_from("<HH", f, at(r) + 12)
+        assert not named
+        return [struct.unpack_from("<II", f, at(r) + 16 + 8 * i) for i in range(ids)]
+
+    def leaf(off):
+        (lang, e), = entries(rva + (off & 0x7FFFFFFF))
+        d, n = struct.unpack_from("<II", f, at(rva + e))
+        return f[at(d):at(d) + n]
+    kinds = dict(entries(rva))
+    pics = {k: leaf(v) for k, v in entries(rva + (kinds[3] & 0x7FFFFFFF))}
+    (gid, g), = entries(rva + (kinds[14] & 0x7FFFFFFF))
+    group = leaf(g)
+    out = []
+    for i in range(struct.unpack_from("<H", group, 4)[0]):
+        w, h, _, _, planes, bits, n, k = struct.unpack_from("<BBBBHHIH", group, 6 + 14 * i)
+        assert w == h and planes == 1 and bits == 32 and len(pics[k]) == n
+        out.append((w or 256, pics[k]))
+    return out
+
+
+def exe_icon(c):
+    """The example's WINDOWS.EXE with an icon: by windows/pack.py and by
+    pack.c, alike; read back as Explorer reads it; and the masters both
+    refuse."""
+    try:
+        from PIL import Image
+    except ImportError:
+        Image = None
+    import io
+    d = os.path.join(OUT, "shells")
+    ins = [os.path.join(d, "windows", "linked.exe"), os.path.join(d, "windows", "linked.map")]
+    o = os.path.join(OUT, "icon")
+    shutil.rmtree(o, ignore_errors=True)
+    os.makedirs(o)
+    rnd = random.Random(5)
+
+    def square(side):
+        px = bytearray()
+        for y in range(side):
+            for x in range(side):
+                e = max(abs(x - side / 2 + 0.5), abs(y - side / 2 + 0.5)) - side * 0.4
+                a = 255 if e < 0 else 0 if e > 6 else int(255 * (1 - e / 6))
+                px += bytes(((x * 3) & 255, (y * 5) & 255, rnd.randrange(64), a))
+        return px
+    masters = {"square": (320, square(320)), "clear": (256, bytes(256 * 256 * 4)),
+               "noise": (256, bytes(rnd.randrange(256) for _ in range(256 * 256 * 4)))}
+    for what, (side, px) in masters.items():
+        master = os.path.join(o, f"{what}.png")
+        with open(master, "wb") as f:
+            f.write(icon.png(px, side))
+        py, xz = os.path.join(o, f"py-{what}.exe"), os.path.join(o, f"xz-{what}.exe")
+        run(sys.executable, "windows/pack.py", *ins, py, "--icon", master, cwd=ROOT)
+        run(c["xz"], "windows", *ins, xz, "--icon", master, cwd=ROOT)
+        same(f"the example's EXAMPLE.EXE with the icon of a {what} master, by windows/pack.py and pack.c", py, xz)
+        check(f"its .parts, alike", read(py + ".parts").split(b"\n")[1:] == read(xz + ".parts").split(b"\n")[1:],
+              "they differ")
+        try:
+            got = resources(xz)
+        except (AssertionError, KeyError, ValueError, struct.error) as e:
+            check(f"its resources, read as Explorer reads them", False, repr(e))
+            continue
+        check(f"its RT_GROUP_ICON lists {', '.join(str(s) for s in icon.EXE_SIDES)} pixels",
+              [s for s, _ in got] == list(icon.EXE_SIDES), repr([s for s, _ in got]))
+        if Image:
+            im = Image.open(master).convert("RGBa")
+            for s, p in got:
+                want = im.resize((s, s), Image.Resampling.BOX).convert("RGBA").tobytes()
+                pic = Image.open(io.BytesIO(p))
+                check(f"its {s} pixel picture, a PNG of the master as Pillow reduces it",
+                      pic.format == "PNG" and pic.size == (s, s) and pic.convert("RGBA").tobytes() == want,
+                      "it differs")
+    small = os.path.join(o, "small.png")
+    with open(small, "wb") as f:
+        f.write(icon.png(bytes(128 * 128 * 4), 128))
+    for what, master, why in (("a master of 128 pixels", small, "smaller than 256 pixels"),
+                              ("no master", os.path.join(o, "none.png"), "cannot read"),
+                              ("not a PNG", ins[1], "not a PNG")):
+        said = []
+        for cmd in ([sys.executable, "windows/pack.py"], [c["sdk"], "windows"]):
+            r = subprocess.run([*cmd, *ins, os.path.join(o, "out.exe"), "--icon", master], cwd=ROOT,
+                               capture_output=True, text=True)
+            said.append((r.returncode != 0, r.stderr.strip()))
+        check(f"windows/pack.py and pack.c refuse {what} for the icon, alike",
+              said[0] == said[1] and said[0][0] and why in said[0][1], f"{said[0]} against {said[1]}")
+
+
 def no_python():
     """The example built whole, its shells and its data file, with no
     Python on PATH: every program on PATH but Python's, the packer built
@@ -513,11 +622,15 @@ def game_shells(c, d):
             continue
         with open(os.path.join(d, name)) as f:
             first = f.readline()
+            given = f.read()
         for system, linked in (("linux", "linked.elf"), ("windows", "linked.exe")):
             if first.rstrip().endswith(f"written by floplib/{system}/pack"):
                 exe = name[:-len(".parts")]
+                # An icon, windows/build's: the game's master, from its root.
+                master = ["--icon", os.path.join(d, "..", "content", "art", "icon.png")] \
+                    if " icon     resources" in given else []
                 run(c["xz"], system, os.path.join(d, system, linked), os.path.join(d, system, "linked.map"),
-                    os.path.join(o, exe))
+                    os.path.join(o, exe), *master)
                 same(f"{d}'s {exe}, by pack.c", os.path.join(d, exe), os.path.join(o, exe))
                 tails = [open(os.path.join(x, name)).read().split("\n", 1)[1] for x in (d, o)]
                 check(f"{d}'s {name}, by pack.c", tails[0] == tails[1], "they differ")
@@ -552,6 +665,7 @@ def main():
         refused(c)
         image(c)
         shells(c)
+        exe_icon(c)
         cards()
         no_python()
     if fails:

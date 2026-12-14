@@ -58,7 +58,7 @@
    refuses). --blind: the checks' second image, not read back.
 
        flop-pack linux LINKED.ELF LINKED.MAP OUT
-       flop-pack windows LINKED.EXE LINKED.MAP OUT.EXE
+       flop-pack windows LINKED.EXE LINKED.MAP OUT.EXE [--icon PNG]
 
    A shell's executable as linux/build or windows/build links it, packed
    into OUT, which unpacks itself, with OUT.parts beside it (exe.c;
@@ -1118,6 +1118,7 @@ static int image(int argc, char **argv)
     return 0;
 }
 
+#include "icon.h"
 #include "exe.c"
 
 /* ======== the command ======== */
@@ -1150,7 +1151,7 @@ int main(int argc, char **argv)
             stop("usage: flop-pack [--manifest MANIFEST] [--into DIR | -o FILE] [--core DIR] [--from FILE] [-v]\n"
                  "       flop-pack image CORE.ELF CORE.MAP OUT [--blind] [--entries N]\n"
                  "       flop-pack linux LINKED.ELF LINKED.MAP OUT\n"
-                 "       flop-pack windows LINKED.EXE LINKED.MAP OUT.EXE");
+                 "       flop-pack windows LINKED.EXE LINKED.MAP OUT.EXE [--icon PNG]");
     }
     if (!out || !from)                  /* -o and --from need no manifest */
         manifest(man);

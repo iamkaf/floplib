@@ -7,7 +7,8 @@
    on the LZMA SDK's encoder.
 
        flop-pack linux LINKED.ELF LINKED.MAP OUT        (linux/build runs it)
-       flop-pack windows LINKED.EXE LINKED.MAP OUT.EXE  (windows/build runs it)
+       flop-pack windows LINKED.EXE LINKED.MAP OUT.EXE [--icon PNG]
+                                                        (windows/build runs it)
 
    The program's member is Heddle's, its code split into streams, at the
    setting a core's image takes (CORE, in pack.c), read back by Heddle's
@@ -511,10 +512,35 @@ static void label_imports(uint16_t *body, uint64_t len, uint64_t ptr, uint64_t v
 #undef OFF
 }
 
+/* The resources of the master at path, laid at rva (icon.h's icon_rsrc,
+   icon.py's rsrc()). */
+static void exe_icon(buf *res, const char *path, uint32_t rva)
+{
+    buf file = { 0 };
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        stop("cannot read %s", path);
+    fclose(f);
+    slurp(&file, path);
+    uint32_t w;
+    uint8_t *px;
+    icon_buf made = { 0 };
+    const char *why = icon_master(file.b, file.n, &w, &px);
+    if (!why)
+        why = icon_rsrc(&made, px, w, rva), stbi_image_free(px);
+    if (why)
+        stop("%s: %s", path, why);
+    put(res, made.b, made.n);
+    free(made.b), free(file.b);
+}
+
 static int pack_windows(int argc, char **argv)
 {
+    const char *master = 0;
+    if (argc == 5 && !strcmp(argv[3], "--icon"))
+        master = argv[4], argc = 3;
     if (argc != 3)
-        stop("usage: flop-pack windows LINKED.EXE LINKED.MAP OUT.EXE");
+        stop("usage: flop-pack windows LINKED.EXE LINKED.MAP OUT.EXE [--icon PNG]");
     const char *src = argv[0], *mapfile = argv[1], *out = argv[2];
     buf img = { 0 };
     load(&img, src);
@@ -650,6 +676,16 @@ static int pack_windows(int argc, char **argv)
         store4(body.b + at_body + 4 * i, words[i]);
     uint64_t stubsize = body.n;
     put(&body, stream.b, stream.n);
+    buf res = { 0 };
+    if (master) {
+        if (ndir < 3)
+            stop("no data directory 2, for the icon");
+        while (body.n % 8)
+            put1(&body, 0);
+        exe_icon(&res, master, (uint32_t)(stub->va + body.n));
+        set_pe(opt + 112 + 16, (uint32_t)(stub->va + body.n)), set_pe(opt + 116 + 16, (uint32_t)res.n);
+        put(&body, res.b, res.n);
+    }
 
     /* The headers as linked, less the DOS program, so that four section
        headers fit in one 512-byte block; then .stub alone. */
@@ -729,17 +765,20 @@ static int pack_windows(int argc, char **argv)
     span_tally(&t, &names, progl, memn);
     tally_lines(&b, &t, 1);
     free_tally(&t);
-    line(&b, "%-9s padding  alignment", commas(file.n - hdrsize - stubsize - stream.n));
+    if (res.n)
+        line(&b, "%-9s icon     resources", commas(res.n));
+    line(&b, "%-9s padding  alignment", commas(file.n - hdrsize - stubsize - stream.n - res.n));
     char *parts_path = text("%s.parts", out);
     write_text(parts_path, &b);
-    printf("%s: %zu bytes; program %llu bytes packed to %zu, stub with decoder and imports %llu\n", out, file.n,
+    printf("%s: %zu bytes; program %llu bytes packed to %zu, stub with decoder and imports %llu", out, file.n,
            (unsigned long long)memn, stream.n, (unsigned long long)stubsize);
+    printf(res.n ? ", icon %zu\n" : "\n", res.n);
     for (size_t i = 0; i < lmap.nsecs; i++)
         free(lmap.secs[i].obj), free(lmap.secs[i].sec);
     for (size_t i = 0; i < lmap.nsyms; i++)
         free(lmap.syms[i].name);
     free_tally(&names);
     free(lmap.secs), free(lmap.syms), free(parts_path), free(b.b), free(bodyl), free(progl), free(file.b);
-    free(body.b), free(stream.b), free(mem), free(secs), free(img.b);
+    free(body.b), free(stream.b), free(res.b), free(mem), free(secs), free(img.b);
     return 0;
 }
