@@ -16,6 +16,9 @@ their own, on this machine. Lanes land, each from a worktree of its own:
   - that branch mended and landed again: what was backed out is put back
     under the mend, and the back-out's task goes;
   - --recheck and --status say main is green;
+  - the web check (check.web), after the quick check: a lane's own check
+    fails where it fails, and two lanes that break it together, the
+    second backed out by main's check after, as the subject "web";
   - a landing that passes the quick check and fails the full one: a task
     for it, on main.
 
@@ -44,6 +47,12 @@ echo "the floppy: used $(cat * 2>/dev/null | wc -c) bytes"
 exit $fail
 """
 
+WEB = r"""#!/bin/sh
+# tools/web: the web check in small: it fails when wa and wb are both there.
+if [ -e wa ] && [ -e wb ]; then echo "FAIL web: wa and wb together"; exit 1; fi
+echo "ok web: played"
+"""
+
 TOUR = """#!/bin/sh
 # tools/tour after|status: the game's tour in small: it says it was asked.
 case "$1" in
@@ -63,6 +72,7 @@ quick = "tools/check/check quick"
 full = "tools/check/check full"
 cap_quick = 60
 cap_full = 120
+web = "tools/web"
 
 [task_fields]
 model = "any"
@@ -122,6 +132,7 @@ def main():
             os.chmod(os.path.join(where, path), mode)
         put(repo, "tools/check/check", CHECK, 0o755)
         put(repo, "tools/tour", TOUR, 0o755)
+        put(repo, "tools/web", WEB, 0o755)
         put(repo, "tools/land/land.toml", CONF)
         put(repo, ".gitignore", "build/\n")
         put(repo, "value", "good\n")
@@ -211,6 +222,22 @@ def main():
         p = run(["tools/land/land.py", "--status"], repo)
         ok(p.returncode == 0 and p.stdout.startswith("main is green"), f"--status: {p.stdout.splitlines()[:1]}")
         ok("the tour: asked" in p.stdout, "and says the tour's last word")
+
+        # The web check: a lane's own, and two lanes that break it together.
+        five = lane("five", lambda w: put(w, "wa", "a\n"))
+        p = run(["tools/land/check"], five)
+        ok(p.returncode == 0 and "ok   web: passed" in p.stdout, "the web check runs after a quick check that passed")
+        put(five, "wb", "b\n")
+        p = run(["tools/land/check"], five)
+        ok(p.returncode == 1 and "== web: FAIL, FAIL web: wa and wb together" in p.stdout,
+           f"and fails as the subject web ({p.stdout.strip().splitlines()[-1:]})")
+        os.remove(os.path.join(five, "wb"))
+        six = lane("six", lambda w: put(w, "wb", "b\n"))
+        ok(land(five).returncode == 0, "five lands")
+        p = land(six)
+        ok(p.returncode == 1 and "backed out by" in p.stdout and not main_has("wb") and main_has("tasks/back-out-six.md")
+           and "web" in run(["git", "show", "main:tasks/back-out-six.md"], repo).stdout,
+           "six, breaking the web check with five, is backed out by itself, for web")
 
         # Passes the quick check, fails the full one.
         head = run(["git", "rev-parse", "main"], repo).stdout.strip()

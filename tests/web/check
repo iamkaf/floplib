@@ -110,8 +110,8 @@ for f in icon-192:192 icon-512:512 maskable-512:512; do
 done
 web/build --core "$objs" --data build/example/EXAMPLE.DAT --icons "$o/offline/in" "$o/icons/manifest.h" "$o/offline" >/dev/null
 grep -q 'navigator.serviceWorker.register("sw.js")' "$o/offline/web/index.html" && [ -f "$o/offline/web/sw.js" ] &&
-    [ ! -f "$o/web/sw.js" ] && ! grep -q serviceWorker "$o/web/index.html" ||
-    { echo "FAIL web offline: sw.js not beside the manifest alone, or the page not registering it"; exit 1; }
+    grep -q 'navigator.serviceWorker.register("sw.js")' "$o/web/index.html" && grep -q 'FILES = \["./"\];' "$o/web/sw.js" ||
+    { echo "FAIL web offline: sw.js not beside every page, keeping what is beside it, or the page not registering it"; exit 1; }
 node tests/web/offline.mjs "$o/offline/web"
 
 printf '[{"at": 1200, "key": "ArrowRight"}, {"at": 2200, "key": "ArrowRight", "down": false}]\n' > "$o/steps.json"

@@ -4,7 +4,7 @@ Several agents or people work on a game at once, each on a branch in a worktree 
 
 1. **Before**, in a second, it refuses what cannot land: nothing new, files not committed, a tip whose own quick check never passed (`tools/land/check` leaves a record when it passes), or a merge that clashes.
 2. **The landing** merges the branch into `main` in a worktree of its own under `build/land/`, deletes the branch's own task file (`tasks/BRANCH.md`; every other task file it made, such as its leftovers, stays) and keeps its Report in the message, moves `main`, and pushes `main` to `origin` in the background, never with a prompt.
-3. **After**, outside the command, main's quick check runs on the new `main`. One check of the newest landing covers every landing under it; only when it fails are they checked one by one. A landing that fails in a subject that passed before it is backed out by itself: a revert of that one merge, with a task, `tasks/back-out-BRANCH.md`, holding the failure's own lines. The branch stays as it was; mend it and land it again, and the landing puts back what was backed out. A check that only ran out of its cap runs once more at once, and is counted.
+3. **After**, outside the command, main's quick check runs on the new `main`. A game with a web check (`check.web`) has it run after every quick check that passes, a lane's and main's, on this machine: a broken web build fails as the subject `web`, and is backed out like any other. One check of the newest landing covers every landing under it; only when it fails are they checked one by one. A landing that fails in a subject that passed before it is backed out by itself: a revert of that one merge, with a task, `tasks/back-out-BRANCH.md`, holding the failure's own lines. The branch stays as it was; mend it and land it again, and the landing puts back what was backed out. A check that only ran out of its cap runs once more at once, and is counted.
 4. **Then**, on a green `main`, the full check runs (one at a time, for the newest green `main`), and the game's tour if it has one. A full check that fails puts a task on `main`, `tasks/full-check-COMMIT.md`, naming the landing that broke each subject when it can bisect them; a pass closes the tasks of earlier failures it answers.
 
 A change that reaches nothing a check reads (only `tasks/`, `lab/`, `content/drafts/` or a `.md`, none of it read by a step the check's store keeps) is not checked again: it keeps the verdict of the commit under it.
@@ -62,6 +62,9 @@ cap_full = 600
 full_remote = true              # false: the full check always runs here, never on the remote
 trace = '^replay sha256 (\w+)'  # a line of the full check's output whose group the verdict names
 trace_words = "the replay"
+web = "tools/land/web"          # run here after a quick check that passed (the remote's too), and failing as
+                                # the subject "web": a game's web build played by web/check.mjs
+cap_web = 300                   # seconds
 
 [remote]                        # leave it out for none
 name = "the remote"             # as verdicts say it
