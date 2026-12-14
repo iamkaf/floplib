@@ -756,6 +756,9 @@ static void layout(void)
 static uint32_t nbands, band_stage, workers, ticket, wake, finished;
 static HANDLE   go, last;
 
+static int64_t last_at, last_done, last_took;   /* when the last stage began and its last band was done; how long it took */
+static uint32_t stage_w;                        /* the stage begun: wake's count */
+
 static void bands_take(uint32_t stage)
 {
     uint32_t t = __atomic_load_n(&ticket, __ATOMIC_ACQUIRE);
@@ -765,7 +768,10 @@ static void bands_take(uint32_t stage)
         if (!__atomic_compare_exchange_n(&ticket, &t, t + 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) continue;
         t++;
         flop_band(pixels, b, band_stage);
-        if (__atomic_add_fetch(&finished, 1, __ATOMIC_ACQ_REL) == nbands) SetEvent(last);
+        if (__atomic_add_fetch(&finished, 1, __ATOMIC_ACQ_REL) == nbands) {
+            if (band_stage == FLOP_STAGES - 1) QueryPerformanceCounter(&last_done);
+            SetEvent(last);
+        }
     }
 }
 
@@ -795,19 +801,47 @@ static void bands_start(void)
     }
 }
 
-static void bands(void)
+/* A stage begun on the workers; and ended, this thread taking what bands
+   are left and waiting for the rest. */
+static void stage_begin(uint32_t st)
+{
+    uint32_t w = __atomic_load_n(&wake, __ATOMIC_RELAXED) + 1;
+    band_stage = st;
+    stage_w = w;
+    __atomic_store_n(&finished, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&ticket, (w & 0xffff) << 16, __ATOMIC_RELEASE);
+    __atomic_store_n(&wake, w, __ATOMIC_RELEASE);
+    if (workers) ReleaseSemaphore(go, (int32_t)workers, 0);
+}
+
+static void stage_end(void)
+{
+    bands_take(stage_w);
+    while (__atomic_load_n(&finished, __ATOMIC_ACQUIRE) < nbands) WaitForSingleObject(last, 0xFFFFFFFF);
+}
+
+/* The first n stages of the picture the last tick kept. */
+static void stages(uint32_t n)
 {
     nbands = FLOP_BANDS((uint32_t)ph);
-    for (uint32_t st = 0; st < FLOP_STAGES; st++) {
-        uint32_t w = __atomic_load_n(&wake, __ATOMIC_RELAXED) + 1;
-        band_stage = st;
-        __atomic_store_n(&finished, 0, __ATOMIC_RELEASE);
-        __atomic_store_n(&ticket, (w & 0xffff) << 16, __ATOMIC_RELEASE);
-        __atomic_store_n(&wake, w, __ATOMIC_RELEASE);
-        if (workers) ReleaseSemaphore(go, (int32_t)workers, 0);
-        bands_take(w);
-        while (__atomic_load_n(&finished, __ATOMIC_ACQUIRE) < nbands) WaitForSingleObject(last, 0xFFFFFFFF);
+    for (uint32_t st = 0; st < n; st++) {
+        stage_begin(st);
+        stage_end();
     }
+}
+
+/* Its last stage: begun, so that this thread may tick the next meanwhile
+   (floplib.h), and ended; or both at once. */
+static void last_begin(void)
+{
+    QueryPerformanceCounter(&last_at);
+    stage_begin(FLOP_STAGES - 1);
+}
+
+static void last_end(void)
+{
+    stage_end();
+    last_took = last_done - last_at;
 }
 #else
 static void paint(HANDLE to)
@@ -1059,11 +1093,177 @@ static void show(void)
     if (dc) paint(dc);
 }
 
+/* ---- the loop's steps ---- */
+
+static int64_t freq, t0;          /* the clock's rate; when tick 0 was due */
+static uint64_t tick, next_open;  /* ticks done; when to try the sound device again */
+static HANDLE wo;                 /* the sound device, for this tick */
+static WAVEHDR *th;               /* the tick's sound buffer, or 0 */
+static int trefused, tinside;     /* the device refused the silence queued; the pointer is over the window */
+static uint32_t shown;            /* the screen asked for */
+
+/* The window's messages, as they are. */
+static void messages(void)
+{
+    MSG msg;
+    while (PeekMessageA(&msg, 0, 0, 0, 1)) {        /* PM_REMOVE */
+        TranslateMessage(&msg);                     /* a key that types posts WM_CHAR */
+        DispatchMessageA(&msg);
+    }
+}
+
+/* The messages; then 1, having waited, while not in front (until a
+   message) or before the tick's time; 0 when it is time to tick. */
+static int waiting(void)
+{
+    int64_t now, due;
+    messages();
+    if (win && (!front || mini)) {                  /* not in front: wait for a message */
+        capture(0);
+        for (int i = 0; i < FLOP_PADS; i++)
+            pad_still(i);                           /* no ticks now: XInput and a DualSense would keep them going */
+        MsgWaitForMultipleObjects(0, 0, 0, 0xFFFFFFFF, 0x04FF);
+        return 1;
+    }
+    QueryPerformanceCounter(&now);
+    due = t0 + (int64_t)(tick * (uint64_t)freq / FLOP_HZ);
+    if (now < due) {
+        MsgWaitForMultipleObjects(0, 0, 0, (uint32_t)((due - now) * 1000 / freq),
+                                  0x04FF);          /* QS_ALLINPUT */
+        return 1;
+    }
+    if (now - due > freq / 4)                       /* stalled: drop the backlog */
+        t0 += now - due;
+    return 0;
+}
+
+/* Before a tick: its sound buffer, and what the devices did. */
+static int16_t *prepare(void)
+{
+    /* The core writes into the first free buffer, or into the spare one
+       when every buffer is queued. When the queue has run dry, queue
+       silence first so the gap closes and the delay stays put. */
+    int16_t *out = sound + NBUF * TICK;
+    int i;
+    WAVEHDR *h = 0;
+    int busy = __atomic_load_n(&opening, __ATOMIC_ACQUIRE);
+    wo = __atomic_load_n(&device, __ATOMIC_ACQUIRE);
+    int refused = 0;
+#ifdef FLOP_DEV
+    if (unseen)
+        busy = 1;                               /* no sound device: silent, as without one */
+#endif
+    if (!wo && tick >= next_open && !busy) {
+        next_open = tick + 2 * FLOP_HZ;
+        __atomic_store_n(&opening, 1, __ATOMIC_RELAXED);
+        HANDLE thread = CreateThread(0, 0, opensound, 0, 0, 0);
+        if (thread) CloseHandle(thread);
+        else __atomic_store_n(&opening, 0, __ATOMIC_RELEASE);
+    }
+    if (wo) {
+        int idle = 0;
+        for (i = NBUF; i--; )
+            if (!(hdr[i].flags & INQUEUE)) {
+                idle++;
+                h = &hdr[i];
+            }
+        if (idle == NBUF) {
+            for (i = TICK * 2; i--; )
+                sound[(NBUF - 2) * TICK + i] = 0;   /* the last two buffers */
+            refused = waveOutWrite(wo, &hdr[NBUF - 2], sizeof *h)
+                   || waveOutWrite(wo, &hdr[NBUF - 1], sizeof *h);
+        }
+        if (h)
+            out = h->data;
+    }
+
+    for (i = 0; i < 32; i++)
+        in.keys[i] = keys[i] | tapped[i], tapped[i] = 0;
+    in.mouse = (uint8_t)(button | btapped);
+    btapped = 0;
+    in.x = in.y = 0;
+    /* The system's pointer, in the picture: held to it on the border,
+       off it when off the window. */
+    RECT cr;
+    POINT pt = { 0, 0 };
+    int inside = 0;
+    if (win) {
+        int known = GetCursorPos(&pt);
+        if (captured && !raw) {
+            if (known && SetCursorPos(anchor.x, anchor.y)) {
+                in.dx += pt.x - anchor.x;
+                in.dy += pt.y - anchor.y;
+            } else capture(0);
+        }
+        MapWindowPoints(0, win, &pt, 1);
+        inside = known && GetClientRect(win, &cr) && pt.x >= 0 && pt.y >= 0 && pt.x < cr.right && pt.y < cr.bottom;
+        if (!captured && want & FLOP_WANT_POINTER) {
+            in.mouse |= FLOP_MOUSE_AT | (arrow ? FLOP_MOUSE_SHOWN : 0);
+#if FLOP_SIZED                                      /* in the picture the core draws next */
+            int fw, fh;
+            fit(&fw, &fh);
+            in.x = pt.x < 0 ? 0 : (int32_t)((int64_t)pt.x * fw / (cw > 0 ? cw : 1));
+            in.y = pt.y < 0 ? 0 : (int32_t)((int64_t)pt.y * fh / (ch > 0 ? ch : 1));
+            in.x = !inside ? -1 : in.x >= fw ? fw - 1 : in.x;
+            in.y = in.y >= fh ? fh - 1 : in.y;
+#else
+            in.x = pt.x < ox ? 0 : (pt.x - ox) * FLOP_W / pw;
+            in.y = pt.y < oy ? 0 : (pt.y - oy) * FLOP_H / ph;
+            in.x = !inside ? -1 : in.x >= FLOP_W ? FLOP_W - 1 : in.x;
+            in.y = in.y >= FLOP_H ? FLOP_H - 1 : in.y;
+#endif
+        }
+    }
+    in.wheel = (int8_t)(wheel / 120 < -127 ? -127 : wheel / 120 > 127 ? 127 : wheel / 120);   /* whole notches */
+    wheel -= in.wheel * 120;
+    pad_poll(&in);
+    th = h, trefused = refused, tinside = inside;
+    return out;
+}
+
+/* After a tick: the save, the sound queued, and what the core asks for. */
+static void ticked(void)
+{
+    WAVEHDR *h = th;
+    int refused = trefused, inside = tinside, i;
+    keep(0);                                    /* an arrival's save, written as the game goes on */
+    in.dx = in.dy = 0;
+    in.ntyped = 0;
+    if (refused || (h && waveOutWrite(wo, h, sizeof *h))) {
+        retired = wo;
+        __atomic_store_n(&device, 0, __ATOMIC_RELEASE);
+    }
+    /* What the core asks for: the screen, the grab. */
+    uint32_t was = want;
+    want = flop_want();
+    for (i = 0; i < FLOP_PADS; i++)
+        if (in.pads >> i & 1) {                 /* what the core asks of each pad */
+            struct flop_feel f;
+            flop_feel((uint32_t)i, &f);
+            pad_feel(i, &f);
+        }
+    if (display_changed) {
+        display_changed = 0;
+        monitor();
+        if (!(want & 1)) shown = ~0u;
+    }
+    if ((want & 0xff01) != shown)
+        screen(shown = want & 0xff01);
+    if (!(want & FLOP_WANT_MOUSE))
+        capture(0);
+    else if (!captured && (!(want & 1) || arm || (inside && was & FLOP_WANT_POINTER)))
+        capture(1);
+    /* The arrow, made or remade, and over the picture now: WM_SETCURSOR
+       comes only when the pointer moves. */
+    if (want & FLOP_WANT_POINTER && !captured) {
+        pointer();
+        if (inside)
+            SetCursor(arrow);
+    }
+}
+
 void start(void)
 {
-    HANDLE wo;
-    int64_t freq, t0, now, due;
-    uint64_t tick = 0;
     int i;
     MSG msg;
 
@@ -1147,7 +1347,6 @@ void start(void)
     }
 
     /* The world and its textures, under the finished card. */
-    uint64_t next_open = 0;
     uint32_t opened = want;
     flop_screen(most);
     flop_init();
@@ -1174,106 +1373,45 @@ void start(void)
 #endif
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&t0);
-    uint32_t shown = opened & 0xff01;               /* the settings', if not as it opened */
-    for (;;) {
-        while (PeekMessageA(&msg, 0, 0, 0, 1)) {    /* PM_REMOVE */
-            TranslateMessage(&msg);                 /* a key that types posts WM_CHAR */
-            DispatchMessageA(&msg);
+    shown = opened & 0xff01;                        /* the settings', if not as it opened */
+#if FLOP_SIZED && !defined FLOP_DEV
+    for (int ahead = 0, done = 0;;) {
+        if (!ahead) {                               /* not ticked already, under the last picture's last stage */
+            if (waiting()) continue;
+            int16_t *out = prepare();
+            layout();                               /* the window's size, for this tick's picture */
+            done = flop_tick(&in, pixels, out);
         }
-        if (win && (!front || mini)) {              /* not in front: wait for a message */
-            capture(0);
-            for (i = 0; i < FLOP_PADS; i++)
-                pad_still(i);                       /* no ticks now: XInput and a DualSense would keep them going */
-            MsgWaitForMultipleObjects(0, 0, 0, 0xFFFFFFFF, 0x04FF);
-            continue;
-        }
-
+        ahead = 0;
+        stages(FLOP_STAGES - 1);                    /* the picture the tick kept, but its last stage, on every thread */
+        ticked();
+        tick++;
+        /* Behind the clock: the next tick begins on this thread while the
+           others draw the last stage (floplib.h), and the picture shows
+           when both are done. Never at a new size, which the last stage
+           draws at. */
+        int fw, fh;
+        int64_t now;
+        fit(&fw, &fh);
         QueryPerformanceCounter(&now);
-        due = t0 + (int64_t)(tick * (uint64_t)freq / FLOP_HZ);
-        if (now < due) {
-            MsgWaitForMultipleObjects(0, 0, 0, (uint32_t)((due - now) * 1000 / freq),
-                                      0x04FF);      /* QS_ALLINPUT */
-            continue;
-        }
-        if (now - due > freq / 4)                   /* stalled: drop the backlog */
-            t0 += now - due;
-
-        /* The core writes into the first free buffer, or into the spare one
-           when every buffer is queued. When the queue has run dry, queue
-           silence first so the gap closes and the delay stays put. */
-        int16_t *out = sound + NBUF * TICK;
-        WAVEHDR *h = 0;
-        int busy = __atomic_load_n(&opening, __ATOMIC_ACQUIRE);
-        wo = __atomic_load_n(&device, __ATOMIC_ACQUIRE);
-        int refused = 0;
-#ifdef FLOP_DEV
-        if (unseen)
-            busy = 1;                               /* no sound device: silent, as without one */
-#endif
-        if (!wo && tick >= next_open && !busy) {
-            next_open = tick + 2 * FLOP_HZ;
-            __atomic_store_n(&opening, 1, __ATOMIC_RELAXED);
-            HANDLE thread = CreateThread(0, 0, opensound, 0, 0, 0);
-            if (thread) CloseHandle(thread);
-            else __atomic_store_n(&opening, 0, __ATOMIC_RELEASE);
-        }
-        if (wo) {
-            int idle = 0;
-            for (i = NBUF; i--; )
-                if (!(hdr[i].flags & INQUEUE)) {
-                    idle++;
-                    h = &hdr[i];
-                }
-            if (idle == NBUF) {
-                for (i = TICK * 2; i--; )
-                    sound[(NBUF - 2) * TICK + i] = 0;   /* the last two buffers */
-                refused = waveOutWrite(wo, &hdr[NBUF - 2], sizeof *h)
-                       || waveOutWrite(wo, &hdr[NBUF - 1], sizeof *h);
+        last_begin();
+        if (!done && workers && fw == pw && fh == ph && now + last_took >= t0 + (int64_t)(tick * (uint64_t)freq / FLOP_HZ)) {
+            messages();
+            fit(&fw, &fh);
+            if ((!win || (front && !mini)) && fw == pw && fh == ph) {
+                int16_t *out = prepare();
+                done = flop_tick(&in, pixels, out), ahead = 1;
             }
-            if (h)
-                out = h->data;
         }
-
-        for (i = 0; i < 32; i++)
-            in.keys[i] = keys[i] | tapped[i], tapped[i] = 0;
-        in.mouse = (uint8_t)(button | btapped);
-        btapped = 0;
-        in.x = in.y = 0;
-        /* The system's pointer, in the picture: held to it on the border,
-           off it when off the window. */
-        RECT cr;
-        POINT pt = { 0, 0 };
-        int inside = 0;
-        if (win) {
-            int known = GetCursorPos(&pt);
-            if (captured && !raw) {
-                if (known && SetCursorPos(anchor.x, anchor.y)) {
-                    in.dx += pt.x - anchor.x;
-                    in.dy += pt.y - anchor.y;
-                } else capture(0);
-            }
-            MapWindowPoints(0, win, &pt, 1);
-            inside = known && GetClientRect(win, &cr) && pt.x >= 0 && pt.y >= 0 && pt.x < cr.right && pt.y < cr.bottom;
-            if (!captured && want & FLOP_WANT_POINTER) {
-                in.mouse |= FLOP_MOUSE_AT | (arrow ? FLOP_MOUSE_SHOWN : 0);
-#if FLOP_SIZED                                      /* in the picture the core draws next */
-                int fw, fh;
-                fit(&fw, &fh);
-                in.x = pt.x < 0 ? 0 : (int32_t)((int64_t)pt.x * fw / (cw > 0 ? cw : 1));
-                in.y = pt.y < 0 ? 0 : (int32_t)((int64_t)pt.y * fh / (ch > 0 ? ch : 1));
-                in.x = !inside ? -1 : in.x >= fw ? fw - 1 : in.x;
-                in.y = in.y >= fh ? fh - 1 : in.y;
+        last_end();
+        if (done && !ahead)
+            quit(0);
+        show();
+    }
 #else
-                in.x = pt.x < ox ? 0 : (pt.x - ox) * FLOP_W / pw;
-                in.y = pt.y < oy ? 0 : (pt.y - oy) * FLOP_H / ph;
-                in.x = !inside ? -1 : in.x >= FLOP_W ? FLOP_W - 1 : in.x;
-                in.y = in.y >= FLOP_H ? FLOP_H - 1 : in.y;
-#endif
-            }
-        }
-        in.wheel = (int8_t)(wheel / 120 < -127 ? -127 : wheel / 120 > 127 ? 127 : wheel / 120);   /* whole notches */
-        wheel -= in.wheel * 120;
-        pad_poll(&in);
+    for (;;) {
+        if (waiting()) continue;
+        int16_t *out = prepare();
 #ifdef FLOP_DEV
 #if FLOP_SIZED
         int hold = flop_dev_before_sized(&in, pixels, (uint32_t)pw, (uint32_t)ph, ns, fps);   /* before the clock starts */
@@ -1285,7 +1423,7 @@ void start(void)
         int done = hold ? 0 : flop_tick(&in, pixels, out);
         if (hold) __builtin_memset(out, 0, TICK * sizeof *out);   /* held by the tools: silence */
 #if FLOP_SIZED
-        bands();                                    /* the picture the tick kept, on every thread */
+        stages(FLOP_STAGES);                        /* the picture the tick kept, on every thread */
 #endif
         QueryPerformanceCounter(&d1);
         ns = (uint32_t)((d1 - d0) * 1000000000 / freq);
@@ -1294,51 +1432,10 @@ void start(void)
         if (done)
             quit(0);
 #else
-#if FLOP_SIZED
-        layout();                                   /* the window's size, for this tick's picture */
-        int done = flop_tick(&in, pixels, out);
-        bands();                                    /* the picture the tick kept, on every thread */
-        if (done)
-            quit(0);
-#else
         if (flop_tick(&in, pixels, out))
             quit(0);
 #endif
-#endif
-        keep(0);                                    /* an arrival's save, written as the game goes on */
-        in.dx = in.dy = 0;
-        in.ntyped = 0;
-        if (refused || (h && waveOutWrite(wo, h, sizeof *h))) {
-            retired = wo;
-            __atomic_store_n(&device, 0, __ATOMIC_RELEASE);
-        }
-        /* What the core asks for: the screen, the grab. */
-        uint32_t was = want;
-        want = flop_want();
-        for (i = 0; i < FLOP_PADS; i++)
-            if (in.pads >> i & 1) {                 /* what the core asks of each pad */
-                struct flop_feel f;
-                flop_feel((uint32_t)i, &f);
-                pad_feel(i, &f);
-            }
-        if (display_changed) {
-            display_changed = 0;
-            monitor();
-            if (!(want & 1)) shown = ~0u;
-        }
-        if ((want & 0xff01) != shown)
-            screen(shown = want & 0xff01);
-        if (!(want & FLOP_WANT_MOUSE))
-            capture(0);
-        else if (!captured && (!(want & 1) || arm || (inside && was & FLOP_WANT_POINTER)))
-            capture(1);
-        /* The arrow, made or remade, and over the picture now: WM_SETCURSOR
-           comes only when the pointer moves. */
-        if (want & FLOP_WANT_POINTER && !captured) {
-            pointer();
-            if (inside)
-                SetCursor(arrow);
-        }
+        ticked();
 #ifdef FLOP_DEV
 #if FLOP_SIZED
         flop_dev_after_sized(pixels, (uint32_t)pw, (uint32_t)ph);   /* what the tools draw over it */
@@ -1349,4 +1446,6 @@ void start(void)
         show();
         tick++;
     }
+#endif
 }
+
