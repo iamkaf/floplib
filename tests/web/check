@@ -5,7 +5,8 @@
 # of a session the native harness keeps of example/check/script: every
 # tick's picture, sound and state the same as gcc's harness gives; and
 # base/fix.c's square root in WebAssembly (tests/web/sqrt.mjs); a page
-# built with icons (--icons) as web/build says. Then,
+# built with icons (--icons) as web/build says, and where Chrome is, served
+# installable and offline (tests/web/offline.mjs). Then,
 # where a Chrome or Chromium is on the machine, the page itself, headless
 # at a phone's size (web/page.mjs): it starts with no error, ticks, is
 # drawn whole within the view, and an arrow held moves the square. Run
@@ -64,6 +65,24 @@ p=$o/icons/web
 grep -q '<link\|<!--@HEAD@-->' "$o/web/index.html" && { echo "FAIL web icons: a page built without them has some"; exit 1; }
 grep -q '<meta name="theme-color" content="#000000">' "$o/web/index.html" || { echo "FAIL web icons: the page without GAME_COLOR is not black"; exit 1; }
 echo "ok web icons: the tab's in the page, three in the manifest beside it, its colour"
+
+# Served, with icons of their sizes (one colour each, made here): Chrome
+# finds nothing in the way of installing it, and its service worker keeps
+# it offline and gives a new build next (tests/web/offline.mjs).
+mkdir -p "$o/offline/in"
+for f in icon-192:192 icon-512:512 maskable-512:512; do
+    node -e 'const z = require("zlib"), n = +process.argv[1], crc = b => { let c = ~0; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = c >>> 1 ^ (c & 1 && 0xedb88320); } return ~c >>> 0; };
+        const chunk = (t, d) => { const b = Buffer.alloc(12 + d.length); b.writeUInt32BE(d.length); b.write(t, 4); d.copy(b, 8); b.writeUInt32BE(crc(b.subarray(4, 8 + d.length)), 8 + d.length); return b; };
+        const h = Buffer.alloc(13); h.writeUInt32BE(n); h.writeUInt32BE(n, 4); h[8] = 8; h[9] = 2;
+        const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array(n).fill([0x29, 0x38, 0x5d]).flat())]);
+        process.stdout.write(Buffer.concat([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), chunk("IHDR", h), chunk("IDAT", z.deflateSync(Buffer.concat(Array(n).fill(row)))), chunk("IEND", Buffer.alloc(0))]));' \
+        "${f#*:}" > "$o/offline/in/${f%%:*}.png"
+done
+web/build --core "$objs" --data build/example/EXAMPLE.DAT --icons "$o/offline/in" "$o/icons/manifest.h" "$o/offline" >/dev/null
+grep -q 'navigator.serviceWorker.register("sw.js")' "$o/offline/web/index.html" && [ -f "$o/offline/web/sw.js" ] &&
+    [ ! -f "$o/web/sw.js" ] && ! grep -q serviceWorker "$o/web/index.html" ||
+    { echo "FAIL web offline: sw.js not beside the manifest alone, or the page not registering it"; exit 1; }
+node tests/web/offline.mjs "$o/offline/web"
 
 printf '[{"at": 1200, "key": "ArrowRight"}, {"at": 2200, "key": "ArrowRight", "down": false}]\n' > "$o/steps.json"
 r=$(node web/page.mjs "$o/web/index.html" --size 390x844 --dpr 3 --touch --seconds 3 --steps "$o/steps.json" \

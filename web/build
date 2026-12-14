@@ -26,7 +26,11 @@
 # OUT/web/manifest.webmanifest, which a phone's "Add to home screen"
 # installs the page from, as an app of its own (standalone: under the
 # phone's own bar; a core may offer full screen, FLOP_WANT_FULL). Those beside it work only where the
-# folder is served, not from disk. GAME_COLOR, a string in the manifest
+# folder is served, not from disk. With the manifest comes OUT/web/sw.js,
+# a service worker the page registers where a browser allows one (https,
+# or localhost): it asks the server first for every file, so a new build
+# shows at once, and keeps the last of each, so an installed game plays
+# offline. GAME_COLOR, a string in the manifest
 # ("#29385d"), is the browser bar's and the installed page's colour (black
 # without it).
 #
@@ -72,7 +76,7 @@ esac
 [ -f "$data" ] || { echo "web/build: no data file at $data" >&2; exit 2; }
 o=$out/web
 mkdir -p "$o"
-rm -f "$o/main.o" "$o/$id.wasm" "$o/index.html" "$o/manifest.webmanifest" "$o/apple-touch-180.png" \
+rm -f "$o/main.o" "$o/$id.wasm" "$o/index.html" "$o/manifest.webmanifest" "$o/sw.js" "$o/apple-touch-180.png" \
       "$o/icon-192.png" "$o/icon-512.png" "$o/maskable-512.png"
 
 # shellcheck disable=SC2086
@@ -127,7 +131,9 @@ if [ -n "$icons" ]; then
         printf '{\n  "name": "%s",\n  "short_name": "%s",\n  "start_url": ".",\n  "display": "standalone",\n  "orientation": "%s",\n  "background_color": "%s",\n  "theme_color": "%s",\n  "icons": [%s\n  ]\n}\n' \
             "$json" "$json" "$orient" "$colour" "$colour" "$list" > "$o/manifest.webmanifest"
         head="$head<link rel=\"manifest\" href=\"manifest.webmanifest\">
+<script>if (location.protocol !== \"file:\" && \"serviceWorker\" in navigator) addEventListener(\"load\", () => navigator.serviceWorker.register(\"sw.js\"));</script>
 "
+        sw=$list
     fi
 fi
 
@@ -148,6 +154,37 @@ fill() { sed "s|@TITLE@|$title|g; s|@COLOR@|$colour|g"; }
     sed '1,/<!--@CORE@-->/d' "$fl/web/shell.html"
 } > "$o/index.html.tmp"
 mv "$o/index.html.tmp" "$o/index.html"
+
+# The service worker, beside the manifest. Its first line names the build
+# (a checksum of what it serves), so a browser sees a new one when the
+# game changes; its keep is named by where it is served, so two games on
+# one site, or two copies of one, never clear each other's.
+if [ -n "${sw:-}" ]; then
+    files=$(printf '%s\n' "$sw" | sed -n 's/.*"src": "\([^"]*\)".*/"\1"/p' | tr '\n' ',')
+    [ ! -f "$o/apple-touch-180.png" ] || files="$files\"apple-touch-180.png\","
+    build=$(cd "$o" && cat index.html manifest.webmanifest *.png | cksum | cut -d' ' -f1)
+    cat > "$o/sw.js" <<EOF
+// build $build: floplib's web/build made this. The page, its manifest and
+// its icons from the server first, so a new build shows at once; each kept
+// as it comes, so the installed game plays offline from the last it had.
+"use strict";
+const KEEP = registration.scope + " $build", FILES = ["./", "manifest.webmanifest", ${files%,}];
+addEventListener("install", e => { skipWaiting(); e.waitUntil(caches.open(KEEP).then(c => c.addAll(FILES))); });
+addEventListener("activate", e => e.waitUntil(caches.keys()
+  .then(ks => Promise.all(ks.filter(k => k.startsWith(registration.scope + " ") && k !== KEEP).map(k => caches.delete(k))))
+  .then(() => clients.claim())));
+addEventListener("fetch", e => {
+  const r = e.request;
+  if (r.method !== "GET" || !r.url.startsWith(registration.scope)) return;
+  e.respondWith(fetch(r, { cache: "no-cache" }).then(got => {
+    if (got.ok) { const c = got.clone(); e.waitUntil(caches.open(KEEP).then(k => k.put(r.mode === "navigate" ? "./" : r, c))); }
+    return got;
+  }).catch(() => caches.open(KEEP).then(k => k.match(r.mode === "navigate" ? "./" : r, { ignoreSearch: true }))
+    .then(kept => kept || Response.error())));
+});
+EOF
+fi
 echo "$o/$id.wasm: $(wc -c < "$o/$id.wasm") bytes"
 echo "$o/index.html: $(wc -c < "$o/index.html") bytes"
 [ ! -f "$o/manifest.webmanifest" ] || echo "$o/manifest.webmanifest: its icons beside it, for a phone's home screen"
+[ ! -f "$o/sw.js" ] || echo "$o/sw.js: the page offline once installed, from https or localhost"

@@ -26,6 +26,10 @@
 //   --clip      every frame the browser shows, as DIR/NNNNN.jpg, with
 //               DIR/frames.txt giving each one's time in ms
 //   --fingers   draw each finger as a ring, for a clip
+//   --probe JS  at the end, JS run in the page and awaited; its value
+//               printed as "probe"
+//   --install   at the end, what Chrome says of installing the page as
+//               an app: "install": {manifest, errors} (served, not a file)
 //
 // It prints, as JSON: the ticks' times in ms (median, 95th percentile,
 // most), the frames a second, the page's errors, and the picture's size.
@@ -48,9 +52,11 @@ for (let i = 0; i < args.length; i++) {
   else if (a === "--shot") { const [ms, f] = args[++i].split(/:(.*)/s); opt.shots.push({ at: Number(ms), file: f }); }
   else if (a === "--clip") opt.clip = args[++i];
   else if (a === "--fingers") opt.fingers = true;
+  else if (a === "--probe") opt.probe = args[++i];
+  else if (a === "--install") opt.install = true;
   else page = a;
 }
-if (!page) { console.error("usage: node web/page.mjs PAGE [--size WxH] [--dpr N] [--touch] [--seconds S] [--steps FILE] [--shot MS:FILE] [--clip DIR] [--fingers]"); process.exit(2); }
+if (!page) { console.error("usage: node web/page.mjs PAGE [--size WxH] [--dpr N] [--touch] [--seconds S] [--steps FILE] [--shot MS:FILE] [--clip DIR] [--fingers] [--probe JS] [--install]"); process.exit(2); }
 const url = /^[a-z]+:/.test(page) ? page : pathToFileURL(resolve(page)).href;
 const [vw, vh] = opt.size.split("x").map(Number);
 
@@ -172,8 +178,17 @@ try {
     const t = [...flop.times].sort((a, b) => a - b), c = document.getElementById("screen");
     return { median: t[t.length >> 1], p95: t[Math.floor(t.length * 0.95)], most: t[t.length - 1], fps: flop.fps,
              picture: [c.width, c.height], shown: [parseFloat(c.style.width), parseFloat(c.style.height)] }; })()` });
-  console.log(JSON.stringify({ tick_ms: { median: r.result.value.median, p95: r.result.value.p95, most: r.result.value.most },
-    fps: r.result.value.fps, picture: r.result.value.picture, shown_css: r.result.value.shown, errors }));
+  const out = { tick_ms: { median: r.result.value.median, p95: r.result.value.p95, most: r.result.value.most },
+    fps: r.result.value.fps, picture: r.result.value.picture, shown_css: r.result.value.shown, errors };
+  if (opt.install) {
+    const m = await S("Page.getAppManifest"), ie = await S("Page.getInstallabilityErrors");
+    out.install = { manifest: m.url, errors: [...m.errors.map(e => e.message), ...ie.installabilityErrors.map(e => e.errorId)] };
+  }
+  if (opt.probe) {
+    const p = await S("Runtime.evaluate", { returnByValue: true, awaitPromise: true, expression: opt.probe });
+    out.probe = p.exceptionDetails ? { error: p.exceptionDetails.exception?.description || p.exceptionDetails.text } : p.result.value;
+  }
+  console.log(JSON.stringify(out));
   if (errors.length) code = 1;
 } catch (e) {
   console.error("web/page.mjs: " + e.message);
