@@ -6,9 +6,9 @@ In the distribution `remote.distro`, the game's folder `remote.home` holds a
 bare mirror of the repo (mirror.git), one worktree per job (jobs/ID) and
 the store its checks share (store/, FLOP_STORE). This machine pushes a
 commit to the mirror (only the objects it lacks), and the job runs in a
-worktree of it, below every other program there (niced in WSL, whose
-machine runs below normal priority on Windows), its output streamed back
-and its exit status returned. A job takes one of eight slots, trees kept
+worktree of it, its output streamed back and its exit status returned.
+WSL's machine runs below normal priority on Windows; in it, the checks
+run first, other work below them (niced) and idle work on what is left. A job takes one of eight slots, trees kept
 between jobs with their build/, so a lane's build there is seconds, as in
 its own worktree; --keep gives it a tree of its own, kept.
 

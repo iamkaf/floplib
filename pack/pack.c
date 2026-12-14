@@ -30,7 +30,9 @@
    game's root, in the file's order: NAME beside the sections file, if it is
    a program (a script with its #! too, in any language); else NAME.c
    beside it, compiled with $CC (cc if not set), with C's maths (-lm, but
-   for MSVC), into makers/ beside the data file; else floplib's own, core
+   for MSVC), into makers/ beside the data file, through $FLOPLIB_CC when
+   it is set (a compiler's front that keeps what it made, such as the
+   check's store: "$FLOPLIB_CC $CC FLAGS"; not for MSVC); else floplib's own, core
    (CORE: GAME_CORE, if the manifest names it, run as CMD DIR, then
    DIR/CORE, of --core DIR, build/core if not named). floplib's music,
    lines and recordings are made by makers in C (tunes.c, words.c,
@@ -591,8 +593,11 @@ static void makers(const char *list, const char *out, const char *core_dir)
                 base--;
             if (!strcmp(base, "cl") || !strcmp(base, "cl.exe") || !strcmp(base, "CL.EXE"))   /* MSVC's words */
                 line_ = text("%s /nologo /O2 /Fo%s /Fe%s %s", cc, quoted(text("%s/makers/", dir)), quoted(bin), quoted(src));
-            else
-                line_ = text("%s -O2 -o %s %s -lm", cc, quoted(bin), quoted(src));
+            else {
+                const char *front = getenv("FLOPLIB_CC");     /* kept, when the build keeps its compiles */
+                line_ = text("%s%s%s -O2 -o %s %s -lm", front && *front ? front : "", front && *front ? " " : "",
+                             cc, quoted(bin), quoted(src));
+            }
             made_dirs(bin);
             if (system(line_))
                 stop("%s does not compile", src);

@@ -43,8 +43,14 @@ job_run() {    # ID SHA KEEP CLASS WAIT CMD [GETS]: CMD in a tree of SHA, niced;
         break
     done
     [ -n "$w" ] || { w=$d; git -C $H/mirror.git worktree add -q --detach "$w" "$2" || exit 125; }
-    low="nice -n 10"
-    [ "$4" = idle ] && low="chrt -i 0 nice -n 19"
+    # The checks first: what a lane or main waits on, against its cap, at
+    # the distribution's own priority; other work (a lane's recordings,
+    # films, measurements) below them; idle work only on what is left.
+    case $4 in
+    check|main|full) low="nice -n 0" ;;
+    idle) low="chrt -i 0 nice -n 19" ;;
+    *) low="nice -n 19" ;;
+    esac
     printf '[%s] %s\n' "$4" "$6" > "$d.cmd"
     cd "$w"
     [ -f "$d.in.tar" ] && { tar -xf "$d.in.tar" || exit 125; }
