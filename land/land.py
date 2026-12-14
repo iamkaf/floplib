@@ -24,11 +24,11 @@ back, and one put first (--first) before all. Each takes seconds:
     (quick_passed(): a record tools/land/check leaves when it passes on a
     committed tree; never a run); a merge that clashes.
  2. It merges the branch into main in a worktree of its own (build/land/),
-    deletes the branch's own task file (own_task(): named after it, or one
-    it made; never one it only edited), writes the task's Report into the
-    message, and moves main to it (advance()), then pushes main in the
-    background, never with a prompt (push()). If main moved meanwhile, it
-    merges again.
+    deletes the branch's own task file (own_task(): the one named after it;
+    never another it made or edited, such as its leftovers), writes the
+    task's Report into the message, and moves main to it (advance()),
+    then pushes main in the background, never with a prompt (push()). If
+    main moved meanwhile, it merges again.
  3. It starts the check after (after()), outside itself, and waits for its
     verdict on this landing (not with --no-wait), which is all the rest of
     its output.
@@ -843,23 +843,17 @@ def slug(branch):
     return re.sub(r"[^A-Za-z0-9._-]+", "-", branch)
 
 
-def own_task(branch, path, base):
-    """Whether the task file path is the branch's own: named after it
-    (lane/NAME and tasks/NAME.md), or one it created (not there at base). A
-    task file the branch only edited, such as a standing list, is someone
-    else's."""
-    return (re.fullmatch(r"tasks/[^/]+\.md", path) is not None and path != "tasks/README.md" and
-            (os.path.basename(path)[:-3] == branch.rsplit("/", 1)[-1]
-             or not holds("cat-file", "-e", f"{base}:{path}")))
+def own_task(branch, path):
+    """Whether the task file path is the branch's own: the one named after it
+    (lane/NAME and tasks/NAME.md). Any other task file the branch made or
+    edited, such as its leftovers or a standing list, stays."""
+    return path == f"tasks/{branch.rsplit('/', 1)[-1]}.md" and path != "tasks/README.md"
 
 
 def task_of(branch, changed, tip, base):
-    """(path, text) of the branch's task file, or (None, None): of the task
-    files it changed that are its own (own_task), the one named after it,
-    else the one it created; never one it only edited."""
-    tasks = [p for p in changed if own_task(branch, p, base) and holds("cat-file", "-e", f"{tip}:{p}")]
-    if len(tasks) > 1:
-        tasks = [p for p in tasks if os.path.basename(p)[:-3] == branch.rsplit("/", 1)[-1]]
+    """(path, text) of the branch's own task file (own_task) among the files
+    it changed, or (None, None)."""
+    tasks = [p for p in changed if own_task(branch, p) and holds("cat-file", "-e", f"{tip}:{p}")]
     if len(tasks) != 1:
         return None, None
     path = tasks[0]
@@ -1041,7 +1035,7 @@ def merge_in(wt, branch, tip, old, pending):
         clash = git("diff", "--name-only", "--diff-filter=U", cwd=wt).split()
         if not clash:
             raise Refuse(f"git merge failed: {(p.stderr or p.stdout).strip()}")
-        mine = [c for c in clash if own_task(branch, c, old) and
+        mine = [c for c in clash if own_task(branch, c) and
                 (not holds("cat-file", "-e", f"{tip}:{c}") or task_of(branch, [c], tip, base)[0])]
         for c in mine:      # the branch's own task file, which the landing deletes anyway
             git("rm", "-q", "-f", "--", c, cwd=wt)

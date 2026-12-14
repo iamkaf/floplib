@@ -157,11 +157,13 @@ def main():
 
         # A landing.
         wt = lane("one", lambda w: (put(w, "one", "1\n"), put(w, "tasks/one.md", "# One\n\nstate: running\n\n"
-                                                                    "## Report\n\n- **Changed:** one\n")))
+                                                                    "## Report\n\n- **Changed:** one\n"),
+                                    put(w, "tasks/one-leftovers.md", "# One's leftovers\n")))
         p = land(wt)
         new = run(["git", "rev-parse", "main"], repo).stdout.strip()
         ok(p.returncode == 0 and "ok: landed one on main" in p.stdout, "one lands, and main's quick check after passes")
         ok(main_has("one") and not main_has("tasks/one.md"), "its change is on main, its task deleted")
+        ok(main_has("tasks/one-leftovers.md"), "a task file it made beside its own stays: its leftovers")
         ok("Report:" in run(["git", "log", "-1", "--format=%B", new], repo).stdout, "the landing holds its Report")
         size = json.load(open(records("size.json"))) if os.path.isfile(records("size.json")) else {}
         ok(size.get("commit") == new and size.get("used", 0) > 0, f"the floppy's size is recorded ({size})")
@@ -181,9 +183,10 @@ def main():
         run(["git", "branch", "-D", "unchecked"], repo)
 
         # Two lanes that pass alone and break main together.
-        three = lane("three", lambda w: put(w, "a", "a\n"))
+        three = lane("three", lambda w: (put(w, "a", "a\n"), put(w, "tasks/three-leftovers.md", "# Leftovers\n")))
         two = lane("two", lambda w: put(w, "b", "b\n"))
         ok(land(three).returncode == 0, "three lands")
+        ok(main_has("tasks/three-leftovers.md"), "with the one task file it made, not its own by name: it stays")
         p = land(two)
         backout = run(["git", "log", "-1", "--format=%H %s", "main"], repo).stdout.strip()
         ok(p.returncode == 1 and "backed out by" in p.stdout, "two, breaking main with three, is backed out by itself")
