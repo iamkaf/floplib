@@ -54,7 +54,7 @@
    gives its own. A game sets SFX_VOICES, SFX_LAYERS and SFX_ROOM in its
    manifest to change them, and SFX_OPUS to play Opus recordings. The core
    compiles sound/sfx.c and sound/place.c, and with SFX_OPUS sound/opus.c
-   too (about 35 KB packed), with a decoder of 9.2 KB a voice beside the
+   too (about 31 KB packed), with a decoder of 9.2 KB a voice beside the
    state; without it, a section with Opus in it is refused.
 
    The helpers that recipes are made of (a sine, exponentials, a

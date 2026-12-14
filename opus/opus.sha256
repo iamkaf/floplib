@@ -1,9 +1,9 @@
-# Copied from libopus (github.com/xiph/opus) commit ddbe48383984d56acd9e1ab6a090c54ca6b735a6 (BSD; COPYING beside these, opus/pin): its CELT layer, fixed point, which sound/opus.c decodes with and pack/opus.h encodes with; each include of the C library's headers made one of opus/libc.h.
+# Copied from libopus (github.com/xiph/opus) commit ddbe48383984d56acd9e1ab6a090c54ca6b735a6 (BSD; COPYING beside these, opus/pin): its CELT layer, fixed point, which sound/opus.c decodes with and pack/opus.h encodes with; each include of the C library's headers made one of opus/libc.h, and the decoder's test for a lost packet libc.h's CELT_LOST.
 5f2047eab302f4dc6631bbeebe10bcf2a918a2067d49b6ec5c958883962365c2  opus/arch.h
 d6a8c244748b6d679d05de31bef5d00fdc5b252ddb626861efeb3aa9e810a50c  opus/bands.c
 66148fa2b890edf76608a45f4ee92743be57078a6f1447528361699a7479c62c  opus/bands.h
 67b105461a1e6e2697952ac62b585c7ffffa495ddcb20aad2d798768ad978a71  opus/celt.c
-6bf9c38212b632e3e7f65164140dbc11a2f104362bb41b303709eb2f8129de3e  opus/celt_decoder.c
+de47e873c54801828fb84a4b6bba43735d86c828999e328f05790a559cdad925  opus/celt_decoder.c
 41521ca7a6bfb3ddfbc0a91d4613000e8ec8788e522d2bc2f1b09c271c57b839  opus/celt_encoder.c
 310d09b94f97b639c3c9fcc701da0c12479bb0c956592f474d77b22f2f1f2d28  opus/celt.h
 209b855d46bf3e61710ca60168a96c66ada224fa9a5fd8e59ed975860b562aed  opus/celt_lpc.c

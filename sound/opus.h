@@ -7,7 +7,8 @@
    effects, full band at 48 kHz, with short blocks for a sudden attack.
    SILK, Opus's other part, codes speech under 8 kHz and only beats CELT
    on speech at under about 24 kbps; leaving it out takes about 40 KB of
-   code off the disk (the decoder is about 58 KB of code, 35 KB packed).
+   code off the disk (the decoder is about 47 KB of code, 31 KB packed,
+   without libopus's loss concealment, which a stream never needs).
    A packet here is a whole Opus packet, so any Opus decoder plays it, but
    only CELT's (a TOC byte's config 16 to 31) of one 20 ms frame (frame
    count code 0) are taken; anything else is silence.
@@ -48,7 +49,10 @@ struct op_dec2 { int64_t st[OP_STATE(2) / 8]; };
 int op_init(void *d, int channels);
 /* Packet p of n bytes into OP_FRAMES frames of pcm, interleaved: 0, or -1
    if it is not one this decodes, when pcm is silent. Any bytes at all
-   are safe. */
+   are safe. A packet of a byte or none after its TOC, which Opus takes
+   for a lost one, is silence too: the loss concealment is left out, as a
+   stream from the data file is never missing a packet (libopus's encoder
+   never makes one so short). */
 int op_decode(void *d, const uint8_t *p, uint32_t n, int16_t *pcm);
 
 /* A stream of packets bytes at p, read whole within n: the bytes it takes,

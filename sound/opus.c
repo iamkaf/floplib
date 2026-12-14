@@ -16,6 +16,8 @@
 #define global_stack op_stack
 #define scratch_ptr op_stack_base
 #define DISABLE_FLOAT_API 1
+#define CELT_LOST(data, len) 0         /* no loss concealment (opus/libc.h): op_decode never gives the decoder a
+                                          packet Opus takes for lost, a byte or none, but makes it silence */
 #define OVERRIDE_OPUS_ALLOC 1
 #define OVERRIDE_OPUS_REALLOC 1
 #define OVERRIDE_OPUS_FREE 1
@@ -89,7 +91,7 @@ int op_init(void *d, int channels)
 int op_decode(void *d, const uint8_t *p, uint32_t n, int16_t *pcm)
 {
     CELTDecoder *st = d;
-    int end = n >= 2 && n <= OP_MOST + 1 ? last_band(p[0], st->channels) : 0;
+    int end = n >= 3 && n <= OP_MOST + 1 ? last_band(p[0], st->channels) : 0;
     if (end) {
         st->end = end;
         if (celt_decode_with_ec(st, p + 1, (int)n - 1, pcm, OP_FRAMES, 0, 0) == OP_FRAMES)

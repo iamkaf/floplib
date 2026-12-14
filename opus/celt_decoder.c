@@ -1083,7 +1083,7 @@ int celt_decode_with_ec_dred(CELTDecoder * OPUS_RESTRICT st, const unsigned char
    if (effEnd > mode->effEBands)
       effEnd = mode->effEBands;
 
-   if (data == NULL || len<=1)
+   if (CELT_LOST(data, len))
    {
       celt_decode_lost(st, N, LM
 #ifdef ENABLE_DEEP_PLC
