@@ -569,7 +569,7 @@ static void refusals(void)
         { 6, 4, 0, "a recording of no frames" }, { 6, 4, (1u << 24) + 1, "a recording too long" },
         { 6, 4, nsec, "a recording longer than the section" },
         { 10, 4, 0, "a rate of 0" }, { 10, 4, 3999, "a rate of 3,999" }, { 10, 4, 96001, "a rate of 96,001" },
-        { 18, 1, 4, "a codec it does not know" }, { 19, 1, 2, "a flag it does not know" },
+        { 18, 1, 3, "a codec it does not know" }, { 19, 1, 2, "a flag it does not know" },
         { 19, 1, 0xf0, "more layers than follow it" }, { 20, 1, SFX_CLASSES, "a class it does not know" },
         { 26, 4, 1, "a loop that is not from the start, not in Opus" },
     };

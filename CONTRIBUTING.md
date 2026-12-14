@@ -6,7 +6,7 @@ Bug reports, fixes and measurements are welcome. Open an [issue](https://github.
 
 floplib holds what any floppy game would want: the contract between a core and a shell (`floplib.h`), the shells, the renderer, the data file's packer, the model reader and the check. A fix, a port of a shell, a smaller or faster piece, or a piece that a second game needs too all fit. What belongs to one game does not: nothing here names a game, a world or a story, and a game's names come from its own manifest. [AGENTS.md](AGENTS.md) has the rules the code keeps.
 
-`heddle/`, `ds5/`, `opus/` and `yapper/` are pinned copies of other projects: send changes to them upstream ([AGENTS.md](AGENTS.md) names each).
+`heddle/`, `ds5/`, `opus/`, `tine/` and `yapper/` are pinned copies of other projects: send changes to them upstream ([AGENTS.md](AGENTS.md) names each).
 
 ## Set up
 
@@ -50,6 +50,7 @@ tests/sfx
 tests/opus
 tests/pick
 tests/music
+tests/tine
 tests/save
 example/build
 example/check/check
@@ -86,6 +87,7 @@ What each check holds:
 - `tests/opus`: the Opus decoder (`sound/opus.c`) held to the reference vectors in `tests/opus-vectors/`, from gcc and clang at -O2 and freestanding at -Os; `pack/opus.h` to the bytes of the nine vectors it coded; a hundred thousand damaged packets under the sanitizers. `tests/opus LIBOPUS`, given a libopus checkout at the commit `opus/pin` names, holds the hashes to libopus too; `--write LIBOPUS` makes the vectors again.
 - `tests/pick`: `pack/pick.h`, which picks an Opus stream's rates by masked error, alike from gcc and clang, also at -O3 with fused multiply-adds.
 - `tests/music`: the music player (`sound/music.c`): layers on one clock, fades, rates, crossfades and cues, under the sanitizers and freestanding.
+- `tests/tine`: checks the copy of Tine against `tine/tine.sha256`, and plays the two pieces of `tests/music.tine` through `sound/tine.c` and `sound/music.c`: each held to a whole render by Tine, its start held until it is ready, the pool and the arena filled, damaged banks refused; alike from gcc and clang, under the sanitizers, and built freestanding for Linux, Windows and the web.
 - `tests/save`: the save in two slots (`base/save.h`): a write cut short survived, the newer slot taken, what the game cannot read refused; built freestanding for x86-64 and wasm32.
 - `example/build` and `example/check/check`: the example game for Linux and Windows, and its check: a script plays alike from gcc and clang, the keys work, a kept session plays again.
 - `tests/gain`: the game's gain (`base/gain.h`, `GAME_GAIN`): its multiplier held to 10^(dB/20) from -24 to +12 dB, every sample at five gains from gcc and clang, built freestanding for Linux, Windows and the web, and the example's harness at -6 dB, its hashes the core's and its WAV the core's sound at the gain.

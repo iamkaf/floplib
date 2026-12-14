@@ -1,0 +1,56 @@
+#!/bin/sh
+# tests/tine: the copy of Tine against tine/tine.sha256, and Tine's music
+# (sound/tine.h, through sound/music.h), by
+# tests/tine.c, built by gcc and by clang, on the two pieces of
+# tests/music.tine (made by iamkaf/tine's tests/tiny.py, at the commit
+# tine/tine.sha256 names), which pack/sounds.c packs; their traces alike.
+# Then a build with AddressSanitizer and UndefinedBehaviorSanitizer plays
+# them again, and sound/tine.c and sound/music.c are built freestanding
+# for Linux, Windows and the web, needing nothing but sfx.c's section,
+# opus.c and base/rt.c's four functions. Run from the repository's root;
+# into build/tine/.
+set -eu
+out=build/tine
+mkdir -p "$out"
+sha256sum --quiet -c tine/tine.sha256   # the copy is the commit it names
+src="sound/tine.c sound/music.c sound/sfx.c sound/place.c sound/opus.c base/fix.c"
+defs="-DSFX_OPUS=1 -DMU_TINE=1 -DTN_BUDGET=100000"
+cc -std=c11 -O2 -Wall -Wextra -Werror -o "$out/sounds" pack/sounds.c
+for cc in gcc clang; do
+    # shellcheck disable=SC2086
+    $cc -std=c11 -O2 -Wall -Wextra -Werror -include example/manifest.h -I . $defs -o "$out/tine-$cc" tests/tine.c $src -lm
+done
+cp tests/music.tine "$out/"
+printf 'loop music.tine tine piece=0 loop=1 class=music\nonce music.tine tine piece=1 class=music\n' > "$out/sounds.txt"
+"$out/sounds" --sounds "$out/sounds.txt" > "$out/snds"
+for cc in gcc clang; do
+    "$out/tine-$cc" run "$out/snds" > "$out/trace-$cc" || { grep FAIL "$out/trace-$cc" >&2; exit 1; }
+    tail -1 "$out/trace-$cc"
+done
+cmp -s "$out/trace-gcc" "$out/trace-clang" || { echo "FAIL tests/tine: gcc's and clang's traces differ" >&2; exit 1; }
+san=
+for cc in clang gcc; do
+    # shellcheck disable=SC2086
+    if $cc -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -include example/manifest.h -I . \
+        $defs -o "$out/tine-asan" tests/tine.c $src -lm 2>/dev/null; then san=$cc; break; fi
+done
+[ -n "$san" ] || { echo "FAIL tests/tine: neither gcc nor clang builds with AddressSanitizer here" >&2; exit 1; }
+"$out/tine-asan" run "$out/snds" > "$out/trace-asan" || { grep FAIL "$out/trace-asan" >&2; exit 1; }
+cmp -s "$out/trace-gcc" "$out/trace-asan" || { echo "FAIL tests/tine: the sanitized build's trace differs" >&2; exit 1; }
+flags="-std=c11 -ffreestanding -fno-builtin -nostdlib -O2 -Wall -Wextra -Werror -include example/manifest.h -I . $defs -c"
+for f in tine music; do
+    # shellcheck disable=SC2086
+    gcc $flags sound/$f.c -o "$out/free-$f-gcc.o"
+    # shellcheck disable=SC2086
+    clang --target=x86_64-pc-windows-msvc $flags sound/$f.c -o "$out/free-$f-win.o"
+    # shellcheck disable=SC2086
+    clang --target=wasm32 -msimd128 -mbulk-memory -mnontrapping-fptoint $flags sound/$f.c -o "$out/free-$f-wasm.o"
+done
+for o in "$out"/free-*-gcc.o; do
+    if nm -u "$o" | grep -vqE ' (memset|memcpy|memmove|memcmp|sfx_entry|sfx_section|op_[a-z_]+|tn_[a-z]+)$'; then
+        echo "FAIL tests/tine: $o needs more than the section, opus.c and rt.c:" >&2
+        nm -u "$o" >&2
+        exit 1
+    fi
+done
+echo "tine: freestanding for Linux, Windows and the web"

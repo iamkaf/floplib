@@ -22,6 +22,12 @@
      the game's rate through a cubic (Catmull-Rom), as sfx.c's recordings
      are; at a rate of 1 at 48 kHz it is the decoded samples exactly.
 
+   - A piece can be Tine's instead (MU_TINE, sound/tine.h): music as a
+     score, rendered as the game runs. It is one layer, and it waits,
+     silent and its clock still, until its start is rendered; the piece
+     it replaces plays on meanwhile, and only then fades out. mu_prepare
+     renders a piece ahead, before it is played.
+
    It plays the recordings of the section sfx_load took (sound/sfx.h), so
    a game links sound/sfx.c, built with SFX_OPUS, and sound/opus.c with
    it: each layer keeps a decoder (9.2 KB) beside the state. Every call
@@ -40,11 +46,14 @@
 #define MU_LAYERS 4                    /* layers a piece: those past it are not played */
 #endif
 #define MU_PIECES 2                    /* pieces at once: the one fading in and the one fading out */
+#ifndef MU_TINE
+#define MU_TINE 0                      /* 1: Tine's pieces play (sound/tine.c) */
+#endif
 
 void mu_reset(void);                   /* silence: nothing playing, at a rate of 1 and a level of 4096 */
 /* Piece n (sfx_find's number of its first layer) faded in over ticks (0:
    at once), and the one playing faded out as long: 0, or -1 if n is not
-   an Opus recording, when nothing changes. The piece playing already is
+   an Opus recording (or a Tine piece, with MU_TINE), when nothing changes. The piece playing already is
    left as it is. */
 int  mu_play(int n, int ticks);
 void mu_stop(int ticks);               /* the piece playing faded out over ticks */
@@ -56,5 +65,10 @@ int  mu_playing(void);                 /* the piece playing (its number), or -1 
    Once a tick. */
 void mu_render(int32_t *lr, int n);
 uint32_t mu_hash(void);
+#if MU_TINE
+/* Tine's piece n rendered ahead, after those asked for before it: 0, or
+   -1 if it is not Tine's or the pool cannot hold it */
+int  mu_prepare(int n);
+#endif
 
 #endif

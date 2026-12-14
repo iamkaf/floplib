@@ -77,6 +77,9 @@
 #ifndef SFX_ROOM
 #define SFX_ROOM 1                     /* the room: 0 leaves it out, and its 57 KB of state at 48 kHz */
 #endif
+#ifndef MU_TINE
+#define MU_TINE 0                      /* 1: a section may hold Tine's music (sound/tine.h) */
+#endif
 #ifndef SFX_OPUS
 #define SFX_OPUS 0                     /* 1: Opus recordings play (sound/opus.c) */
 #endif

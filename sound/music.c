@@ -5,6 +5,9 @@
 #include "music.h"
 #include "sfx.h"
 #include "opus.h"
+#if MU_TINE
+#include "tine.h"
+#endif
 
 struct layer {
     uint16_t e;                        /* its entry's number, plus 1; 0 none */
@@ -16,7 +19,9 @@ struct layer {
 };
 struct piece {
     int32_t n;                         /* its number: sfx_find's of its first layer */
-    uint8_t live, layers, spare[2];
+    uint8_t live, layers;
+    uint8_t held;                      /* Tine's: 2 waiting for its start, 1 for what follows; 0 playing */
+    uint8_t spare;
     int32_t fade, fade_to, fade_step;  /* Q16 */
     uint32_t frac;                     /* where between w[1] and w[2], Q32 */
     struct layer l[MU_LAYERS];
@@ -75,6 +80,9 @@ uint32_t mu_hash(void)
     uint32_t h = 0x811c9dc5u;
     for (uint32_t i = 0; i < sizeof s; i++)
         h = (h ^ p[i]) * 0x01000193u;
+#if MU_TINE
+    h = (h ^ tn_hash()) * 0x01000193u;
+#endif
     return h;
 }
 
@@ -85,6 +93,20 @@ static int32_t next(struct layer *l, struct op_dec1 *d)
 {
     const uint8_t *e = entry_of(l), *data = sfx_section() + u32(e);
     uint32_t packets = op_packets(l->frames);
+#if MU_TINE
+    if (e[16] == 3) {                  /* rendered: held until it is (piece_play) */
+        uint32_t ready;
+        const int16_t *x = tn_pcm(SFX_RECORDING + l->e - 1, &ready);
+        if (l->pos >= l->frames) {
+            if (!l->loops) {
+                l->pos += l->pos < l->frames + 4;
+                return 0;
+            }
+            l->pos = l->loop;
+        }
+        return x && l->pos < ready ? x[l->pos++] : (l->pos++, 0);
+    }
+#endif
     if (l->pos >= l->frames) {
         if (!l->loops) {
             l->pos += l->pos < l->frames + 4;   /* counted to its end and the cubic's frames past it */
@@ -114,7 +136,13 @@ int mu_play(int n, int ticks)
     const uint8_t *e = sfx_entry(n);
     struct piece *p, *old = s.p + s.newest;
     int k = 1 - s.newest;
+#if MU_TINE
+    if (e && e[16] == 3 && tn_want(n))
+        return -1;                     /* the pool cannot hold it, or it is damaged */
+    if (!e || (e[16] != 2 && e[16] != 3))
+#else
     if (!e || e[16] != 2)
+#endif
         return -1;
     if (old->live && old->n == n && old->fade_to > 0)
         return 0;
@@ -128,6 +156,17 @@ int mu_play(int n, int ticks)
     p->layers = (uint8_t)(1 + (e[17] >> 4) < MU_LAYERS ? 1 + (e[17] >> 4) : MU_LAYERS);
     p->fade = ticks > 0 ? 0 : 65536, p->fade_to = 65536, p->fade_step = step_of(p->fade, 65536, ticks);
     played = sfx_section();
+#if MU_TINE
+    if (e[16] == 3) {                  /* one layer, primed when its start is rendered */
+        struct layer *l = p->l;
+        p->layers = 1, p->held = 2;
+        l->e = (uint16_t)(n - SFX_RECORDING + 1);
+        l->frames = u32(e + 4), l->loops = e[17] & 1;
+        l->gain = l->to = 4096, l->on = 1;
+        s.newest = k;
+        return 0;
+    }
+#endif
     for (int j = 0; j < p->layers; j++) {
         struct layer *l = p->l + j;
         const uint8_t *le = sfx_entry(n + j);
@@ -184,13 +223,51 @@ int mu_playing(void)
     return p->live && p->fade_to > 0 ? p->n : -1;
 }
 
+#if MU_TINE
+static int waiting;                    /* the newest piece is held, as the tick begins: the other's fade waits for it */
+
+/* A Tine piece's frames for this tick, rendered or not: 0 to play it, 1
+   to hold it silent, its clock and fades where they are. It starts with
+   TN_LEAD frames ready ahead of it, and stops to wait if its render falls
+   behind, starting again as it started. */
+static int held(struct piece *p, int k, int n, uint64_t step)
+{
+    struct layer *l = p->l;
+    uint32_t ready;
+    /* the frames it reads this tick: the three that prime it first, those the clock passes, and the lead to start */
+    uint64_t want = l->pos + (p->held == 2 ? 3 : 0) + ((p->frac + step * (uint64_t)n) >> 32) + (p->held ? TN_LEAD : 0);
+    if (!tn_pcm(SFX_RECORDING + l->e - 1, &ready)) {
+        p->live = 0;                   /* never to play */
+        return 1;
+    }
+    if (ready >= l->frames || ready >= want) {   /* ready is under frames until all of it is */
+        if (p->held == 2)
+            for (int i = 1; i < 4; i++)   /* w[1] .. w[3]: frames 0 to 2 */
+                shift(p, k);
+        p->held = 0;
+        return 0;
+    }
+    if (!p->fade_to)
+        p->live = 0;                   /* fading out, and nothing more to play: ended */
+    p->held = p->held ? p->held : 1;
+    return 1;
+}
+#endif
+
 static void piece_play(struct piece *p, int k, int32_t *lr, int n, uint64_t step)
 {
     int64_t g[MU_LAYERS] = { 0 }, dg[MU_LAYERS] = { 0 };   /* each layer's gain times its level, Q12 << 16, and its slope a frame */
     int64_t f, df;
     int32_t f0 = p->fade, ended = 1;
 
-    p->fade = ease(p->fade, p->fade_to, p->fade_step);
+#if MU_TINE
+    if (p->l[0].e && entry_of(p->l)[16] == 3 && held(p, k, n, step))
+        return;
+#endif
+#if MU_TINE
+    if (!waiting || p == s.p + s.newest)   /* while the piece after it waits for its start, it plays on */
+#endif
+        p->fade = ease(p->fade, p->fade_to, p->fade_step);
     f = (int64_t)f0 << 16, df = ((int64_t)p->fade - f0) * 65536 / n;
     for (int j = 0; j < p->layers; j++) {
         struct layer *l = p->l + j;
@@ -258,7 +335,19 @@ void mu_render(int32_t *lr, int n)
     }
     s.rate = ease(s.rate, s.rate_to, s.rate_step);
     step = ((uint64_t)OP_RATE << 32) / FLOP_RATE * (uint32_t)s.rate >> 16;
+#if MU_TINE
+    {
+        const struct piece *p = s.p + s.newest;
+        tn_need(p->live && p->l[0].e && entry_of(p->l)[16] == 3 ? p->n : -1);   /* rendered first until it is whole */
+        tn_step(TN_BUDGET);
+        waiting = p->live && p->held;
+    }
+#endif
     for (int k = 0; k < MU_PIECES; k++)
         if (s.p[k].live)
             piece_play(s.p + k, k, lr, n, step);
 }
+
+#if MU_TINE
+int mu_prepare(int n) { return tn_want(n); }
+#endif

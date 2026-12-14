@@ -86,6 +86,8 @@ jobs:
         run: tests/pick
       - name: The music player
         run: tests/music
+      - name: Tine's music, rendered as it plays
+        run: tests/tine
       - name: The save in two slots
         run: tests/save
       - run: example/build

@@ -213,12 +213,14 @@ void sfx_room(int32_t feedback, int32_t damp, int32_t size, int32_t wet)
 static const uint8_t *entry(uint32_t i) { return sec + 2 + ENTRY * i; }
 static uint32_t stored(uint32_t codec, uint32_t frames) { return codec ? 4 + frames / 2 : frames; }
 static uint32_t loop_of(const uint8_t *e) { return u32(e + 24); }
+#if MU_TINE
 /* a Tine entry's bank: within the section, at 48 kHz, its own piece and no layers following */
 static int tine_bad(const uint8_t *p, uint32_t n, const uint8_t *e, uint32_t off)
 {
     return u32(e + 8) != 48000 || loop_of(e) || (e[17] >> 4) || (uint64_t)off + 4 > n || u32(p + off) < 5
         || (uint64_t)off + 4 + u32(p + off) > n;
 }
+#endif
 
 int sfx_load(const uint8_t *p, uint32_t n)
 {
@@ -237,12 +239,16 @@ int sfx_load(const uint8_t *p, uint32_t n)
     for (uint32_t i = 0; i < count; i++) {
         const uint8_t *e = p + 2 + ENTRY * i;
         uint32_t off = u32(e), frames = u32(e + 4), rate = u32(e + 8), codec = e[16], loop = loop_of(e);
-        if (frames < 1 || frames > 1u << 24 || rate < 4000 || rate > 96000 || codec > 3 || (e[17] & 0x0e)
-            || i + (e[17] >> 4) >= count || e[18] >= SFX_CLASSES || off < at || off >= n
-            || (codec == 3 && tine_bad(p, n, e, off)))
+        if (frames < 1 || frames > 1u << 24 || rate < 4000 || rate > 96000 || codec > 2 + MU_TINE || (e[17] & 0x0e)
+            || i + (e[17] >> 4) >= count || e[18] >= SFX_CLASSES || off < at || off >= n)
             return 1;
-        if (codec == 3)
+#if MU_TINE
+        if (codec == 3) {
+            if (tine_bad(p, n, e, off))
+                return 1;
             continue;
+        }
+#endif
 #if SFX_OPUS
         if (codec == 2 ? rate != OP_RATE || loop >= frames || !op_check(p + off, n - off, op_packets(frames), 1)
                        : loop || (uint64_t)off + stored(codec, frames) > n || (codec && p[off + 2] > 88))
@@ -364,8 +370,10 @@ int sfx_start(int n, const int32_t p[3], const int32_t v[3], int32_t pitch, int3
 
     if (n >= SFX_RECORDING && sec && (uint32_t)(n - SFX_RECORDING) < nrec) {
         e = entry((uint32_t)(n - SFX_RECORDING));
+#if MU_TINE
         if (e[16] == 3)
             return -1;                 /* Tine: music.c's, rendered first */
+#endif
         cls = e[18], pri = e[19], vary = e[20], room = e[21], near = u16(e + 14);
     } else if (n >= 0 && n < nrecipes) {
         r = recipes + n;
