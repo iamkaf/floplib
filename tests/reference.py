@@ -804,6 +804,189 @@ def unpack3(v3):
     return b"FLMD" + _le(2, 2) + _le(int(wide2), 2) + b"".join(_le(len(x), 4) for x in sec) + b"".join(sec)
 
 
+# ---------------------------------------------------------------- version 4: version 3, smaller again
+
+def _zz8(d):
+    """a step mod 256 as a signed byte, zigzagged"""
+    d = ((d + 128) & 255) - 128
+    return 2 * d if d >= 0 else -2 * d - 1
+
+
+def pack4(v3):
+    """a version 3 model in version 4 (FORMAT.md), as glb writes it: each axis of a mesh's positions with at most 256
+    values by a table of them, each mesh's colours with at most half as many colours as vertices by a palette, and
+    the records' running counts left for the reader to work out"""
+    assert v3[:4] == b"FLMD" and _u16(v3, 4) == 3
+    wide = _u16(v3, 6) & 1
+    S = _sections(v3, 20, 88)
+    NV, NC = len(S[10]) // 6, len(S[13]) // 4
+    meshes, parts = bytearray(), bytearray(S[3])
+    low, high = [[], [], []], [[], [], []]         # the positions' planes: each axis's index steps or low bytes, and high bytes
+    counts, steps, sizes, palettes = [], [], [], []
+    first, green, blue, wider, alpha = [], [], [], [], []
+    vat = cat = 0
+    for mi in range(len(S[2]) // 56):
+        r = bytearray(S[2][56 * mi:56 * mi + 56])
+        p0, np_, vc, has = _u16(r, 4), _u16(r, 6), _u32(r, 12), r[54]
+        for p in range(p0, p0 + np_):
+            parts[16 * p + 4:16 * p + 8] = bytes(4)
+            parts[16 * p + 12:16 * p + 16] = bytes(4)
+        how = 0
+        for k in range(3):
+            q = [S[10][2 * k * NV + vat + i] | S[10][(2 * k + 1) * NV + vat + i] << 8 for i in range(vc)]
+            table = sorted(set(q))
+            if not vc or len(table) > 256:
+                low[k] += [x & 255 for x in q]
+                high[k] += [x >> 8 for x in q]
+                continue
+            how |= 1 << k
+            counts.append(len(table) - 1)
+            steps += [x - y for x, y in zip(table, [0] + table)]
+            place, last = {x: i for i, x in enumerate(table)}, 0
+            for x in q:
+                low[k].append(_zz8(place[x] - last))
+                last = place[x]
+        vat += vc
+        if has & 4:
+            col = [tuple(S[13][c * NC + cat + i] for c in range(4)) for i in range(vc)]
+            palette = sorted(set(c[:3] for c in col))
+            if vc and 2 * len(palette) <= vc and len(palette) <= 65536:
+                how |= 8
+                sizes.append(len(palette) - 1)
+                palettes += palette
+                place = {x: i for i, x in enumerate(palette)}
+                first += [place[c[:3]] & 255 for c in col]
+                if len(palette) > 256:
+                    wider += [place[c[:3]] >> 8 for c in col]
+            else:
+                first += [c[0] for c in col]
+                green += [c[1] for c in col]
+                blue += [c[2] for c in col]
+            alpha += [c[3] for c in col]
+            cat += vc
+        r[4:6], r[8:12], r[20:32] = bytes(2), bytes(4), bytes(12)
+        if not has & 16:
+            r[16:20] = bytes(4)
+        r[55] = how
+        meshes += r
+    sec = list(S) + [bytes(counts) + _planes(steps, 2) + _planes(sizes, 2) +
+                     b"".join(bytes(c[k] for c in palettes) for k in range(3))]
+    sec[2], sec[3] = bytes(meshes), bytes(parts)
+    sec[10] = b"".join(bytes(low[k]) + bytes(high[k]) for k in range(3))
+    sec[13] = bytes(first + green + blue + wider + alpha)
+    return b"FLMD" + _le(4, 2) + _le(wide, 2) + b"".join(_le(len(s), 4) for s in sec) + b"".join(sec)
+
+
+def unpack4(v4):
+    """a version 4 model in version 3; unpack3 then makes version 2 of it, as model/flm.c's flm_unpack does at once"""
+    assert v4[:4] == b"FLMD" and _u16(v4, 4) == 4
+    wide = _u16(v4, 6) & 1
+    S = _sections(v4, 21, 92)
+    M = [S[2][56 * i:56 * i + 56] for i in range(len(S[2]) // 56)]
+    codes = _unplanes(S[15], 3 if wide else 2)
+    NV = sum(_u32(r, 12) for r in M)
+    NC = sum(_u32(r, 12) for r in M if r[54] & 4)
+    nt = sum(r[55] >> k & 1 for r in M for k in range(3))
+    npal = sum(1 for r in M if r[54] & 4 and r[55] & 8)
+    tb = S[20]
+    counts = [c + 1 for c in tb[:nt]]
+    ne = sum(counts)
+    steps = _unplanes(tb[nt:nt + 2 * ne], 2)
+    at = nt + 2 * ne
+    sizes = [c + 1 for c in _unplanes(tb[at:at + 2 * npal], 2)]
+    at += 2 * npal
+    nq = sum(sizes)
+    palettes = [tuple(tb[at + k * nq + i] for k in range(3)) for i in range(nq)]
+    assert at + 3 * nq == len(tb), "a version 4 model's tables do not fill their section"
+
+    q, at, ti, ei = [[], [], []], 0, 0, 0
+    for k in range(3):                 # the positions, axis by axis
+        nh = sum(_u32(r, 12) for r in M if not r[55] >> k & 1)
+        low, high, la, ha = S[10][at:at + NV], S[10][at + NV:at + NV + nh], 0, 0
+        at += NV + nh
+        for mi, r in enumerate(M):
+            vc = _u32(r, 12)
+            if r[55] >> k & 1:
+                ti = sum(r2[55] >> kk & 1 for r2 in M[:mi] for kk in range(3)) + sum(r[55] >> kk & 1 for kk in range(k))
+                e0 = sum(counts[:ti])
+                table, v = [], 0
+                for e in range(counts[ti]):
+                    v = (v + steps[e0 + e]) & 0xffff
+                    table.append(v)
+                j = 0
+                for i in range(vc):
+                    z = low[la + i]
+                    j = (j + ((z >> 1) ^ -(z & 1))) & 255
+                    q[k].append(table[j])
+            else:
+                q[k] += [low[la + i] | high[ha + i] << 8 for i in range(vc)]
+                ha += vc
+            la += vc
+    assert at == len(S[10]), "a version 4 model's positions do not fill their section"
+
+    c = S[13]                          # the colours, by palette or as they are
+    nraw = sum(_u32(r, 12) for r in M if r[54] & 4 and not r[55] & 8)
+    big, pi = [], 0
+    for r in M:
+        if r[54] & 4 and r[55] & 8:
+            big.append(sizes[pi] > 256)
+            pi += 1
+    nwide = sum(_u32(r, 12) for r, b in zip([r for r in M if r[54] & 4 and r[55] & 8], big) if b)
+    first, green, blue = c[:NC], c[NC:NC + nraw], c[NC + nraw:NC + 2 * nraw]
+    wider, alpha = c[NC + 2 * nraw:NC + 2 * nraw + nwide], c[NC + 2 * nraw + nwide:]
+    assert len(alpha) == NC, "a version 4 model's colours do not fill their section"
+    rgb, a0, a1, aw, pi, qe = [], 0, 0, 0, 0, 0
+    for r in M:
+        if not r[54] & 4:
+            continue
+        vc = _u32(r, 12)
+        if r[55] & 8:
+            n = sizes[pi]
+            for i in range(vc):
+                rgb.append(palettes[qe + (first[a0 + i] | (wider[aw + i] << 8 if n > 256 else 0))])
+            aw += vc if n > 256 else 0
+            qe, pi = qe + n, pi + 1
+        else:
+            rgb += [(first[a0 + i], green[a1 + i], blue[a1 + i]) for i in range(vc)]
+            a1 += vc
+        a0 += vc
+
+    meshes, parts = bytearray(), bytearray(S[3])   # the records' running counts
+    pat = iat = 0
+    run = [0] * 5
+    for r in M:
+        r = bytearray(r)
+        has, vc, np_ = r[54], _u32(r, 12), _u16(r, 6)
+        r[4:6], r[8:12] = _le(pat, 2), _le(run[0], 4)
+        run[0] += vc
+        for k in range(1, 5):
+            if k == 1 and has & 16:
+                continue               # a flat mesh's: its vertices in version 2
+            r[12 + 4 * k:16 + 4 * k] = _le(run[k], 4) if has >> (k - 1) & 1 else b"\xff" * 4
+            run[k] += vc if has >> (k - 1) & 1 else 0
+        seen = 0
+        for p in range(pat, pat + np_):
+            n = _u32(parts, 16 * p + 8)
+            parts[16 * p + 4:16 * p + 8], parts[16 * p + 12:16 * p + 16] = _le(iat, 4), _le(seen, 4)
+            seen += codes[iat:iat + n].count(0)
+            iat += n
+        pat += np_
+        r[55] = 0
+        meshes += r
+    sec = list(S[:20])
+    sec[2], sec[3] = bytes(meshes), bytes(parts)
+    sec[10] = b"".join(bytes((x >> 8 * h) & 255 for x in q[k]) for k in range(3) for h in range(2))
+    sec[13] = b"".join(bytes(x[k] for x in rgb) for k in range(3)) + alpha
+    return b"FLMD" + _le(3, 2) + _le(wide, 2) + b"".join(_le(len(s), 4) for s in sec) + b"".join(sec)
+
+
+def unpack(flm):
+    """any model in version 2, as model/flm.c unpacks it"""
+    if flm[4] == 4:
+        flm = unpack4(flm)
+    return unpack3(flm) if flm[4] == 3 else flm
+
+
 if __name__ == "__main__":
     for line in lines(sys.argv[1])[0]:
         print(line if line is not None else "(a JPEG texture: held near)")
