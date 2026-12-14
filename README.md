@@ -80,7 +80,7 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio);
 
 `in` holds the keyboard, typed text, mouse, wheel and up to four pads, with motion sensors, touch and battery where a pad has them. You write the whole picture into `pixels` and this tick's sound into `audio`. `flop_feel` lets you drive each pad's motors, trigger resistance, lights and haptics. The shell does whatever that pad supports.
 
-The core must not call the OS, allocate memory or read a clock, and may only use floating point you have shown to be bit-exact. Link `base/rt.c` with it.
+The core must not call the OS, allocate memory or read a clock, and may only use floating point you have shown to be bit-exact. Link `base/rt.c` with it: `memset`, `memcpy`, `memmove` and `memcmp`, and for the web (wasm32) the 128-bit product `__int128` needs there.
 
 **A picture at the window's size.** The picture is `GAME_W` by `GAME_H`, scaled to the window. A game that defines `GAME_MAX_W` and `GAME_MAX_H` draws at the window's own size instead, up to those: its tick keeps what it draws, and the shell draws it a band of rows at a time on every core of the machine, through two more functions, `flop_size` and `flop_band`. The renderer then filters images and smooths edges, and `render/ink.h` lays a HUD over the picture smooth at any size. The pictures are the same whatever the threads, so a harness draws them at `GAME_W` by `GAME_H` and hashes them as any game's. A game whose passes read the picture back across its rows (an outline round what was drawn) can draw it whole instead, on one thread, at the window's size (`RD_WHOLE`): a phone's page that fills the screen, whatever its shape. `floplib.h` has the rules, and `render/frame.h` what such a game gives up.
 

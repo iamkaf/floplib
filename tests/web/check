@@ -63,6 +63,12 @@ clang $(web/build --flags) -std=c11 -O2 -c tests/web/sqrt.c -o "$o/sqrt/sqrt.o"
 clang $(web/build --flags) -std=c11 -O2 -c base/fix.c -o "$o/sqrt/fix.o"
 wasm-ld --no-entry --export=root -o "$o/sqrt/sqrt.wasm" "$o/sqrt/sqrt.o" "$o/sqrt/fix.o"
 node tests/web/sqrt.mjs "$o/sqrt/sqrt.wasm"
+# shellcheck disable=SC2086
+clang $(web/build --flags) -std=c11 -O2 -c tests/web/mul.c -o "$o/sqrt/mul.o"
+# shellcheck disable=SC2086
+clang $(web/build --flags) -std=c11 -O2 -c base/rt.c -o "$o/sqrt/rt.o"
+wasm-ld --no-entry --export=mul -o "$o/sqrt/mul.wasm" "$o/sqrt/mul.o" "$o/sqrt/rt.o"
+node tests/web/mul.mjs "$o/sqrt/mul.wasm"
 
 # The icons (--icons): the tab's inside the page, the others beside it and
 # in the manifest, with the manifest's GAME_COLOR; a manifest that includes
