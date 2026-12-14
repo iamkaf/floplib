@@ -35,7 +35,8 @@
    (the data file, beside the executables), GAME_SAVE (the save beside it:
    GAME_DATA's name with .SAV), GAME_LINUX and GAME_WINDOWS (the
    executables' names), GAME_ENV (the prefix of the variables a shell
-   reads: GAME_ENV "_READ_RATE").
+   reads: GAME_ENV "_READ_RATE"), and GAME_TOUCH (the web page's on-screen
+   controls on a touch screen, below flop_touch; none if unset).
 
    The rules:
    - Read the whole of the data file, from the directory the executable is
@@ -458,6 +459,43 @@ struct flop_touch {
 _Static_assert(sizeof(struct flop_touch) == 4 + 12 * FLOP_TOUCHES, "struct flop_touch, laid out alike everywhere");
 
 void        flop_touch(const struct flop_touch *t);
+
+/* GAME_TOUCH, a string in the manifest, gives a game played by keys or a
+   pad on-screen controls on a touch screen (web/): a stick and buttons the
+   page draws over the picture, which press the game's own keys and a
+   pad's buttons and stick, so the core needs nothing more. Without it
+   there are none, with flop_touch or without. Its controls, each ended by
+   ";", are
+
+     stick WHAT ['LABEL'] [at X,Y [X,Y]]
+     button KEYS ['LABEL'] [at X,Y [X,Y]]
+     small KEYS ['LABEL'] [at X,Y [X,Y]]
+
+   - a stick: WHAT arrows, wasd or dpad (a pad's d-pad), or four targets
+     UP,DOWN,LEFT,RIGHT ("-" for none), each pressed in eight sectors past
+     a dead zone as the finger leans; or lstick or rstick, a pad's stick
+     moved as far as the finger leans. The first sits at the bottom left,
+     a second at the bottom right.
+   - a button, and a small one (a menu's, a pause's): KEYS one target or
+     several joined by "+", pressed while a finger is on it (a finger slid
+     onto another button moves to it), and for a tick after a tap. The
+     first button sits at the bottom right, larger, the rest round it in
+     order; the small ones in a row, at the top of the screen on its side
+     and above the rest upright.
+   A target is a key by its KeyboardEvent.code (Space, KeyX, Enter,
+   ArrowUp, ShiftLeft, ...) or a pad's button: PadA, PadB, PadX, PadY,
+   PadLB, PadRB, PadLT, PadRT (a trigger pulled all the way), PadStart,
+   PadBack, PadLS, PadRS, PadUp, PadDown, PadLeft, PadRight. A pad's press
+   comes as a pad in the first slot no pad has, while the controls show.
+   LABEL is what a button says (its first key's name without one); "at"
+   puts the control's middle where the manifest says, as parts of the
+   screen's width and height from its top left: upright, then on its side
+   (the same if one). Fingers on the controls are theirs; the rest go to
+   flop_touch, or as the mouse. They show from the start on a phone, and
+   on any finger; a key, or a pad's button or stick, hides them.
+
+     #define GAME_TOUCH "stick arrows; button Space 'Jump'; button KeyX; small Escape 'II'"
+*/
 
 /* ---- time: what the player heard, for a game that keeps time to its sound ---- */
 

@@ -27,6 +27,13 @@
      - Fingers go to flop_touch where the core has it, else the first is the
        mouse (floplib.h); with them, whether a tap could take the page full
        screen, which the page does when the core asks (FLOP_WANT_FULL).
+     - A game whose manifest has GAME_TOUCH gets on-screen controls on a
+       touch screen, a stick and buttons laid over the picture that press
+       its keys and a pad's buttons and stick, as the manifest says
+       (floplib.h); fingers on them are theirs, the rest go as above. They
+       show from the start where the screen is the pointer (a phone), and
+       on any finger; a key or a pad's button or stick hides them. Upright,
+       the picture moves up out of their way where there is room.
      - The save is kept in localStorage, under the game's id and its save's
        name, both slots, in base64.
      - The page ticks only while it is shown; hidden, the game waits, silent.
@@ -56,13 +63,23 @@
   #stats { position: absolute; left: 4px; top: 4px; font: 12px monospace; color: #9f9; background: #0008;
            padding: 2px 4px; pointer-events: none; white-space: pre; display: none; }
   #ended { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
-           font: 20px sans-serif; color: #ccc; background: #000c; }
+           font: 20px sans-serif; color: #ccc; background: #000c; z-index: 2; }
+  /* the on-screen controls (GAME_TOUCH): one look, its colours here */
+  #pad { position: absolute; inset: 0; pointer-events: none; display: none; z-index: 1;
+         --line: 2px; --ring: #ffffff73; --fill: #ffffff14; --on: #ffffff52; --knob: #ffffff73; --ink: #ffffffcc; --round: 50%; }
+  #pad div { position: absolute; box-sizing: border-box; display: flex; align-items: center; justify-content: center;
+             border: var(--line) solid var(--ring); border-radius: var(--round); background: var(--fill); color: var(--ink);
+             font-family: system-ui, sans-serif; font-weight: 600; text-shadow: 0 1px 2px #0008; white-space: nowrap; }
+  #pad .on { background: var(--on); }
+  #pad .stick.on { background: var(--fill); }
+  #pad .knob { position: static; width: 46%; height: 46%; border: 0; background: var(--knob); }
 </style>
 <!--@HEAD@-->
 </head>
 <body>
 <canvas id="screen" tabindex="0"></canvas>
 <div id="stats"></div>
+<div id="pad"></div>
 <div id="ended">Tap to play again</div>
 <!--@CORE@-->
 <script>
@@ -143,7 +160,9 @@ function layout() {
     cssW = W * k, cssH = H * k;
   }
   scale = cssW / picW;
-  left = Math.round(sl + (vw - cssW) / 2), topPx = Math.round(st + (vh - cssH) / 2);
+  /* upright with the controls shown, centred in the room above them where it fits */
+  const room = vh - placeControls(sl, st, vw, vh);
+  left = Math.round(sl + (vw - cssW) / 2), topPx = Math.round(st + Math.max(0, Math.min((vh - cssH) / 2, (room - cssH) / 2)));
   if (canvas.width !== picW || canvas.height !== picH) canvas.width = picW, canvas.height = picH;
   Object.assign(canvas.style, { left: left + "px", top: topPx + "px", width: cssW + "px", height: cssH + "px" });
   shape = -1;
@@ -314,6 +333,7 @@ const down = new Uint8Array(32), pressed = new Uint8Array(32);   /* held now; pr
 let typed = [];
 addEventListener("keydown", e => {
   startSound();
+  showControls(false);
   if (e.code === "Enter" && e.altKey && !e.repeat && document.fullscreenEnabled) {   /* the page full screen, or back */
     const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: "hide" });
     if (p) p.catch(() => {});
@@ -331,7 +351,7 @@ addEventListener("keyup", e => { const k = HID[e.code]; if (k !== undefined) sta
 /* The page in front or not: away from it, the game waits, silent, with no
    key held and the mouse let go (floplib.h's flop_want). */
 let away = false;
-addEventListener("blur", () => { away = true; down.fill(0); buttons = 0; release(); still(); if (audio) audio.suspend(); });
+addEventListener("blur", () => { away = true; down.fill(0); buttons = 0; letGo(); release(); still(); if (audio) audio.suspend(); });
 addEventListener("focus", () => { away = false; last = performance.now(); acc = 0; if (audio && !document.hidden) audio.resume(); });
 
 /* ---- the mouse ---- */
@@ -387,6 +407,8 @@ function finger(e, isDown) {
   if (e.pointerType === "mouse") return;
   e.preventDefault();
   startSound();
+  if (isDown && e.pointerType === "touch") showControls(true);
+  if (shown && control(e, isDown)) return;       /* a finger on a control is the control's */
   let f = fingers.get(e.pointerId);
   if (!f && !isDown) return;
   if (!f) { f = { id: nextId, x: 0, y: 0, down: 1 }; nextId = nextId % 65535 + 1; fingers.set(e.pointerId, f); stamp(3, f.id, 1, e.timeStamp); }
@@ -396,6 +418,181 @@ function finger(e, isDown) {
 for (const t of ["pointerdown", "pointermove", "pointerup", "pointercancel"])
   canvas.parentElement.addEventListener(t, e => finger(e, t === "pointerdown"), { passive: false });
 addEventListener("touchend", () => startSound());
+
+/* ---- the on-screen controls (GAME_TOUCH, floplib.h) ----
+   Each control presses targets: keys by KeyboardEvent.code and a pad's
+   buttons (Pad...), held while a finger is on it and for one tick after a
+   tap, as a key is. A stick presses its four (up, down, left, right) by
+   where the finger is, in eight sectors past a dead zone, or moves a pad's
+   stick (lstick, rstick). Targets are numbers: a key its HID number, a
+   pad's button 256 + its bit. */
+const PADBIT = { PadUp: 0, PadDown: 1, PadLeft: 2, PadRight: 3, PadStart: 4, PadBack: 5, PadLS: 6, PadRS: 7,
+  PadLB: 8, PadRB: 9, PadA: 12, PadB: 13, PadX: 14, PadY: 15, PadLT: 16, PadRT: 17 };
+const STICKS = { arrows: "ArrowUp,ArrowDown,ArrowLeft,ArrowRight", wasd: "KeyW,KeyS,KeyA,KeyD", dpad: "PadUp,PadDown,PadLeft,PadRight" };
+function target(w) {
+  if (HID[w] !== undefined) return HID[w];
+  if (PADBIT[w] !== undefined) return 256 + PADBIT[w];
+  throw new Error(`GAME_TOUCH: ${w}? not a key (KeyboardEvent.code) nor a pad's button (PadA, PadStart, ...)`);
+}
+function parseControls(spec) {
+  const list = [];
+  for (const item of spec.split(";").map(t => t.trim()).filter(Boolean)) {
+    const m = /^(stick|button|small) +(\S+)(?: +'([^']*)')?(?: +at +([\d.]+),([\d.]+)(?: +([\d.]+),([\d.]+))?)?$/.exec(item);
+    if (!m) throw new Error(`GAME_TOUCH: "${item}"? (stick|button|small WHAT ['LABEL'] [at X,Y [X,Y]])`);
+    const c = { kind: m[1], label: m[3] || "", at: m[4] ? [[+m[4], +m[5]], [+(m[6] || m[4]), +(m[7] || m[5])]] : null,
+                x: 0, y: 0, r: 0, vx: 0, vy: 0, on: 0, el: null, knob: null };
+    if (c.kind === "stick") {
+      if (m[2] === "lstick" || m[2] === "rstick") c.analog = m[2] === "lstick" ? 0 : 1;
+      else {
+        const t = (STICKS[m[2]] || m[2]).split(",");
+        if (t.length !== 4) throw new Error(`GAME_TOUCH: stick ${m[2]}? (arrows, wasd, dpad, lstick, rstick or UP,DOWN,LEFT,RIGHT)`);
+        c.dirs = t.map(w => w === "-" ? -1 : target(w));
+      }
+    } else {
+      c.targets = m[2].split("+").map(target);
+      if (m[3] === undefined) c.label = m[2].split("+")[0].replace(/^(Key|Digit|Pad)(?=.)/, "");
+    }
+    list.push(c);
+  }
+  return list;
+}
+let controls = [];
+try { controls = parseControls(cstr(info(20))); } catch (e) { console.error(e.message); }
+const padEl = document.getElementById("pad");
+const padUsed = controls.some(c => c.analog !== undefined || (c.dirs || c.targets).some(t => t >= 256));
+for (const c of controls) {
+  c.el = padEl.appendChild(document.createElement("div"));
+  c.el.className = c.kind;
+  if (c.kind === "stick") (c.knob = c.el.appendChild(document.createElement("div"))).className = "knob";
+  else c.el.textContent = c.label;
+}
+let shown = false, padSlot = 0;
+const owner = new Map();                         /* by pointerId: the control a finger is on */
+const tapped = new Set();                        /* targets pressed since the last tick */
+function held() {
+  const s = new Set();
+  for (const c of controls) {
+    if (c.targets) { if (c.on) for (const t of c.targets) s.add(t); continue; }
+    const l = Math.hypot(c.vx, c.vy);
+    if (!c.dirs || l < 0.3) continue;
+    const x = c.vx / l, y = c.vy / l, k = 0.3827;   /* sin 22.5°: eight sectors */
+    for (const [i, on] of [[0, y < -k], [1, y > k], [2, x < -k], [3, x > k]]) if (on && c.dirs[i] >= 0) s.add(c.dirs[i]);
+  }
+  return s;
+}
+/* fn changes the controls; what it presses and lets go is stamped (flop_time) and drawn */
+function change(fn, t) {
+  const was = held();
+  fn();
+  const now = held();
+  for (const k of now) if (!was.has(k)) tapped.add(k), k < 256 ? stamp(1, k, 1, t) : k < 272 && stamp(4 + padSlot, 1 << (k - 256), 1, t);
+  for (const k of was) if (!now.has(k)) k < 256 ? stamp(1, k, 0, t) : k < 272 && stamp(4 + padSlot, 1 << (k - 256), 0, t);
+  for (const c of controls) {
+    c.el.classList.toggle("on", c.on > 0);
+    if (c.knob) c.knob.style.transform = `translate(${c.vx * c.r * 0.6}px, ${c.vy * c.r * 0.6}px)`;
+  }
+}
+function letGo() { change(() => { owner.clear(); for (const c of controls) c.on = 0, c.vx = c.vy = 0; }, performance.now()); }
+function showControls(on) {
+  if (!controls.length || on === shown) return;
+  if (!on) letGo();
+  shown = on;
+  padEl.style.display = on ? "block" : "none";
+  layout();
+}
+/* the control nearest a point, within reach: a stick no other finger holds, or a button */
+function hit(x, y, buttons) {
+  let best = null, bd = Infinity;
+  for (const c of controls) {
+    if (buttons ? !c.targets : c.targets ? false : c.on) continue;
+    const d = Math.hypot(x - c.x, y - c.y) / c.r;
+    if (d < (c.targets ? 1.25 : 1.4) && d < bd) best = c, bd = d;
+  }
+  return best;
+}
+function aim(c, x, y) {
+  let vx = (x - c.x) / c.r, vy = (y - c.y) / c.r;
+  const l = Math.hypot(vx, vy);
+  if (l > 1) vx /= l, vy /= l;
+  c.vx = vx, c.vy = vy;
+}
+/* a finger, if it is a control's: down on one, moved (a stick follows it; a
+   finger slid from one button onto another moves to it), or lifted */
+function control(e, isDown) {
+  const x = e.clientX, y = e.clientY, up = e.type === "pointerup" || e.type === "pointercancel";
+  let c = owner.get(e.pointerId);
+  if (!c && (!isDown || !(c = hit(x, y, false)))) return false;
+  change(() => {
+    if (isDown) { owner.set(e.pointerId, c); c.on++; if (!c.targets) aim(c, x, y); }
+    else if (up) { owner.delete(e.pointerId); c.on--; if (!c.targets) c.vx = c.vy = 0; }
+    else if (!c.targets) aim(c, x, y);
+    else if (Math.hypot(x - c.x, y - c.y) > c.r * 1.25) {
+      const b = hit(x, y, true);
+      if (b && b !== c) c.on--, b.on++, owner.set(e.pointerId, b);
+    }
+  }, e.timeStamp);
+  return true;
+}
+/* Where each sits, in the page's pixels within the safe area: a stick at the
+   bottom left (a second at the bottom right), the buttons round a larger
+   first one at the bottom right, the small ones in a row, at the top on
+   its side and above the rest upright; or where the manifest says, as
+   parts of the safe area's width and height, upright then on its side.
+   Upright, the height the controls take from the bottom. */
+function placeControls(sl, st, vw, vh) {
+  if (!controls.length) return 0;
+  const upright = vh > vw, u = Math.min(vw, vh), m = Math.max(12, u * 0.05);
+  const d = Math.max(52, Math.min(84, u * 0.17)), bottom = st + vh - m, right = sl + vw - m;
+  let topmost = bottom, cy = bottom, sticks = 0;
+  const free = c => !c.at;
+  for (const c of controls) c.r = c.kind === "stick" ? d * 1.1 : c.kind === "small" ? d * 0.31 : d / 2;
+  for (const c of controls.filter(c => c.kind === "stick" && free(c))) {
+    c.x = sticks++ ? right - c.r : sl + m + c.r * 1.1, c.y = bottom - c.r;
+    if (sticks > 1) cy = bottom - 2 * c.r - m;
+    topmost = Math.min(topmost, c.y - c.r);
+  }
+  const main = controls.filter(c => c.kind === "button" && free(c));
+  if (main.length) {
+    const a = main[0], k = main.length - 1, ring = (i, n) => n < 2 ? 225 : n === 2 ? 195 + 60 * i : 180 + 90 * i / (n - 1);
+    a.r = d * 0.6, a.x = right - a.r, a.y = cy - a.r;
+    main.slice(1).forEach((c, i) => {
+      const outer = i >= 4, n = outer ? k - 4 : Math.min(k, 4), j = outer ? i - 4 : i;
+      const r = a.r + d * 0.68 + (outer ? d * 1.15 : 0), t = ring(j, n) * Math.PI / 180;
+      c.x = a.x + r * Math.cos(t), c.y = a.y + r * Math.sin(t);
+    });
+    for (const c of main) topmost = Math.min(topmost, c.y - c.r);
+  }
+  const small = controls.filter(c => c.kind === "small" && free(c));
+  const sy = upright ? topmost - m * 0.8 - d * 0.31 : st + m * 0.6 + d * 0.31;
+  small.forEach((c, i) => { c.x = sl + vw / 2 + (i - (small.length - 1) / 2) * c.r * 2.8; c.y = sy; });
+  if (small.length && upright) topmost = sy - d * 0.31;
+  for (const c of controls.filter(c => c.at)) {
+    const [ax, ay] = c.at[upright ? 0 : 1];
+    c.x = sl + ax * vw, c.y = st + ay * vh;
+  }
+  for (const c of controls) Object.assign(c.el.style, { left: c.x - c.r + "px", top: c.y - c.r + "px", width: 2 * c.r + "px",
+    height: 2 * c.r + "px", fontSize: Math.round(c.r * (c.kind === "small" ? 0.7 : 0.42)) + "px" });
+  return shown && upright ? st + vh - topmost + m * 0.5 : 0;
+}
+/* the controls' keys into the input's, and their pad into the first slot no pad has */
+function controlsInput(dv, bits) {
+  const on = held();
+  for (const k of tapped) on.add(k);
+  tapped.clear();
+  if (!shown) return bits;
+  let w = 0;
+  for (const k of on) if (k < 256) dv.setUint8(INPUT + (k >> 3), dv.getUint8(INPUT + (k >> 3)) | 1 << (k & 7)); else w |= 1 << (k - 256);
+  let n = 0;
+  while (n < 4 && bits >> n & 1) n++;
+  if (!padUsed || n === 4) return bits;
+  padSlot = n;
+  const o = INPUT + 68 + 40 * n;
+  dv.setUint16(o, w & 0xffff, true);
+  dv.setUint8(o + 2, w >> 16 & 1 ? 255 : 0); dv.setUint8(o + 3, w >> 17 & 1 ? 255 : 0);
+  for (const c of controls) if (c.analog !== undefined) dv.setInt16(o + 4 + 4 * c.analog, axis(c.vx), true), dv.setInt16(o + 6 + 4 * c.analog, axis(-c.vy), true);
+  dv.setUint8(o + 12, 1);                        /* FLOP_KIND_GENERIC */
+  return bits | 1 << n;
+}
 
 /* ---- the pads ---- */
 const rumbling = [0, 0, 0, 0], padWas = [0, 0, 0, 0];
@@ -414,6 +611,7 @@ function pads(dv) {
     let w = b(0) << 12 | b(1) << 13 | b(2) << 14 | b(3) << 15 | b(4) << 8 | b(5) << 9 | b(8) << 5 | b(9) << 4 |
             b(10) << 6 | b(11) << 7 | b(12) | b(13) << 1 | b(14) << 2 | b(15) << 3;
     dv.setUint16(o, w, true);
+    if (w || p.axes.some(a => Math.abs(a) > 0.5)) showControls(false);
     const was = padWas[n]; padWas[n] = w;
     for (let c = was ^ w, bit; c; c &= c - 1) bit = c & -c, stamp(4 + n, bit, w & bit ? 1 : 0, p.timestamp || performance.now());
     dv.setUint8(o + 2, Math.round(v(6) * 255)); dv.setUint8(o + 3, Math.round(v(7) * 255));
@@ -478,7 +676,7 @@ function input() {
   for (const [k, f] of fingers) if (!f.down) fingers.delete(k);
   dv.setUint8(INPUT + 32, m);
   dv.setInt8(INPUT + 33, Math.max(-128, Math.min(127, wheel))); wheel = 0;
-  const bits = pads(dv);
+  const bits = controlsInput(dv, pads(dv));
   dv.setUint8(INPUT + 34, bits);
   dv.setUint8(INPUT + 35, typed.length);
   for (let i = 0; i < 15; i++) dv.setUint8(INPUT + 36 + i, typed[i] || 0);
@@ -524,6 +722,7 @@ endedEl.addEventListener("pointerup", () => { ended = false; endedEl.style.displ
 /* ---- the start ---- */
 const data = bytes("data"), dataAt = place(data);
 const saveAt = saved ? place(saved) : 0;
+showControls(coarse.matches && navigator.maxTouchPoints > 0);   /* a phone's: shown from the start */
 layout();
 const vw = window.innerWidth * (window.devicePixelRatio || 1), vh = window.innerHeight * (window.devicePixelRatio || 1);
 const bad = X.web_start(dataAt, data.length, saveAt, saved ? saved.length : 0, Math.max(1, Math.min(8, Math.floor(Math.min(vw / W, vh / H)))));
@@ -561,12 +760,15 @@ function frame(now) {
 /* for a check (web/check.mjs) and a harness: the module, the ticks' times,
    what flop_load and flop_keep said, the sound's last node and a tick's
    samples played as the game's are (play), a tick by hand
-   while held, and where a pixel of the picture is on the page */
+   while held, where a pixel of the picture is on the page, and the
+   on-screen controls, where each is on the page, and shown or not */
 window.flop = { exports: X, times, get fps() { return fps; }, name: NAME, id: ID, save: saveKey, bad, kept: X.web_kept(),
   get audio() { return audio; }, get out() { return out; }, get node() { return node; }, play: f => node && play(f),
   get hold() { return hold; }, set hold(v) { hold = !!v; },
   tick: n => { for (let i = 0; i < (n || 1) && !ended; i++) tick(false); draw(); cursor(); },
-  at: (x, y) => [left + (x + 0.5) * scale, topPx + (y + 0.5) * scale], get size() { return [picW, picH]; } };
+  at: (x, y) => [left + (x + 0.5) * scale, topPx + (y + 0.5) * scale], get size() { return [picW, picH]; },
+  get controls() { return controls.map(c => ({ kind: c.kind, label: c.label, x: c.x, y: c.y, r: c.r, on: c.on })); },
+  get shown() { return shown; }, set shown(v) { showControls(!!v); } };
 requestAnimationFrame(frame);
 })();
 </script>

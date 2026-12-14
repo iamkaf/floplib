@@ -16,7 +16,12 @@
 //   --steps     what the player does: a JSON list, each {"at": MS, ...}
 //               with one of
 //                 "touch": [[x, y], ...]   the fingers now (CSS pixels);
-//                                          [] lifts them all
+//                                          [] lifts them all; a finger may
+//                                          be an on-screen control's
+//                                          (GAME_TOUCH) by its label, or
+//                                          "stick", as "NAME" for its
+//                                          middle or "NAME:dx,dy" leant
+//                                          that far (in its radius)
 //                 "to": MS2                with touch: moved there in a
 //                                          straight line from the fingers
 //                                          before, by MS2
@@ -106,7 +111,17 @@ try {
   if (opt.clip) await S("Page.startScreencast", { format: "jpeg", quality: 90, everyNthFrame: 1 });
   const start = Date.now();
   t0 = performance.timeOrigin + performance.now();
-  /* the steps, as events at their times; a move, a point every 16 ms */
+  /* the steps, as events at their times; a move, a point every 16 ms; a
+     control's finger where the page has the control */
+  const { result: { value: controls } } = await S("Runtime.evaluate", { expression: "flop.controls", returnByValue: true });
+  const point = p => {
+    if (typeof p !== "string") return p;
+    const [name, lean] = p.split(":"), c = controls.find(c => c.label === name || c.kind === name);
+    if (!c) throw new Error(`no control ${name} on the page`);
+    const [dx, dy] = lean ? lean.split(",").map(Number) : [0, 0];
+    return [c.x + dx * c.r, c.y + dy * c.r];
+  };
+  for (const st of opt.steps || []) if (st.touch) st.touch = st.touch.map(point);
   const events = [];
   let fingers = [];
   for (const st of opt.steps || []) {

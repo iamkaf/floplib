@@ -83,11 +83,15 @@ WEB uint32_t *web_pointer_px(void) { return pointer; }
 #ifndef GAME_ID
 #define GAME_ID GAME_NAME
 #endif
+#ifndef GAME_TOUCH
+#define GAME_TOUCH ""
+#endif
 
 /* k: 0 GAME_W, 1 GAME_H, 2 GAME_HZ, 3 GAME_RATE, 4 GAME_CHANNELS,
    5 FLOP_SLOT, 6 FLOP_POINTER_W, 7 FLOP_POINTER_H, 8 FLOP_SIZED,
    9 FLOP_MAX_W, 10 FLOP_MAX_H; 16 GAME_NAME, 17 GAME_ID, 18 GAME_SAVE,
-   19 GAME_DATA, each the address of its string, ended by a zero byte. */
+   19 GAME_DATA, 20 GAME_TOUCH (the on-screen controls, "" for none), each
+   the address of its string, ended by a zero byte. */
 WEB uint32_t web_info(uint32_t k)
 {
     switch (k) {
@@ -106,6 +110,7 @@ WEB uint32_t web_info(uint32_t k)
     case 17: return (uint32_t)(uintptr_t)GAME_ID;
     case 18: return (uint32_t)(uintptr_t)GAME_SAVE;
     case 19: return (uint32_t)(uintptr_t)GAME_DATA;
+    case 20: return (uint32_t)(uintptr_t)GAME_TOUCH;
     }
     return 0;
 }

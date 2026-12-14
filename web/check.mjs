@@ -37,10 +37,15 @@
 //             the server gone, the page still opens, and takes the save
 //   install   where it has a manifest: Chrome finds nothing in the way of
 //             installing it, and its icons come
+//   controls  where the manifest gives on-screen controls (GAME_TOUCH):
+//             none show on a desktop; each, by a finger on it (a stick
+//             leant each way until one is taken), is tried as a device
+//             above and must change the game; a key hides them, and a
+//             pad's button
 //   full      Alt+Enter takes the page full screen, and again back
 //
 // --needs lists what must pass (boot always): any of keys, mouse, touch,
-// pad, sound, save, offline, install, full; "keys,sound" when not given.
+// pad, controls, sound, save, offline, install, full; "keys,sound" when not given.
 // What is not needed is said, not failed. --steps FILE is what the player
 // does before the save, a JSON list, each {"tick": N, ...} with one of
 //   "key": CODE, "down": B      a key (KeyboardEvent.code); without "down",
@@ -50,6 +55,9 @@
 //   "touch": [[x, y], ...]      the fingers down at those pixels; [] lifts them
 //   "pad": [BUTTONS, [AXES]]    a pad: BUTTONS a mask of the standard
 //                               mapping's buttons, AXES its sticks (-1 to 1)
+//   "control": NAME             an on-screen control's finger, by its label
+//                               or "stick" ("stick:1,0" leant right), down
+//                               and lifted a tick later
 // and the ticks run to 60 past the last. --shot FILE keeps a PNG of the
 // page after the boot's 120 ticks. --keep: a page whose files, steps and
 // needs all passed before (kept in $XDG_CACHE_HOME/floplib/web) passes
@@ -81,7 +89,7 @@ if (!dir || !existsSync(join(dir, "index.html"))) {
   process.exit(2);
 }
 const need = new Set(needs.split(",").filter(Boolean));
-const PARTS = ["keys", "mouse", "touch", "pad", "sound", "save", "offline", "install", "full"];
+const PARTS = ["keys", "mouse", "touch", "pad", "controls", "sound", "save", "offline", "install", "full"];
 for (const n of need) if (!PARTS.includes(n)) { console.error(`web/check.mjs: --needs ${n}? (${PARTS.join(", ")})`); process.exit(2); }
 const steps = stepsFile ? JSON.parse(readFileSync(stepsFile, "utf8")) : [];
 const [vw, vh] = size.split("x").map(Number);
@@ -239,7 +247,7 @@ try {
   }
   async function tryAll(part, tries) {
     for (const [what, setup, act, undo] of tries) {
-      if (await fork(setup, act, undo)) { result(part, true, what); return true; }
+      if (await fork(setup, act, undo)) { if (what) result(part, true, what); return true; }
     }
     return false;
   }
@@ -278,6 +286,33 @@ try {
   const padded = await tryAll("pad", padTries);
   await ev("__pad(null), 0");
   if (!padded) result("pad", false, "no button or stick of a standard pad changed the game in 60 ticks");
+
+  // the on-screen controls: shown for the tries, as on a phone
+  const controls = await ev("flop.controls");
+  if (!controls.length) result("controls", false, "none (the manifest has no GAME_TOUCH)");
+  else {
+    const desk = await ev("flop.shown");
+    const shownOn = async () => { await fingerOn(); await ev("flop.shown = true"); };
+    const dead = [];
+    for (const c of controls) {
+      const leans = c.kind === "stick" ? [[0.9, 0], [-0.9, 0], [0, -0.9], [0, 0.9]] : [[0, 0]];
+      if (!await tryAll("--", leans.map(([dx, dy]) => ["", shownOn,
+        () => touch(S, "touchStart", [[c.x + dx * c.r, c.y + dy * c.r]]), () => touch(S, "touchEnd", [])])))
+        dead.push(c.label || c.kind);
+    }
+    await ev("flop.shown = true");
+    await key(S, "F13", true); await key(S, "F13", false);
+    const byKey = !await ev("flop.shown");
+    await ev("flop.shown = true; __pad(1), flop.tick(1), __pad(null), 0");
+    const byPad = !await ev("flop.shown");
+    await S("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await ev("flop.shown = false");
+    const names = controls.map(c => c.label || c.kind).join(", ");
+    result("controls", !desk && !dead.length && byKey && byPad, desk ? "shown on a desktop, with no finger" :
+      dead.length ? `a finger on ${dead.join(", ")} changed nothing in 60 ticks` :
+      !byKey ? "still shown after a key" : !byPad ? "still shown after a pad's button" :
+      `${controls.length}, each taken by a finger (${names}); hidden on a desktop, by a key and by a pad`);
+  }
 
   // full screen: Alt+Enter, and again
   await key(S, "Enter", true, 1); await key(S, "Enter", false, 1);
@@ -318,6 +353,14 @@ try {
           await V.S("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
           await touch(V.S, st.touch.length ? "touchStart" : "touchEnd", st.touch.map(p => px(...p)));
         } else if (st.pad) await V.ev(`__pad(${st.pad[0]}, ${JSON.stringify(st.pad[1] || [0, 0, 0, 0])}), 0`);
+        else if (st.control) {
+          const [name, lean] = st.control.split(":"), [dx, dy] = lean ? lean.split(",").map(Number) : [0, 0];
+          const c = (await V.ev("flop.controls")).find(c => c.label === name || c.kind === name);
+          if (!c) throw new Error(`steps: no control ${name} on the page`);
+          await V.S("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+          await touch(V.S, "touchStart", [[c.x + dx * c.r, c.y + dy * c.r]]);
+          await tickV(); await touch(V.S, "touchEnd", []);
+        }
       }
       await tickV();
     }

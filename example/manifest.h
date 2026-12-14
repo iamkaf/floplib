@@ -16,6 +16,7 @@
 #define GAME_RATE     48000               /* sample frames a second */
 #define GAME_CHANNELS 2                   /* stereo */
 #define GAME_HAPTICS  1                   /* a haptic waveform, on a DualSense (core.c) */
+#define GAME_TOUCH    "stick arrows; button Space 'Chime'; button Enter 'Knock'"   /* a phone's controls (web/) */
 /* GAME_TIME 1: the core keeps time to its sound (floplib.h's flop_time).
    The example does not; tests/clock builds it so. */
 
