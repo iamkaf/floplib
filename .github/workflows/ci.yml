@@ -82,6 +82,8 @@ jobs:
       - run: example/check/check
       - name: The store keeps no step whose input changed
         run: check/memo/rehearsal
+      - name: The landing tool, rehearsed
+        run: tests/land
       - name: A mark in a dev build
         run: tests/marks
       # The DualSense reports held to ds5-native's Rust crate, at the commit
