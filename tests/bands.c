@@ -5,7 +5,9 @@
    and ink over it all (ink.h), drawn at three sizes, one of them odd
    both ways; at each, the bands done in order, in reverse, on 3 threads
    and on 8, and in order again, give the same picture, pixel for pixel;
-   every pixel is written; no job is dropped; and it prints a hash of the
+   every pixel is written; no job is dropped; a frame's last stage drawn
+   after the next frame's jobs are kept gives the same picture; and it
+   prints a hash of the
    pictures, which the same test built by gcc and by clang must print
    alike.
 
@@ -167,11 +169,11 @@ static void *worker(void *stage)
     return 0;
 }
 
-static void bands(uint32_t *px, int h, int n)
+static void stages(uint32_t *px, int h, int n, int from, int end)   /* stages from .. end - 1 */
 {
     pthread_t t[8];
     nbands = (h + FR_BAND - 1) / FR_BAND;
-    for (int s = 0; s < FLOP_STAGES; s++) {
+    for (int s = from; s < end; s++) {
         if (n == 1)
             for (int b = 0; b < nbands; b++)
                 fr_band(px, b, s);
@@ -186,6 +188,11 @@ static void bands(uint32_t *px, int h, int n)
                 pthread_join(t[k], 0);
         }
     }
+}
+
+static void bands(uint32_t *px, int h, int n)
+{
+    stages(px, h, n, 0, FLOP_STAGES);
 }
 
 /* A white mark across the centre of a blank wall must stay the
@@ -236,6 +243,31 @@ static void check_window(void)
     for (int y = WY0; y < WY1; y++)
         if (memcmp(a + y * 640 + WX0, b + y * 640 + WX0, (WX1 - WX0) * sizeof *a)) {
             fail("a frame drawn in a window, after another frame", 640, 360);
+            return;
+        }
+}
+
+/* The next frame kept while the last one's last stage is still to draw
+   (floplib.h: a shell behind its clock ticks the next under it): the
+   last stage draws the picture it would have, and the next frame then
+   draws as it would alone. */
+static void check_overlap(void)
+{
+    static uint32_t a[640 * 360], b[640 * 360], c[640 * 360];
+    windowed = 1, draw(640, 360), windowed = 0;
+    bands(c, 360, 3);                  /* the next frame, alone: its window is its own */
+    draw(640, 360);
+    bands(a, 360, 3);
+    draw(640, 360);
+    stages(b, 360, 3, 0, FLOP_STAGES - 1);
+    windowed = 1, draw(640, 360), windowed = 0;   /* the next frame's jobs, kept */
+    stages(b, 360, 3, FLOP_STAGES - 1, FLOP_STAGES);
+    if (memcmp(a, b, sizeof a))
+        fail("the last stage drawn after the next frame was kept", 640, 360);
+    bands(b, 360, 3);
+    for (int y = WY0; y < WY1; y++)
+        if (memcmp(c + y * 640 + WX0, b + y * 640 + WX0, (WX1 - WX0) * sizeof *c)) {
+            fail("the next frame, kept under the last stage", 640, 360);
             return;
         }
 }
@@ -312,6 +344,7 @@ int main(int argc, char **argv)
     check_paint(4 * FX_M, 256);
     check_paint(8 * FX_M, 512);
     check_window();
+    check_overlap();
     if (fr_dropped)
         fail("jobs dropped", 0, 0);
     if (fails)
