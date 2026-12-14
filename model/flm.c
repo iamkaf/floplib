@@ -810,12 +810,12 @@ int flm_unpack(const void *data, uint32_t size, void *room, uint32_t cap, uint32
                         for (k = 0; k < 3; k++)
                             q[c][k] = f.s[S_POS][2 * k * n3[0] + run3[0] + t[c]] | (uint32_t)f.s[S_POS][(2 * k + 1) * n3[0] + run3[0] + t[c]] << 8;
                     }
-                    if (face++ == nextface) {
-                        for (k = 0; k < 3; k++) nr[k] = (int8_t)f.s[S_GIVEN][2 * ng + k * ng + g];
+                    derive((const uint32_t (*)[3])q, nr);
+                    if (face++ == nextface) {      /* given: its step from the normal worked out */
+                        for (k = 0; k < 3; k++) nr[k] = (int8_t)(uint8_t)(nr[k] + f.s[S_GIVEN][2 * ng + k * ng + g]);
                         g++;
                         nextface = g < ng ? face + (f.s[S_GIVEN][g] | (uint32_t)f.s[S_GIVEN][ng + g] << 8) : 0xffffffff;
-                    } else
-                        derive((const uint32_t (*)[3])q, nr);
+                    }
                     for (c = 0; c < 3; c++) {
                         uint8_t *nn = s2[S_NRM] + run2[1];
                         uint32_t code = 0;

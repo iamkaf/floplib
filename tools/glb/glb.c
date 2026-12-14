@@ -1899,7 +1899,8 @@ static void pack3(const uint8_t *f, struct buf *out)
                     derive((const uint32_t (*)[3])q, d);
                     if ((round_deg < 0 ? memcmp(d, st, sizeof d) != 0 : !near_n(d, st, cos)) || face - after == 65535) {
                         add(&gaps, face - after);
-                        add(&given, (uint32_t)(st[0] & 255) | (uint32_t)(st[1] & 255) << 8 | (uint32_t)(st[2] & 255) << 16);
+                        add(&given, (uint32_t)((st[0] - d[0]) & 255) | (uint32_t)((st[1] - d[1]) & 255) << 8 |
+                                    (uint32_t)((st[2] - d[2]) & 255) << 16);   /* its step from the normal worked out */
                         after = face + 1, use = st;
                     } else
                         use = d;

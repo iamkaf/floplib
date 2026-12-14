@@ -629,7 +629,7 @@ def pack3(v2, deg=None, kbits=None):
                     d = derive(*q)
                     if (d != stored if cos is None else not near(d, stored, cos)) or face - after == 65535:
                         gaps.append(face - after)
-                        given.append(stored)
+                        given.append(tuple((stored[k] - d[k]) & 255 for k in range(3)))   # its step from the one worked out
                         after, used = face + 1, stored
                     else:
                         used = d
@@ -694,7 +694,7 @@ def pack3(v2, deg=None, kbits=None):
            b"".join(bytes(x[k] for x in out["col"]) for k in range(4)),
            b"".join(bytes(x[k] for x in out["skv"]) for k in range(8)),
            _planes(out["idx"], 3 if wide3 else 2), _planes(times, 4), _planes(values, 4), S[18],
-           _planes(gaps, 2) + b"".join(bytes(n[k] & 255 for n in given) for k in range(3))]
+           _planes(gaps, 2) + b"".join(bytes(n[k] for n in given) for k in range(3))]
     return b"FLMD" + _le(3, 2) + _le(int(wide3), 2) + b"".join(_le(len(s), 4) for s in sec) + b"".join(sec)
 
 
@@ -709,7 +709,7 @@ def unpack3(v3):
     codes = _unplanes(S[15], 3 if wide3 else 2)
     ng = len(S[19]) // 5
     gaps = _unplanes(S[19][:2 * ng], 2)
-    given = [tuple(v - 256 if v > 127 else v for v in (S[19][2 * ng + k * ng + i] for k in range(3))) for i in range(ng)]
+    given = [tuple(S[19][2 * ng + k * ng + i] for k in range(3)) for i in range(ng)]
     get = lambda sec, n, total, v: tuple(sec[k * total + v] for k in range(n))
     STREAMS = ((2, "uv", S[12], NT, 4, 1), (4, "col", S[13], NC, 4, 2), (8, "skv", S[14], NS, 8, 3))
 
@@ -740,12 +740,11 @@ def unpack3(v3):
                     for k in range(3):
                         t.append(chw - codes[i + k])
                         chw += codes[i + k] == 0
-                    if face == nextface:
-                        n = given[g]
+                    n = derive(*[[S[10][k * NV + vf + c] | S[10][(k + 1) * NV + vf + c] << 8 for k in (0, 2, 4)] for c in t])
+                    if face == nextface:   # a face given its normal: the step from the one worked out
+                        n = tuple(((n[k] + given[g][k] + 128) & 255) - 128 for k in range(3))
                         g += 1
                         nextface = face + 1 + gaps[g] if g < ng else -1
-                    else:
-                        n = derive(*[[S[10][k * NV + vf + c] | S[10][(k + 1) * NV + vf + c] << 8 for k in (0, 2, 4)] for c in t])
                     face += 1
                     for c in t:
                         if (c, n) in made:
