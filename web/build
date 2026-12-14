@@ -42,7 +42,10 @@ done
 manifest=${1:-manifest.h}
 out=${2:-build}
 [ -f "$manifest" ] || { echo "web/build: no manifest at $manifest" >&2; exit 2; }
-field() { sed -n "s/^#define[ \t]*$1[ \t]*\"\([^\"]*\)\".*/\1/p" "$manifest"; }
+# The manifest's names, as the preprocessor sees them, so a manifest may
+# include another and change a line of it (a web build's own size).
+defines=$(clang -E -dM -x c -include "$manifest" /dev/null)
+field() { printf '%s\n' "$defines" | sed -n "s/^#define $1 \"\([^\"]*\)\".*/\1/p"; }
 name=$(field GAME_NAME) id=$(field GAME_ID)
 [ -n "$id" ] || id=game
 [ -n "$data" ] || data=$out/$(field GAME_DATA)
