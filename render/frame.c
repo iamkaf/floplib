@@ -1348,6 +1348,13 @@ static void half_job(const void *arg, uint32_t *px, int y0, int y1)
    at the middle of its 2 x 2, and a pixel takes the four nearest, 9, 3, 3
    and 1 sixteenths. */
 #define TILT_ROWS (FR_BAND / 2 + 2)
+/* Its room: never on the stack (a core's frames stay under 4 KB, which
+   Windows' stack takes without probes; pack/image), but a slot of these,
+   the first free, taken and given back. As many as the bands, so one is
+   always free; the first few, used over and over, stay in the cache. */
+#define TILT_SLOTS ((FR_MAX_H + FR_BAND - 1) / FR_BAND)
+static struct { uint64_t blur[TILT_ROWS][HALF_W], col[HALF_W], row[HALF_W]; } tilt_room[TILT_SLOTS];
+static uint8_t tilt_busy[TILT_SLOTS];
 static void tilt_job(const void *arg, uint32_t *px, int y0, int y1)
 {
     const struct tilted *t = arg;
@@ -1363,7 +1370,10 @@ static void tilt_job(const void *arg, uint32_t *px, int y0, int y1)
         edges_job(&t->wn, px, y0, y1);
         return;
     }
-    uint64_t blur[TILT_ROWS][HALF_W], col[HALF_W], row[HALF_W];
+    int slot = 0;
+    while (__atomic_exchange_n(&tilt_busy[slot], 1, __ATOMIC_ACQUIRE))
+        slot = slot + 1 < TILT_SLOTS ? slot + 1 : 0;
+    uint64_t (*blur)[HALF_W] = tilt_room[slot].blur, *col = tilt_room[slot].col, *row = tilt_room[slot].row;
     int h0 = (y0 >> 1) - 1, h1 = ((y1 - 1) >> 1) + 2, a = 0, b = 0;
     h0 = h0 < 0 ? 0 : h0, h1 = h1 > hh ? hh : h1;
     __builtin_memset(col, 0, (uint32_t)hw * sizeof *col);
@@ -1422,6 +1432,7 @@ static void tilt_job(const void *arg, uint32_t *px, int y0, int y1)
             left = mid, mid = right;
         }
     }
+    __atomic_store_n(&tilt_busy[slot], 0, __ATOMIC_RELEASE);
 }
 
 void fr_tilt(const struct fr_tilt *t)

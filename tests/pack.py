@@ -29,7 +29,8 @@ game refuses. Of:
   too; a core whose bss is smaller than the decoder's scratch
   (tests/pack/small.c), its CORE alike by each and loaded by base/image.c
   into just the memory it asks (tests/pack/run.c); and an image with an 8 KB stack frame
-  (tests/pack/deep.c), which both refuse;
+  (tests/pack/deep.c), which both refuse; and the finish a sized game takes, with the tilt-shift
+  (tests/pack/sized.c), which both pack;
 - the example's executables, linked by linux/build and windows/build
   and packed by pack.c (flop-pack linux and windows, pack/exe.c), and by
   linux/pack.py and windows/pack.py, with their .parts; by the SDK's
@@ -317,13 +318,14 @@ def image(c):
 
     example_core = ("example/core.c", "base/rt.c", "base/data.c", "heddle/unpack.c", "tests/pack/table.c", *EFFECTS)
 
-    def linked(name, srcs):
+    def linked(name, srcs, more=()):   # more: sources built as a sized game's (GAME_MAX_W), tilting
         o = os.path.join(d, name)
         os.makedirs(o, exist_ok=True)
         objs = []
-        for src in srcs:
+        for src in [*srcs, *more]:
             obj = os.path.join(o, os.path.basename(src)[:-2] + ".o")
-            run("gcc", *flags, "-c", src, "-o", obj, cwd=ROOT)
+            sized = ["-DGAME_MAX_W=1920", "-DGAME_MAX_H=1080", "-DRD_TILT=1", "-I", "tests", "-I", "."] if src in more else []
+            run("gcc", *flags, *sized, "-c", src, "-o", obj, cwd=ROOT)
             objs.append(obj)
         elf, mapfile = os.path.join(o, "core.elf"), os.path.join(o, "core.map")
         run(*link, f"-Wl,-Map,{mapfile}", "-o", elf, *objs, cwd=ROOT)
@@ -386,6 +388,11 @@ def image(c):
         r = subprocess.run([*cmd, elf, mapfile, os.path.join(d, "deep-out")], cwd=ROOT, capture_output=True, text=True)
         check(f"{who} refuses an 8 KB stack frame", r.returncode and "stack frame" in r.stderr and "deep" in r.stderr,
               r.stderr.strip() or "it took it")
+    elf, mapfile = linked("sized", example_core, ("render/frame.c", "render/view.c", "tests/pack/sized.c"))
+    os.makedirs(os.path.join(d, "sized-out"))
+    for who, cmd in (("pack/image", [sys.executable, "pack/image"]), ("pack.c", [c["sdk"], "image"])):
+        r = subprocess.run([*cmd, elf, mapfile, os.path.join(d, "sized-out")], cwd=ROOT, capture_output=True, text=True)
+        check(f"{who} packs a sized game's finish, tilting (RD_TILT)", not r.returncode, r.stderr.strip())
 
 
 def fnv(data, h=0x811C9DC5):
