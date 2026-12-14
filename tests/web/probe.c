@@ -4,9 +4,10 @@
    a tenth of a second; the count is the picture's colour and its save
    (base/save.h), written as it changes; flop_touch takes the fingers. Built with
    -DLOOK=1, it turns a view by the mouse (FLOP_WANT_MOUSE), which the
-   page captures, and the motion turns it. Two more are broken on purpose,
-   for the check to fail: -DFORGET=1 never takes its save back, -DDEAF=1
-   makes no sound. Its manifest is probe.h. */
+   page captures, and the motion turns it. -DSHY=1 sounds only for Q, a
+   key the check's tries never press, so its sound is the steps'. Two more
+   are broken on purpose, for the check to fail: -DFORGET=1 never takes
+   its save back, -DDEAF=1 makes no sound. Its manifest is probe.h. */
 #include "../../floplib.h"
 #include "../../base/save.h"
 
@@ -19,7 +20,10 @@
 #ifndef DEAF
 #define DEAF 0
 #endif
-static struct { uint32_t count, saved, sounding, turn, held, phase; } s;
+#ifndef SHY
+#define SHY 0
+#endif
+static struct { uint32_t count, saved, sounding, turn, held, phase, q; } s;
 static struct save sv = { FLOP_TAG('P', 'R', 'O', 'B'), 1, 0, 0, 0, 0, 0, 0, 0 };
 static uint32_t kept;                          /* the count a save held */
 static uint8_t fingers;
@@ -43,7 +47,7 @@ void flop_saved(int where) { save_saved(&sv, where); }
 void flop_init(void)
 {
     save_fresh(&sv);
-    s = (__typeof__(s)){ kept, kept, 0, 0, 0, 0 };
+    s = (__typeof__(s)){ kept, kept, 0, 0, 0, 0, 0 };
 }
 void flop_screen(uint32_t most) { (void)most; }
 const void *flop_icon(uint32_t side) { (void)side; return 0; }
@@ -69,8 +73,12 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
     held = (held ? 1 : 0) | (in->mouse & FLOP_MOUSE_LEFT ? 2 : 0) | (fingers ? 4 : 0);
     for (int n = 0; n < FLOP_PADS; n++)
         if (in->pads >> n & 1 && in->pad[n].buttons) held |= 8;
+    uint32_t q = flop_key(in, FLOP_KEY_LETTER('Q'));
     if (held & ~s.held)                         /* a press: counted, and a tone */
-        s.count++, s.sounding = FLOP_HZ / 10;
+        s.count++, s.sounding = SHY ? s.sounding : FLOP_HZ / 10;
+    if (SHY && q && !s.q)
+        s.sounding = FLOP_HZ / 10;
+    s.q = q;
     s.held = held;
     s.turn += (uint32_t)in->dx;
     for (int i = 0; i < FLOP_W * FLOP_H; i++)

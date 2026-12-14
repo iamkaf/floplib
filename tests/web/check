@@ -156,8 +156,9 @@ echo "ok web page: $r"
 # and its sound); on tests/web/probe.c, which every part of it can see,
 # built by web/build --game through a core's build of its own, made for
 # x86-64 as a game's is (web/cc makes it for wasm32), with a web manifest
-# that turns a view by the mouse (the page captures it); and on two
-# probes broken on purpose, which it must fail.
+# that turns a view by the mouse (the page captures it); on one that
+# sounds only for Q, heard in its steps alone; and on two probes broken on
+# purpose, which it must fail.
 chk() { nice -n 19 node web/check.mjs "$@" > "$o/check.txt" 2>&1; }
 chk "$o/web" --needs keys,sound || { cat "$o/check.txt"; echo "FAIL web check: the example"; exit 1; }
 p=$o/probe
@@ -190,4 +191,11 @@ for broken in FORGET:save DEAF:sound; do
     chk "$p/broken/web" --needs "$all" --steps "$p/steps.json" && { cat "$o/check.txt"; echo "FAIL web check: passed a probe made with ${broken%:*}"; exit 1; }
     grep -q "^FAIL ${broken#*:}:" "$o/check.txt" || { cat "$o/check.txt"; echo "FAIL web check: ${broken%:*} not failed as ${broken#*:}"; exit 1; }
 done
-echo "ok web check: the example; the probe built by --game, every part; its view turned by the mouse, captured; a save not taken and no sound, failed"
+# shellcheck disable=SC2046
+clang $(web/build --flags) -std=c11 -O2 -DSHY=1 -include tests/web/probe.h -c tests/web/probe.c -o "$p/shy.o"
+web/build --core "$p/shy.o $p/game/out/web/core/rt.o" --data "$p/game/PROBE.DAT" tests/web/probe.h "$p/shy" >/dev/null
+chk "$p/shy/web" --needs keys,sound --steps "$p/steps.json" && { cat "$o/check.txt"; echo "FAIL web check: heard a probe that sounds only for Q, with no Q"; exit 1; }
+printf '[{"tick": 10, "key": "KeyQ"}]\n' > "$p/shy.json"
+chk "$p/shy/web" --needs keys,sound --steps "$p/shy.json" && grep -q '^ok   sound: the core.s, in the steps,' "$o/check.txt" ||
+    { cat "$o/check.txt"; echo "FAIL web check: a probe that sounds only for Q, with Q in its steps, not heard"; exit 1; }
+echo "ok web check: the example; the probe built by --game, every part; its view turned by the mouse, captured; its sound in the steps alone; a save not taken and no sound, failed"

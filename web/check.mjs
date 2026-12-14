@@ -22,7 +22,9 @@
 //             with the standard mapping: A, Start, the pad's arrows, the
 //             left stick). A device whose 60 ticks end otherwise, in
 //             flop_hash or the picture, is taken.
-//   sound     the core's samples in those ticks are not all zero; then the
+//   sound     the core's samples in those ticks are not all zero (or, all
+//             silent, in the steps' ticks: a game that sounds only when
+//             the player does something of its own); then the
 //             loudest try's samples, played through each of the page's
 //             three paths (the AudioWorklet, buffers on the sound's clock,
 //             a ScriptProcessor: ?sound=), come out of its last node
@@ -287,8 +289,44 @@ try {
   result("full", full && back, full ? back ? "Alt+Enter, and back" : "Alt+Enter, and it stayed full screen" : "Alt+Enter took nothing full screen");
   await ev("__c.put(); 0");
 
+  // the steps, on a site of their own (an empty storage), for the save
+  // below; played before the sound, which takes their samples when every
+  // try above was silent
+  const site = await serve();
+  servers.push(site.server);
+  const V = await open(site.url + "?hold");
+  const heardSteps = { e: 0, got: [] };
+  if (V.ok) {
+    const tickV = async () => {
+      const r = await V.ev("__c.run(1, true)");
+      if ((r.e || heardSteps.got.length) && heardSteps.got.length < 120) heardSteps.e += r.e, heardSteps.got.push(...r.got);
+    };
+    const last = steps.reduce((m, s) => Math.max(m, s.tick), 0);
+    const at = await V.ev("flop.at(0, 0).concat(flop.at(1, 1))");
+    const px = (x, y) => [at[0] + (x * (at[2] - at[0])), at[1] + (y * (at[3] - at[1]))];
+    for (let t = 0; t <= last + 60; t++) {
+      for (const st of steps.filter(s => s.tick === t)) {
+        if (st.key) {
+          if (st.down !== false) await key(V.S, st.key, true);
+          if (st.down === undefined) { await tickV(); await key(V.S, st.key, false); }
+          else if (st.down === false) await key(V.S, st.key, false);
+        } else if (st.click) {
+          const [x, y] = px(...st.click);
+          await mouse(V.S, "mouseMoved", x, y); await mouse(V.S, "mousePressed", x, y, 1);
+          await tickV(); await mouse(V.S, "mouseReleased", x, y);
+        } else if (st.touch) {
+          await V.S("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+          await touch(V.S, st.touch.length ? "touchStart" : "touchEnd", st.touch.map(p => px(...p)));
+        } else if (st.pad) await V.ev(`__pad(${st.pad[0]}, ${JSON.stringify(st.pad[1] || [0, 0, 0, 0])}), 0`);
+      }
+      await tickV();
+    }
+  }
+  const fromSteps = !loud.e && heardSteps.e > 0;
+  if (fromSteps) loud = { e: heardSteps.e, got: heardSteps.got };
+
   // the sound: the core's, then each path's
-  if (!loud.e) result("sound", false, "the core's samples were all zero in every try");
+  if (!loud.e) result("sound", false, "the core's samples were all zero in every try" + (steps.length ? " and in the steps" : ""));
   else {
     const heard = [];
     for (const path of ["worklet", "buffers", "script"]) {
@@ -312,35 +350,12 @@ try {
       if (Q !== P) await Q.S("Page.close").catch(() => {});
     }
     const all = heard.every(h => /^\w+ [\d.]+$/.test(h));
-    result("sound", all, `the core's, played through each path, peak: ${heard.join(", ")}`);
+    result("sound", all, `the core's${fromSteps ? ", in the steps," : ""} played through each path, peak: ${heard.join(", ")}`);
   }
 
-  // the save, on a site of its own (an empty storage)
-  const site = await serve();
-  servers.push(site.server);
-  const V = await open(site.url + "?hold");
+  // the save, on the site of the steps
   if (!V.ok) result("save", false, "the page did not start on a second site");
   else {
-    const last = steps.reduce((m, s) => Math.max(m, s.tick), 0);
-    const at = await V.ev("flop.at(0, 0).concat(flop.at(1, 1))");
-    const px = (x, y) => [at[0] + (x * (at[2] - at[0])), at[1] + (y * (at[3] - at[1]))];
-    for (let t = 0; t <= last + 60; t++) {
-      for (const st of steps.filter(s => s.tick === t)) {
-        if (st.key) {
-          if (st.down !== false) await key(V.S, st.key, true);
-          if (st.down === undefined) { await V.ev("__c.run(1), 0"); await key(V.S, st.key, false); }
-          else if (st.down === false) await key(V.S, st.key, false);
-        } else if (st.click) {
-          const [x, y] = px(...st.click);
-          await mouse(V.S, "mouseMoved", x, y); await mouse(V.S, "mousePressed", x, y, 1);
-          await V.ev("__c.run(1), 0"); await mouse(V.S, "mouseReleased", x, y);
-        } else if (st.touch) {
-          await V.S("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
-          await touch(V.S, st.touch.length ? "touchStart" : "touchEnd", st.touch.map(p => px(...p)));
-        } else if (st.pad) await V.ev(`__pad(${st.pad[0]}, ${JSON.stringify(st.pad[1] || [0, 0, 0, 0])}), 0`);
-      }
-      await V.ev("__c.run(1), 0");
-    }
     const before = await V.ev("localStorage.getItem(flop.save) || ''");
     const again = await V.go(site.url + "?hold");
     const after = await V.ev("localStorage.getItem(flop.save) || ''").catch(() => "");
