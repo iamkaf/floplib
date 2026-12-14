@@ -75,6 +75,8 @@ static struct dv corner(const struct view *v, int32_t x, int32_t y, int32_t z, i
 
 /* the frame, w by h, kept as jobs */
 static int windowed;                   /* draw() only in a window: check_window */
+static int tilted;                     /* draw() tilt-shifted (frame.h's fr_tilt) */
+static const struct fr_tilt tilt_look = { 26000, 46000, 9000, 1200, 300 };
 #define WX0 150
 #define WY0 12
 #define WX1 490
@@ -89,6 +91,8 @@ static void draw(int w, int h)
     fr_size(w, h);
     if (windowed)
         fr_window(WX0, WY0, WX1, WY1);
+    if (tilted)
+        fr_tilt(&tilt_look);
     vw_set(&vw, 0, 0, 0, 0, 0x0200);
     fr_clear();
     dr_begin();
@@ -366,6 +370,136 @@ static void check_near(void)
     }
 }
 
+/* The tilt-shift (frame.h's fr_tilt), on a picture of three colours of
+   its own: a left and a right half, and a strip across the top. Each row
+   of the sharp band is the picture as drawn, its colours pushed from
+   their lightness as the header says; each row of the whole blur is, far
+   from where the colours meet, each colour as it is, its sum along the
+   row the picture's (to a rounding a pixel), and where they meet, a step
+   spread over as many pixels as the radius says, without going back; the
+   spread grows away from the band and never shrinks; and a frame drawn in
+   a window is not tilted. */
+static const uint32_t tilt_pal[3] = { 0xc03020, 0x2040c0, 0x30a050 };
+static void three(int w, int h, const struct fr_tilt *t, uint32_t *px)
+{
+    fr_size(w, h);
+    if (t)
+        fr_tilt(t);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            fr_g[y * w + x] = FR_WORD(y < h / 8 ? 2 : x < w / 2 ? 0 : 1, 0, 0, 0);
+    fr_finish(0);
+    bands(px, h, 3);
+}
+
+static uint32_t sat_of(uint32_t c, int s)   /* the header's words, as sums */
+{
+    int r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255, l = (77 * r + 150 * g + 29 * b) >> 8, v[3] = { r, g, b };
+    for (int k = 0; k < 3; k++) {
+        int x = (l * 256 + (v[k] - l) * s) >> 8;
+        v[k] = l * 256 + (v[k] - l) * s < 0 ? 0 : x > 255 ? 255 : x;
+    }
+    return (uint32_t)(v[0] << 16 | v[1] << 8 | v[2]);
+}
+
+static int spread(const uint32_t *row, int n, int step, uint32_t a, uint32_t b, int *back)
+{
+    int k = 0, last = -1;
+    for (int i = 0; i < n; i++) {      /* pixels neither a nor b; and a step back towards a */
+        uint32_t c = row[i * step];
+        int d = (int)(c >> 16 & 255) - (int)(a >> 16 & 255);
+        k += c != a && c != b;
+        if (last >= 0 && abs(d) + 1 < abs(last))
+            *back = 1;
+        last = d;
+    }
+    return k;
+}
+
+static void check_tilt(void)
+{
+    static const int sizes[][2] = { { 640, 360 }, { 1001, 707 } };
+    struct look lk = pl.look;
+    lk.flat = 0;
+    for (int k = 0; k < 3; k++)
+        lk.pal[k] = tilt_pal[k], lk.ramp[k].n = 1, lk.ramp[k].e[0] = (uint8_t)k;
+    fr_look(&lk);
+    for (unsigned i = 0; i < sizeof sizes / sizeof *sizes; i++) {
+        int w = sizes[i][0], h = sizes[i][1], sharp = 0, whole = 0, grew = 0;
+        for (int s = 256; s <= 300; s += 44) {
+            struct fr_tilt t = { 29000, 40000, 6000, 1200, s };   /* the whole blur from row h * 23 / 65536 up */
+            int top = (int)((int64_t)t.top * h >> 16), bottom = (int)((int64_t)t.bottom * h >> 16);
+            int fall = (int)((int64_t)t.fall * h >> 16), r = (int)(((int64_t)t.blur * h >> 9) + 255) >> 8;
+            int lo = 2 * (t.blur * h >> 16), hi = 4 * r + 6, prev = 0, back = 0;
+            three(w, h, 0, want);
+            three(w, h, &t, got);
+            for (int y = 0; y < h; y++) {
+                const uint32_t *p = want + y * w, *q = got + y * w;
+                if (y > top && y < bottom - 1) {   /* where the smoothing left a colour as it is */
+                    for (int x = 0; x < w; x++)
+                        if ((p[x] == tilt_pal[0] || p[x] == tilt_pal[1]) && q[x] != sat_of(p[x], s)) {
+                            fail("a row of the tilt's sharp band not as drawn", w, h);
+                            goto next;
+                        }
+                    sharp++;
+                }
+                if (y >= h / 8 + hi && y < h - 1) {   /* the halves' step: the spread, which grows down */
+                    int n = spread(q, w, 1, sat_of(tilt_pal[0], s), sat_of(tilt_pal[1], s), &back);
+                    if (y > bottom && n < prev)
+                        fail("the tilt's blur shrinks away from the band", w, h), back = 0;
+                    if (y > bottom)
+                        prev = n, grew += n > 0;
+                    if (y > bottom + fall + 2) {
+                        long sp[3] = { 0 }, sq[3] = { 0 };
+                        for (int x = 0; x < w; x++)
+                            for (int c = 0; c < 3; c++)
+                                sp[c] += sat_of(p[x], s) >> (16 - 8 * c) & 255, sq[c] += q[x] >> (16 - 8 * c) & 255;
+                        if (n < lo || n > hi)
+                            printf("FAIL the tilt's whole blur spreads a step over %d pixels, not %d .. %d, at %d x %d\n",
+                                   n, lo, hi, w, h), fails++;
+                        for (int c = 0; c < 3; c++)
+                            if (labs(sp[c] - sq[c]) > w)
+                                fail("a blurred row's sum not the picture's", w, h);
+                        for (int x = 0; x < w; x++)
+                            if (abs(x - w / 2) > hi && q[x] != sat_of(p[x], s)) {
+                                fail("a colour blurred with itself not itself", w, h);
+                                break;
+                            }
+                        whole++;
+                    }
+                }
+            }
+            for (int x = 0; x < w; x += 7) {   /* the strip's step, down a column, in the whole blur above */
+                int n = spread(got + x, h / 8 + hi, w, sat_of(tilt_pal[2], s), sat_of(x < w / 2 ? tilt_pal[0] : tilt_pal[1], s), &back);
+                if ((x < w / 2 - hi || x > w / 2 + hi) && (n < lo || n > hi))
+                    printf("FAIL the tilt's whole blur spreads a step down over %d pixels, not %d .. %d, at %d x %d\n",
+                           n, lo, hi, w, h), fails++;
+            }
+            if (back)
+                fail("the tilt's blur goes back across a step", w, h);
+        next:;
+        }
+        if (!sharp || !whole || !grew)
+            fail("the tilt's test sees no sharp row, no whole blur or no growing blur", w, h);
+        printf("tilt-shift at %d x %d: %d sharp rows, %d wholly blurred held\n", w, h, sharp, whole);
+    }
+    fr_look(&pl.look);
+    /* not in a window */
+    {
+        static uint32_t a[640 * 360], b[640 * 360];
+        draw(640, 360), bands(a, 360, 1);
+        windowed = 1, draw(640, 360), bands(a, 360, 3);
+        draw(640, 360), bands(b, 360, 1);
+        tilted = 1, draw(640, 360), tilted = 0, windowed = 0;
+        bands(b, 360, 3);
+        for (int y = WY0; y < WY1; y++)
+            if (memcmp(a + y * 640 + WX0, b + y * 640 + WX0, (WX1 - WX0) * sizeof *a)) {
+                fail("a frame in a window tilted", 640, 360);
+                break;
+            }
+    }
+}
+
 int main(int argc, char **argv)
 {
     static const int sizes[][2] = { { 640, 360 }, { 1001, 707 }, { 1280, 800 } };
@@ -398,8 +532,9 @@ int main(int argc, char **argv)
     md_mipmap(3);
     dr_img_aniso = 4;
 
-    for (unsigned i = 0; i < sizeof sizes / sizeof *sizes; i++) {
-        int w = sizes[i][0], h = sizes[i][1], n = w * h, unwritten = 0, differ = 0, covered = 0;
+    for (unsigned i = 0; i < 2 * sizeof sizes / sizeof *sizes; i++) {   /* each size, then each tilt-shifted */
+        int w = sizes[i % 3][0], h = sizes[i % 3][1], n = w * h, unwritten = 0, differ = 0, covered = 0;
+        tilted = i >= 3;
         draw(w, h);
         memset(want, 0xff, sizeof want);
         bands(want, h, 1);
@@ -433,14 +568,16 @@ int main(int argc, char **argv)
         for (int k = 0; k < n; k++)
             hs = flop_fnv(hs, want[k], 4);
         pictures = flop_fnv(pictures, hs, 4);
-        printf("%d x %d: %08x, %d of %d pixels drawn\n", w, h, hs, covered, n);
+        printf("%d x %d%s: %08x, %d of %d pixels drawn\n", w, h, tilted ? " tilt-shifted" : "", hs, covered, n);
     }
+    tilted = 0;
     check_paint(4 * FX_M, 256);
     check_paint(8 * FX_M, 512);
     check_window();
     check_overlap();
     check_early();
     check_near();
+    check_tilt();
     if (fr_dropped)
         fail("jobs dropped", 0, 0);
     if (fails)

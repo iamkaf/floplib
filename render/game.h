@@ -76,6 +76,9 @@
      RD_WATER(g, x, y, z): on a city, a pixel of water (a share of 254),
      its word g and where it is: the game's to move and light. Default
      none.
+   - RD_TILT: 1 for the tilt-shift in a sized picture (frame.h's
+     fr_tilt). Default 0: the finish compiled as it was, without its
+     2.5 KB of code and the halved picture's room.
    - RD_INK_FONT: the outline font ink.c draws its words in (ink.h's
      ink_words), a header made by tools/inkfont from the game's own
      TrueType font (a header name, "x.h" or <x.h>). The game ships its
@@ -97,6 +100,9 @@
 #endif
 #ifndef RD_PLAIN
 #define RD_PLAIN 0
+#endif
+#ifndef RD_TILT
+#define RD_TILT 0
 #endif
 #ifndef RD_ROLL
 #define RD_ROLL 0

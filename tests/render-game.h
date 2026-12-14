@@ -11,6 +11,12 @@ extern const struct rd_place *place;
 int32_t wd_height(int32_t x, int32_t z);
 enum { RP_CROWN = RP_RING + 1, RP_UNION, RP_CLOTH, RP_COUNT };
 
+/* the tilt-shift (frame.h's fr_tilt), which tests/bands holds and
+   tests/parts times; tests/bands builds the finish without it too */
+#ifndef RD_TILT
+#define RD_TILT 1
+#endif
+
 #ifdef BENCH_CARDS
 #include "render/shadow.h"
 #define RD_CARDS grove

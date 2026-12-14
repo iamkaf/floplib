@@ -884,6 +884,12 @@ static struct list {
 static struct list *kept = lists, *drawn = lists + 1;   /* the list the tick keeps jobs in; the one the bands draw */
 static uint32_t cleared = ~0u;         /* the jobs kept when fr_clear's was (fr_cleared), or none this frame */
 uint16_t fr_ord[FR_MAX_W * FR_MAX_H];
+#if RD_TILT
+static struct fr_tilt tilt;            /* this frame's tilt-shift (fr_tilt), while tilting */
+static int tilting;
+#else
+#define tilting 0
+#endif
 
 void fr_size(int w, int h)
 {
@@ -899,6 +905,9 @@ void fr_size(int w, int h)
     kept->stage_now = 0;
     cleared = ~0u;
     fr_wx0 = fr_wy0 = 0, fr_wx1 = w, fr_wy1 = h;
+#if RD_TILT
+    tilting = 0;
+#endif
 }
 
 void fr_window(int x0, int y0, int x1, int y1)
@@ -1108,11 +1117,33 @@ uint32_t fr_colour(int ramp, int level)
     return lut[ramp][level];
 }
 
-struct window { int x0, y0, x1, y1; };
+/* The window, and the saturation the finish gives each colour
+   (fr_tilt's): 256 as drawn. */
+struct window { int x0, y0, x1, y1, sat; };
+
+#if RD_TILT
+/* c pushed from its lightness by s / 256 (frame.h's fr_tilt) */
+static uint32_t saturate(uint32_t c, int32_t s)
+{
+    int32_t r = (int32_t)(c >> 16 & 255), g = (int32_t)(c >> 8 & 255), b = (int32_t)(c & 255);
+    int32_t l = (77 * r + 150 * g + 29 * b) >> 8;
+    r = l * 256 + (r - l) * s, g = l * 256 + (g - l) * s, b = l * 256 + (b - l) * s;
+    r = r < 0 ? 0 : r > 0xffff ? 255 : r >> 8;
+    g = g < 0 ? 0 : g > 0xffff ? 255 : g >> 8;
+    b = b < 0 ? 0 : b > 0xffff ? 255 : b >> 8;
+    return (uint32_t)(r << 16 | g << 8 | b);
+}
+#define SATURATED(c) (sat == 256 ? (c) : saturate((c), sat))
+#else
+#define SATURATED(c) (c)
+#endif
 
 static void finish_job(const void *arg, uint32_t *px, int y0, int y1)
 {
     const struct window *wn = arg;
+#if RD_TILT
+    int32_t sat = wn->sat;
+#endif
     (void)px;
     for (int y = y0; y < y1; y++) {
         int row = y * fr_w, imgs = fr_irow[y], in = y >= wn->y0 && y < wn->y1;
@@ -1127,15 +1158,15 @@ static void finish_job(const void *arg, uint32_t *px, int y0, int y1)
             uint32_t v = fr_g[i];
             if (imgs && fr_iz[i]) {
                 if (fr_iz[i] != fr_z[i])
-                    c = word_rgb(v);
+                    c = SATURATED(word_rgb(v));
                 else if (lrgb != ~0u && v == lv && fr_ic[i] == lc)   /* a face's texel, as the pixel before */
                     c = lrgb;
                 else
-                    c = lrgb = image_rgb(v, fr_ic[i]), lv = v, lc = fr_ic[i];
+                    c = lrgb = SATURATED(image_rgb(v, fr_ic[i])), lv = v, lc = fr_ic[i];
                 fr_iz[i] = 0;
                 last = ~v;             /* this colour is not the word's */
             } else if (v != last)
-                c = word_rgb(v), last = v;
+                c = SATURATED(word_rgb(v)), last = v;
             out[i] = c;
             lu[i] = (uint8_t)(((c >> 16 & 255) * 77 + (c >> 8 & 255) * 150 + (c & 255) * 29) >> 8);
         }
@@ -1260,13 +1291,176 @@ static void edges_job(const void *arg, uint32_t *px, int y0, int y1)
     }
 }
 
+#if RD_TILT
+/* ---- the tilt-shift (frame.h's fr_tilt) ----
+
+   The halved picture: each pair of rows' 2 x 2 pixels summed, red, green
+   and blue each at most 4 x 255, three in a 64-bit word 21 bits apart,
+   the last row or column taken twice where the picture's size is odd.
+   A band's box sums go up to 1020 x 41 x 41, under 2 to the 21, so the
+   three are added and taken away as one number. */
+#define HALF_W ((FR_MAX_W + 1) / 2)
+#define LANE 0x1fffffull
+#define LANES(k) ((uint64_t)(k) * (1 | 1ull << 21 | 1ull << 42))
+static uint64_t half[HALF_W * ((FR_MAX_H + 1) / 2)];
+
+struct tilted {
+    struct window wn;
+    int32_t top, bottom, fall;         /* the sharp band and the fall, in 1/256 of a pixel */
+    int32_t most;                      /* the whole radius, in 1/256 of a halved pixel */
+};
+
+/* the blur's radius at a row's place, pos (1/256 of a pixel down the
+   picture), in 1/256 of a halved pixel */
+static int32_t radius_at(const struct tilted *t, int32_t pos)
+{
+    int32_t d = pos < t->top ? t->top - pos : pos > t->bottom ? pos - t->bottom : 0;
+    if (!d)
+        return 0;
+    return d >= t->fall ? t->most : (int32_t)((int64_t)t->most * d / t->fall);
+}
+
+/* Stage 1, after the finish: the band's rows halved. */
+static void half_job(const void *arg, uint32_t *px, int y0, int y1)
+{
+    int w = fr_w, hw = (w + 1) >> 1, last = fr_h - 1;
+    (void)arg, (void)px;
+    for (int y = y0 & ~1; y < y1; y += 2) {   /* a band begins on an even row */
+        const uint32_t *a = out + y * w, *b = out + (y < last ? y + 1 : y) * w;
+        uint64_t *d = half + (y >> 1) * hw;
+        for (int x = 0; x < hw; x++) {
+            int x1 = 2 * x + 1 < w ? 2 * x + 1 : 2 * x;
+            uint32_t p = a[2 * x], q = a[x1], r = b[2 * x], s = b[x1];
+            uint32_t rb = (p & 0xff00ffu) + (q & 0xff00ffu) + (r & 0xff00ffu) + (s & 0xff00ffu);
+            uint32_t g = (p & 0xff00u) + (q & 0xff00u) + (r & 0xff00u) + (s & 0xff00u);
+            d[x] = (uint64_t)(rb >> 16) << 42 | (uint64_t)(g >> 8) << 21 | (rb & 0xffffu);
+        }
+    }
+}
+
+/* Stage 2, a band of the picture: its rows smoothed where they are sharp
+   or growing blurred (edges_job), and blurred where they blur. The halved
+   rows it needs (one past each end, for the spreading back) are blurred
+   each by its own radius r, a box of 2r + 1 halved rows (as many as lie
+   in the picture) by 2r + 1 columns (the side's taken again past it): a
+   running sum down the rows' columns, the rows let in and out as the box
+   moves, then a running sum along. Each blurred halved pixel then lies
+   at the middle of its 2 x 2, and a pixel takes the four nearest, 9, 3, 3
+   and 1 sixteenths. */
+#define TILT_ROWS (FR_BAND / 2 + 2)
+static void tilt_job(const void *arg, uint32_t *px, int y0, int y1)
+{
+    const struct tilted *t = arg;
+    int w = fr_w, h = fr_h, hw = (w + 1) >> 1, hh = (h + 1) >> 1;
+    int32_t mix[FR_BAND];
+    int any = 0;
+    for (int y = y0; y < y1; y++) {
+        int32_t m = radius_at(t, y * 256 + 128);
+        mix[y - y0] = m > 256 ? 256 : m;   /* the first halved pixel's radius mixed in */
+        any |= m;
+    }
+    if (!any) {
+        edges_job(&t->wn, px, y0, y1);
+        return;
+    }
+    uint64_t blur[TILT_ROWS][HALF_W], col[HALF_W], row[HALF_W];
+    int h0 = (y0 >> 1) - 1, h1 = ((y1 - 1) >> 1) + 2, a = 0, b = 0;
+    h0 = h0 < 0 ? 0 : h0, h1 = h1 > hh ? hh : h1;
+    __builtin_memset(col, 0, (uint32_t)hw * sizeof *col);
+    for (int hy = h0; hy < h1; hy++) {
+        int r = (radius_at(t, hy * 512 + 256) + 255) >> 8;
+        int na = hy - r < 0 ? 0 : hy - r, nb = hy + r + 1 > hh ? hh : hy + r + 1;
+        if (hy == h0)
+            a = b = na;
+        /* out before in, so no sum is ever more than the box's */
+        for (; a < na; a++)
+            for (int x = 0; x < hw; x++) col[x] -= half[a * hw + x];
+        for (; b > nb; b--)
+            for (int x = 0; x < hw; x++) col[x] -= half[(b - 1) * hw + x];
+        for (; a > na; a--)
+            for (int x = 0; x < hw; x++) col[x] += half[(a - 1) * hw + x];
+        for (; b < nb; b++)
+            for (int x = 0; x < hw; x++) col[x] += half[b * hw + x];
+        /* along: the sum of col[x - r .. x + r], each end held to the side;
+           each of the three divided by n, rounded, by a product */
+        uint64_t n = (uint64_t)4 * (uint64_t)(b - a) * (uint64_t)(2 * r + 1), inv = ((uint64_t)1 << 40) / n + 1;
+        uint64_t s = LANES(n / 2), *d = blur[hy - h0];
+        for (int k = -r; k <= r; k++)
+            s += col[k < 0 ? 0 : k >= hw ? hw - 1 : k];
+        for (int x = 0; x < hw; x++) {
+            d[x] = ((s >> 42) * inv >> 40) << 42 | ((s >> 21 & LANE) * inv >> 40) << 21 | ((s & LANE) * inv >> 40);
+            int o = x - r, i = x + r + 1;
+            s -= col[o < 0 ? 0 : o];
+            s += col[i >= hw ? hw - 1 : i];
+        }
+    }
+    for (int y = y0; y < y1; y++) {
+        int32_t m = mix[y - y0];
+        uint32_t *p = px + y * w;
+        if (m < 256)
+            edges_job(&t->wn, px, y, y + 1);
+        if (!m)
+            continue;
+        /* the halved row it lies nearer, 3/4, and the other, 1/4 */
+        int k = y >> 1, o = y & 1 ? k + 1 : k - 1;
+        o = o < 0 ? 0 : o >= hh ? hh - 1 : o;
+        const uint64_t *near = blur[k - h0], *far = blur[o - h0];
+        for (int x = 0; x < hw; x++)
+            row[x] = 3 * near[x] + far[x];
+        /* then along: pixel 2j takes 3/4 of halved pixel j and 1/4 of
+           j - 1, pixel 2j + 1 3/4 of j and 1/4 of j + 1 */
+        uint64_t left = row[0], mid = row[0];
+        for (int j = 0; j < hw; j++) {
+            uint64_t right = row[j + 1 < hw ? j + 1 : j], v = 3 * mid + left + LANES(8), u = 3 * mid + right + LANES(8);
+            uint32_t c = (uint32_t)(v >> 46) << 16 | (uint32_t)(v >> 25 & 255) << 8 | (uint32_t)(v >> 4 & 255);
+            uint32_t e = (uint32_t)(u >> 46) << 16 | (uint32_t)(u >> 25 & 255) << 8 | (uint32_t)(u >> 4 & 255);
+            if (m < 256)
+                c = mixc(p[2 * j], c, (uint32_t)m), e = 2 * j + 1 < w ? mixc(p[2 * j + 1], e, (uint32_t)m) : e;
+            p[2 * j] = c;
+            if (2 * j + 1 < w)
+                p[2 * j + 1] = e;
+            left = mid, mid = right;
+        }
+    }
+}
+
+void fr_tilt(const struct fr_tilt *t)
+{
+    tilting = t != 0;
+    if (t)
+        tilt = *t;
+}
+#endif
+
 void fr_finish(uint32_t *pixels)
 {
-    struct window wn = { fr_wx0, fr_wy0, fr_wx1, fr_wy1 }, *a;
-    (void)pixels;
+    struct window wn = { fr_wx0, fr_wy0, fr_wx1, fr_wy1, 256 }, *a;
+    int tilted = tilting && !wn.x0 && !wn.y0 && wn.x1 == fr_w && wn.y1 == fr_h;
+    (void)pixels, (void)tilted;
+#if RD_TILT
+    if (tilted)
+        wn.sat = tilt.sat < 0 ? 0 : tilt.sat;
+#endif
     if ((a = fr_defer(finish_job, 0, fr_h, sizeof wn)))   /* every row: images let go outside the window */
         *a = wn;
+#if RD_TILT
+    if (tilted)
+        fr_defer(half_job, 0, fr_h, 0);
+#endif
     fr_stage();
+#if RD_TILT
+    if (tilted) {
+        struct tilted *t = fr_defer(tilt_job, 0, fr_h, sizeof *t);
+        int64_t h = fr_h, most = (int64_t)tilt.blur * h >> 9;
+        if (t) {
+            t->wn = wn;
+            t->top = (int32_t)(tilt.top * h >> 8), t->bottom = (int32_t)(tilt.bottom * h >> 8);
+            t->fall = (int32_t)(tilt.fall * h >> 8);
+            t->most = (int32_t)(most < 0 ? 0 : most > 20 * 256 ? 20 * 256 : most);
+        }
+        return;
+    }
+#endif
     if ((a = fr_defer(edges_job, wn.y0, wn.y1, sizeof wn)))
         *a = wn;
 }

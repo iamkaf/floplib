@@ -8,7 +8,8 @@
 # rings a pitch with are made by tests/segments.py. Run from the
 # repository's root; into build/parts/.
 #   tests/parts --time W H [FRAMES]   times a frame of 22 figures and 200
-#   placements, with sets and without, sized, by cc at a core's -Os.
+#   placements, with sets and without and tilt-shifted, sized, by cc at a
+#   core's -Os.
 set -eu
 out=build/parts
 tests/kit "$out"

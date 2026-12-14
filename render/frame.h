@@ -280,6 +280,39 @@ static inline __attribute__((always_inline)) void fr_blend_fast(int i, uint32_t 
 }
 uint32_t fr_colour(int ramp, int level);
 extern uint32_t fr_dropped;            /* jobs a frame had no room for, since the start: a harness's */
+/* The tilt-shift: a miniature's look, as a lens tilted on a model is. A
+   band of rows across the picture stays sharp; above it and below it
+   the picture blurs, more the farther from the band, to the whole blur
+   a fall beyond it; and every pixel's colour is pushed from its
+   lightness by sat (256 as drawn, more brighter colours, 0 grey). Each
+   measure is in 1/65536 of the picture's height, from its top, so a look
+   holds at every size: top and bottom bound the sharp band, fall is how
+   far past them the blur grows (0: all at once) and blur is the whole
+   blur's radius (819, 9 pixels of 720), at most 40 pixels. The rules:
+   - A game that tilts defines RD_TILT 1 in its render-game.h (game.h).
+   - fr_tilt, after fr_size and before fr_finish, sets this frame's
+     (fr_size turns it off each frame, as it does the window); 0 turns it
+     off. The game moves the band with what it follows.
+   - It is done in fr_finish's stages, a band at a time like the rest:
+     stage 1 finishes the picture, each colour saturated as it is worked
+     out (once for a run of one word), and halves it, each pair of rows
+     into one of 2 x 2 pixels' sums; stage 2 blurs the halved rows a band
+     of the picture needs, a box as wide as the radius at each row both
+     ways, and spreads them back over it, in place of the smoothing where
+     the blur is whole, mixed into the smoothed picture where it is
+     growing. The HUD (ink.h) lies over it all, untouched. In
+     tests/parts' scene it adds about 2 ms of one thread to a frame at
+     1280 x 720 and 4 at 1920 x 1080, shared over the threads as the
+     bands are (tests/parts --time).
+   - A frame drawn in a window (fr_window) is not tilted: what lies
+     outside the window is an earlier frame's. */
+struct fr_tilt {
+    int32_t top, bottom;               /* the sharp band, rows top .. bottom, 0 .. 65536 */
+    int32_t fall;                      /* how far past it the blur grows to the whole */
+    int32_t blur;                      /* the whole blur's radius */
+    int32_t sat;                       /* saturation: 256 as drawn, 294 a seventh more */
+};
+void fr_tilt(const struct fr_tilt *t);
 #endif
 
 #endif

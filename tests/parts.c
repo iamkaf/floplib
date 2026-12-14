@@ -641,8 +641,9 @@ static void baked(void)
 
 /* a frame of 22 posed figures (the car, posed) and 200 placements (the
    body, the wheel and the stands), each figure in its side's set and every
-   placement in the venue's, or none; CPU ms, the median of frames */
-static double timed(int sets, int frames)
+   placement in the venue's, or none; tilt-shifted (frame.h's fr_tilt) or
+   not; CPU ms, the median of frames */
+static double timed(int sets, int tilt, int frames)
 {
     static double ms[1001];
     struct view vw;
@@ -651,6 +652,13 @@ static double timed(int sets, int frames)
         clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t0);
         vw_set(&vw, 0, 18 * FX_M, -40 * FX_M, 0, -0x0a00);
         begin();
+#if RD_BANDS
+        static const struct fr_tilt look = { 29500, 52500, 13000, 819, 294 };   /* 45 .. 80% sharp, 9 pixels of 720 */
+        if (tilt)
+            fr_tilt(&look);
+#else
+        (void)tilt;
+#endif
         for (int i = 0; i < 200; i++) {
             int32_t b[3][3];
             int k = i % 8 < 4 ? slice : i % 8 < 6 ? body : md_find("wheel");
@@ -694,7 +702,7 @@ static int time_it(int frames)
                                 venue[] = { { "Seat A", MD_WHOLE, 0x20a040 }, { "Seat B", MD_WHOLE, 0xf0f0f0 },
                                             { "kit paint", MD_WHOLE, 0xc0c0c0 } };
     struct timespec t0, t1;
-    double none, with, make;
+    double none, with, tilted, make;
     static struct flm_trs pose[256];
 
     reload();
@@ -708,15 +716,28 @@ static int time_it(int frames)
     }
     clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t1);
     make = ((t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6) / 100;
-    timed(0, 3), timed(1, 3);          /* warm */
-    none = timed(0, frames);
-    with = timed(1, frames);
+    timed(0, 0, 3), timed(1, 0, 3), timed(0, 1, 3);   /* warm */
+    none = timed(0, 0, frames);
+    with = timed(1, 0, frames);
+    {                                  /* the tilt-shift's cost: a frame with it and one without, in turn, so a
+                                          busy machine slows both alike; the median of the differences */
+        static double d[1001];
+        for (int f = 0; f < frames; f++)
+            d[f] = timed(0, 1, 1) - timed(0, 0, 1);
+        for (int i = 0; i < frames; i++)
+            for (int j = i + 1; j < frames; j++)
+                if (d[j] < d[i]) {
+                    double t = d[i];
+                    d[i] = d[j], d[j] = t;
+                }
+        tilted = d[frames / 2];
+    }
     {
         int tris = 22 * md[car].nt;
         for (int i = 0; i < 200; i++)
             tris += md[i % 8 < 4 ? slice : i % 8 < 6 ? body : md_find("wheel")].nt;
-        printf("%d x %d: %d triangles a frame; %.3f ms without sets, %.3f with (%+.3f); three sets made in %.3f ms\n",
-               W, H, tris, none, with, with - none, make);
+        printf("%d x %d: %d triangles a frame; %.3f ms without sets, %.3f with (%+.3f); three sets made in %.3f ms; "
+               "tilt-shifted %+.3f\n", W, H, tris, none, with, with - none, make, tilted);
     }
     return 0;
 }

@@ -2,7 +2,8 @@
 # tests/bands: a sized picture drawn a band at a time (render/frame.h's
 # bands), by tests/bands.c, built by gcc and by clang, each run, and their
 # hashes of the pictures held alike. The renderer's files a sized game
-# takes are also built freestanding, as a core builds them, each way. Run
+# takes are also built freestanding, as a core builds them, each way, the
+# finish with the tilt-shift (render/game.h's RD_TILT) and without. Run
 # from the repository's root; into build/bands/.
 set -eu
 out=build/bands
@@ -14,6 +15,8 @@ for cc in gcc clang; do
         $cc -std=c11 -Os -ffreestanding -fno-builtin -Wall -Wextra -Werror $sized "$ground" -I tests -I . \
             -c "$f" -o "$out/$(basename "$f" .c)-$cc.o"
     done
+    $cc -std=c11 -Os -ffreestanding -fno-builtin -Wall -Wextra -Werror -DRD_TILT=0 $sized "$ground" -I tests -I . \
+        -c render/frame.c -o "$out/frame-untilted-$cc.o"
     $cc -O2 -pthread -Wall -Wextra -Werror $sized "$ground" -I tests -I . -o "$out/bands-$cc" tests/bands.c \
         render/cast.c render/decal.c render/particle.c render/draw.c render/frame.c render/view.c render/tex.c render/sky.c render/ink.c \
         render/text.c base/fix.c model/flm.c -lm
