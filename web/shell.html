@@ -86,9 +86,10 @@ function readSave() {
 }
 let saved = readSave();
 function writeSlot(k) {
-  const file = new Uint8Array(2 * SLOT);
+  const file = new Uint8Array(2 * SLOT), slot = new Uint8Array(mem.buffer, X.web_slot(), SLOT);
   if (saved) file.set(saved.subarray(0, 2 * SLOT));
-  file.set(new Uint8Array(mem.buffer, X.web_slot(), SLOT), (k - 1) * SLOT);
+  else file.set(slot, 0), file.set(slot, SLOT);   /* made new: both slots of it, as the other shells make it */
+  file.set(slot, (k - 1) * SLOT);
   try {
     let s = ""; for (let i = 0; i < file.length; i += 8192) s += String.fromCharCode.apply(null, file.subarray(i, i + 8192));
     localStorage.setItem(saveKey, btoa(s));
@@ -96,22 +97,38 @@ function writeSlot(k) {
     X.flop_saved(0);
   } catch (e) { X.flop_saved(-1); }
 }
-function poll(quitting) { const k = X.flop_save(X.web_slot(), quitting); if (k > 0) writeSlot(k); }
+function poll(quitting) {
+  let k = X.flop_save(X.web_slot(), quitting);
+  if (k < 0 && quitting) {                       /* the last checkpoint did not fit: keep the one before */
+    X.flop_saved(-1);
+    k = X.flop_save(X.web_slot(), 0);
+  }
+  if (k > 0) writeSlot(k);
+}
 
 /* ---- the picture's place on the page ---- */
+/* within the screen's safe area (a phone's notch and corners), read from
+   CSS's env() through an element of no size */
 let picW = W, picH = H, scale = 1, left = 0, topPx = 0, cssW = W, cssH = H;
+const safe = document.createElement("div");
+safe.style.cssText = "position:absolute;visibility:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)";
+document.body.appendChild(safe);
 function layout() {
-  const vw = window.innerWidth, vh = window.innerHeight, dpr = window.devicePixelRatio || 1;
-  if (SIZED) {
-    picW = Math.max(16, Math.min(MAXW, Math.floor(vw))), picH = Math.max(16, Math.min(MAXH, Math.floor(vh)));
-    cssW = vw, cssH = vh;
+  const cs = getComputedStyle(safe), inset = k => parseFloat(cs["padding" + k]) || 0;
+  const sl = inset("Left"), st = inset("Top");
+  const vw = window.innerWidth - sl - inset("Right"), vh = window.innerHeight - st - inset("Bottom"), dpr = window.devicePixelRatio || 1;
+  if (SIZED) {                                   /* the window's shape, within the most, scaled up to fill it */
+    const k = Math.min(1, MAXW / vw, MAXH / vh);
+    picW = Math.max(16, Math.floor(vw * k)), picH = Math.max(16, Math.floor(vh * k));
+    const s = Math.min(vw / picW, vh / picH);
+    cssW = picW * s, cssH = picH * s;
   } else {
     const s = Math.floor(Math.min(vw * dpr / W, vh * dpr / H));
     const k = s >= 1 ? s / dpr : Math.min(vw / W, vh / H);
     cssW = W * k, cssH = H * k;
   }
   scale = cssW / picW;
-  left = Math.round((vw - cssW) / 2), topPx = Math.round((vh - cssH) / 2);
+  left = Math.round(sl + (vw - cssW) / 2), topPx = Math.round(st + (vh - cssH) / 2);
   if (canvas.width !== picW || canvas.height !== picH) canvas.width = picW, canvas.height = picH;
   Object.assign(canvas.style, { left: left + "px", top: topPx + "px", width: cssW + "px", height: cssH + "px" });
   shape = -1;
@@ -134,9 +151,10 @@ const worklet = `registerProcessor("flop", class extends AudioWorkletProcessor {
       let b = this.q[0];
       if (!b) { l[i] = r[i] = 0; continue; }
       const n = b.length / ch, j = Math.floor(this.at), f = this.at - j;
-      const k = j + 1 < n ? j + 1 : j, nb = j + 1 < n ? b : (this.q[1] || b), kk = j + 1 < n ? k : 0;
-      l[i] = b[j * ch] + (nb[kk * ch] - b[j * ch]) * f;
-      r[i] = ch > 1 ? b[j * ch + 1] + (nb[kk * ch + 1] - b[j * ch + 1]) * f : l[i];
+      const nb = j + 1 < n ? b : this.q[1], kk = j + 1 < n ? j + 1 : 0;   /* the next frame; none queued: hold this one */
+      const l0 = b[j * ch], r0 = ch > 1 ? b[j * ch + 1] : l0;
+      l[i] = nb ? l0 + (nb[kk * ch] - l0) * f : l0;
+      r[i] = nb ? r0 + ((ch > 1 ? nb[kk * ch + 1] : nb[kk * ch]) - r0) * f : r0;
       this.at += this.step;
       if (this.at >= n) { this.at -= n; this.q.shift(); }
     }
@@ -198,7 +216,11 @@ addEventListener("keydown", e => {
   if (k !== undefined && !(e.ctrlKey && (e.code === "KeyR" || e.code === "KeyW")) && e.code !== "F5" && e.code !== "F11" && e.code !== "F12") e.preventDefault();
 });
 addEventListener("keyup", e => { const k = HID[e.code]; if (k !== undefined) down[k >> 3] &= ~(1 << (k & 7)); });
-addEventListener("blur", () => down.fill(0));
+/* The page in front or not: away from it, the game waits, silent, with no
+   key held and the mouse let go (floplib.h's flop_want). */
+let away = false;
+addEventListener("blur", () => { away = true; down.fill(0); buttons = 0; release(); still(); if (audio) audio.suspend(); });
+addEventListener("focus", () => { away = false; last = performance.now(); acc = 0; if (audio && !document.hidden) audio.resume(); });
 
 /* ---- the mouse ---- */
 let buttons = 0, clicked = 0, mx = -1, my = -1, dx = 0, dy = 0, wheel = 0, want = 0, locked = false, shape = -1;
@@ -209,7 +231,10 @@ addEventListener("pointerdown", e => {
   if (e.pointerType !== "mouse") return;
   startSound();
   canvas.focus();
-  if (want & 4 && !locked) { canvas.requestPointerLock(); return; }   /* the click that captures is the shell's */
+  if (want & 4 && !locked && canvas.requestPointerLock) {   /* the click that captures is the shell's */
+    try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (err) {}
+    return;
+  }
   buttons = mouseBits(e.buttons); clicked |= BIT[e.button] || 0;
   mx = e.clientX, my = e.clientY;
 });
@@ -223,6 +248,7 @@ addEventListener("pointermove", e => {
 document.addEventListener("pointerleave", () => { mx = my = -1; });
 document.documentElement.addEventListener("mouseleave", () => { mx = my = -1; });
 document.addEventListener("pointerlockchange", () => { locked = document.pointerLockElement === canvas; buttons = 0; });
+function release() { if (locked && document.exitPointerLock) document.exitPointerLock(); }
 addEventListener("wheel", e => { wheel += e.deltaY < 0 ? 1 : e.deltaY > 0 ? -1 : 0; e.preventDefault(); }, { passive: false });
 
 /* the core's pointer, as the page's cursor */
@@ -242,7 +268,7 @@ function cursor() {
 }
 
 /* ---- the touch screen ---- */
-const fingers = new Map();                       /* id: [x, y, down] in page pixels */
+const fingers = new Map();                       /* by pointerId: { id, x, y (page pixels), down } */
 let nextId = 1;
 function finger(e, isDown) {
   if (e.pointerType === "mouse") return;
@@ -250,7 +276,7 @@ function finger(e, isDown) {
   startSound();
   let f = fingers.get(e.pointerId);
   if (!f && !isDown) return;
-  if (!f) { f = { id: nextId, x: 0, y: 0, down: 1, sent: false }; nextId = nextId % 65535 + 1; fingers.set(e.pointerId, f); }
+  if (!f) { f = { id: nextId, x: 0, y: 0, down: 1 }; nextId = nextId % 65535 + 1; fingers.set(e.pointerId, f); }
   f.x = e.clientX, f.y = e.clientY;
   if (e.type === "pointerup" || e.type === "pointercancel") f.down = 0;
 }
@@ -259,15 +285,17 @@ for (const t of ["pointerdown", "pointermove", "pointerup", "pointercancel"])
 addEventListener("touchend", () => startSound());
 
 /* ---- the pads ---- */
-const padWas = new Uint16Array(4), rumbling = [0, 0, 0, 0];
+const rumbling = [0, 0, 0, 0];
 function axis(v) { return Math.max(-32768, Math.min(32767, Math.round(v * 32767))); }
+/* the pads a page may read: none where the browser refuses */
+function gamepads() { try { return navigator.getGamepads ? navigator.getGamepads() : []; } catch (e) { return []; } }
 function pads(dv) {
   let bits = 0;
-  const list = navigator.getGamepads ? navigator.getGamepads() : [];
+  const list = gamepads();
   for (let n = 0; n < 4; n++) {
     const p = list[n], o = INPUT + 68 + 40 * n;
     for (let i = 0; i < 40; i++) dv.setUint8(o + i, 0);
-    if (!p || !p.connected) continue;
+    if (!p || !p.connected || p.mapping !== "standard") continue;   /* another's buttons mean nothing known */
     bits |= 1 << n;
     const b = i => p.buttons[i] && p.buttons[i].pressed ? 1 : 0, v = i => p.buttons[i] ? p.buttons[i].value : 0;
     let w = b(0) << 12 | b(1) << 13 | b(2) << 14 | b(3) << 15 | b(4) << 8 | b(5) << 9 | b(8) << 5 | b(9) << 4 |
@@ -282,7 +310,7 @@ function pads(dv) {
   return bits;
 }
 function feel(bits) {
-  const list = navigator.getGamepads ? navigator.getGamepads() : [];
+  const list = gamepads();
   for (let n = 0; n < 4; n++) {
     const p = list[n];
     if (!(bits >> n & 1) || !p || !p.vibrationActuator) continue;
@@ -294,7 +322,7 @@ function feel(bits) {
   }
 }
 function still() {
-  const list = navigator.getGamepads ? navigator.getGamepads() : [];
+  const list = gamepads();
   for (let n = 0; n < 4; n++) if (rumbling[n] && list[n] && list[n].vibrationActuator && list[n].vibrationActuator.reset) list[n].vibrationActuator.reset().catch(() => {});
   rumbling.fill(0);
 }
@@ -305,7 +333,8 @@ function input() {
   const dv = new DataView(mem.buffer);
   for (let i = 0; i < 32; i++) dv.setUint8(INPUT + i, down[i] | pressed[i]);
   pressed.fill(0);
-  let m = buttons | clicked, x = -1, y = -1;
+  /* the mouse's buttons are the core's only while it has the mouse: captured, or with its pointer */
+  let m = (locked || (want & 2 && !(want & 4))) ? buttons | clicked : 0, x = -1, y = -1;
   clicked = 0;
   /* the fingers: to flop_touch, or the first as the mouse */
   const list = [...fingers.values()];
@@ -318,17 +347,16 @@ function input() {
       dv.setInt32(o + 4, picX(f.x), true); dv.setInt32(o + 8, picY(f.y), true);
     }
     X.flop_touch(TOUCH);
-  } else if (list.length) {
-    const f = list[0];
-    mx = f.x, my = f.y;
-    m |= 1;
   }
-  for (const [k, f] of fingers) if (!f.down) fingers.delete(k);
-  if (want & 2 && !locked && mx >= 0) {
+  if (!hasTouch && list.length) {                /* the first finger as the mouse: where it is, the left button held */
+    const f = list[0];
+    m = 1 | 8;
+    x = Math.max(0, Math.min(picW - 1, picX(f.x))), y = Math.max(0, Math.min(picH - 1, picY(f.y)));
+  } else if (want & 2 && !locked && mx >= 0) {
     m |= 8 | (canvas.style.cursor.startsWith("url") ? 16 : 0);
     x = Math.max(0, Math.min(picW - 1, picX(mx))), y = Math.max(0, Math.min(picH - 1, picY(my)));
   }
-  if (!(want & 6) && !list.length) m &= 8 | 16;  /* the buttons are the core's only while it has the mouse */
+  for (const [k, f] of fingers) if (!f.down) fingers.delete(k);
   dv.setUint8(INPUT + 32, m);
   dv.setInt8(INPUT + 33, Math.max(-128, Math.min(127, wheel))); wheel = 0;
   const bits = pads(dv);
@@ -353,12 +381,14 @@ function tick() {
   sound();
   poll(0);
   want = X.flop_want();
+  if (!(want & 4)) release();
   feel(bits);
   if (quit) end();
 }
 function end() {
   poll(1);
   still();
+  release();
   ended = true;
   if (node) node.port.postMessage(0);
   endedEl.style.display = "flex";
@@ -384,7 +414,7 @@ let last = performance.now(), acc = 0, frames = 0, fps = 0, second = last;
 const step = 1000 / HZ;
 function frame(now) {
   requestAnimationFrame(frame);
-  if (ended || document.hidden) return;
+  if (ended || document.hidden || away) return;
   acc += Math.min(now - last, 250);
   last = now;
   let n = 0;
