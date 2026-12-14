@@ -12,7 +12,8 @@
        where even one whole time is too large. A sized game (GAME_MAX_W) is
        drawn at the page's size in CSS pixels, up to its most.
      - The sound plays through Web Audio, an AudioWorklet fed each tick's
-       samples, which waits for three ticks of them before it plays (a
+       samples (without a secure context, each tick's a buffer started on
+       the sound's clock), which waits for three ticks of them before it plays (a
        phone's frames come late; a tick more each time it runs dry, fading
        out and in, up to half of the most it keeps) and drifts faster or
        slower by up to half a percent to keep that much; a page's sound may
@@ -176,9 +177,15 @@ const worklet = `registerProcessor("flop", class extends AudioWorkletProcessor {
     return true;
   }
 });`;
-/* The worklet, from a blob; where the page's origin refuses one (a page
-   opened from disk), a ScriptProcessorNode on this thread with the same
-   queue. */
+/* The worklet, from a blob. Where the page may not have one (no secure
+   context: a page over plain http from another machine, or opened from
+   disk), each tick's samples are a buffer started on the sound's own
+   clock, three ticks ahead at first and half a tick more each time the
+   page falls behind it, so this thread need only keep ahead of the
+   sound, never meet each of its callbacks. Buffers so laid end to end
+   join exactly only at the game's own rate; where the browser would not
+   give the sound that rate, a ScriptProcessorNode on this thread plays
+   the worklet's queue, a large one, as a busy thread is late with it. */
 let starting = false;
 async function startSound() {
   if (audio) { if (audio.state !== "running") audio.resume(); return; }
@@ -192,9 +199,24 @@ async function startSound() {
     await audio.audioWorklet.addModule(URL.createObjectURL(new Blob([worklet], { type: "text/javascript" })));
     node = new AudioWorkletNode(audio, "flop", { numberOfInputs: 0, outputChannelCount: [2], processorOptions: opts });
   } catch (e) {
+    if (audio.sampleRate === RATE) {
+      let at = 0, lead = 3 / HZ;
+      node = { connect: () => {}, port: { postMessage: m => {
+        if (m === 0) { at = 0; return; }
+        const n = m.length / CH, b = audio.createBuffer(2, n, RATE), l = b.getChannelData(0), r = b.getChannelData(1);
+        for (let i = 0; i < n; i++) l[i] = m[i * CH], r[i] = m[i * CH + CH - 1];
+        const now = audio.currentTime;
+        if (at < now + 0.002) { if (at && lead < 8 / HZ) lead += 0.5 / HZ; at = now + lead; }   /* behind: the cushion again, larger */
+        else if (at > now + 2 * lead + 4 / HZ) return;                                  /* far ahead (the clocks drift): let a tick go */
+        const src = audio.createBufferSource();
+        src.buffer = b, src.connect(audio.destination), src.start(at);
+        at += n / RATE;
+      } } };
+      return;
+    }
     const P = new Function("sampleRate", "let made; const AudioWorkletProcessor = class { constructor() { this.port = {}; } };" +
       "const registerProcessor = (n, c) => made = c;" + worklet + "; return made;")(audio.sampleRate);
-    const p = new P({ processorOptions: opts }), sp = audio.createScriptProcessor(1024, 0, 2);
+    const p = new P({ processorOptions: opts }), sp = audio.createScriptProcessor(4096, 0, 2);
     sp.onaudioprocess = e => p.process(null, [[e.outputBuffer.getChannelData(0), e.outputBuffer.getChannelData(1)]]);
     node = { port: { postMessage: m => p.port.onmessage({ data: m }) }, connect: d => sp.connect(d) };
   }
