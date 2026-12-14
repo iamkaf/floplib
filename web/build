@@ -3,7 +3,7 @@
 # from, with the core in WebAssembly and the data file inside it. Run from
 # the game's root.
 #
-#   floplib/web/build --core "OBJECTS" [--data FILE] [MANIFEST [OUT]]
+#   floplib/web/build --core "OBJECTS" [--data FILE] [--icons DIR] [MANIFEST [OUT]]
 #   floplib/web/build --flags
 #
 # OBJECTS are the core's, compiled for wasm32 by clang with the flags
@@ -18,6 +18,17 @@
 #   OUT/web/GAME_ID.wasm    the module alone: the core and main.c, for a
 #                           harness (tests/web)
 #
+# DIR, if given, holds the game's icons, PNGs, each used if there:
+# favicon-16.png and favicon-32.png, the tab's, go inside the page;
+# apple-touch-180.png (an iPhone's home screen), icon-192.png, icon-512.png
+# and maskable-512.png (what it shows inside the middle 72 in 100, for
+# Android's round masks) are copied beside it, and the last three listed in
+# OUT/web/manifest.webmanifest, which a phone's "Add to home screen"
+# installs the page from, full screen. Those beside it work only where the
+# folder is served, not from disk. GAME_COLOR, a string in the manifest
+# ("#29385d"), is the browser bar's and the installed page's colour (black
+# without it).
+#
 # No Emscripten and no C library: clang, wasm-ld, a POSIX shell, sed and
 # base64. The module exports main.c's web_* functions and the core's
 # floplib.h functions the page calls; the page instantiates it with no
@@ -29,16 +40,18 @@ set -eu
 fl=$(cd "$(dirname "$0")/.." && pwd)
 FLAGS="--target=wasm32 -msimd128 -mbulk-memory -mnontrapping-fptoint -ffreestanding -nostdlib
        -fno-stack-protector -ffunction-sections -fdata-sections"
-core= data=
+core= data= icons=
 while :; do
     case ${1-} in
     --flags) echo $FLAGS; exit 0 ;;
     --core) core=$2; shift 2 ;;
     --data) data=$2; shift 2 ;;
+    --icons) icons=$2; shift 2 ;;
     *) break ;;
     esac
 done
 [ -n "$core" ] || { sed -n '2,9s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+[ -z "$icons" ] || [ -d "$icons" ] || { echo "web/build: no icons at $icons" >&2; exit 2; }
 manifest=${1:-manifest.h}
 out=${2:-build}
 [ -f "$manifest" ] || { echo "web/build: no manifest at $manifest" >&2; exit 2; }
@@ -46,13 +59,20 @@ out=${2:-build}
 # include another and change a line of it (a web build's own size).
 defines=$(clang -E -dM -x c -include "$manifest" /dev/null)
 field() { printf '%s\n' "$defines" | sed -n "s/^#define $1 \"\([^\"]*\)\".*/\1/p"; }
-name=$(field GAME_NAME) id=$(field GAME_ID)
+name=$(field GAME_NAME) id=$(field GAME_ID) colour=$(field GAME_COLOR)
+num() { printf '%s\n' "$defines" | sed -n "s/^#define $1 \([0-9]*\).*/\1/p"; }
+case $colour in
+    '#'[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]) ;;
+    '') colour='#000000' ;;
+    *) echo "web/build: GAME_COLOR is not #rrggbb: $colour" >&2; exit 2 ;;
+esac
 [ -n "$id" ] || id=game
 [ -n "$data" ] || data=$out/$(field GAME_DATA)
 [ -f "$data" ] || { echo "web/build: no data file at $data" >&2; exit 2; }
 o=$out/web
 mkdir -p "$o"
-rm -f "$o/main.o" "$o/$id.wasm" "$o/index.html"
+rm -f "$o/main.o" "$o/$id.wasm" "$o/index.html" "$o/manifest.webmanifest" "$o/apple-touch-180.png" \
+      "$o/icon-192.png" "$o/icon-512.png" "$o/maskable-512.png"
 
 # shellcheck disable=SC2086
 if [ -n "${FLOPLIB_CC-}" ]; then
@@ -75,12 +95,50 @@ wasm-ld --no-entry --gc-sections --strip-all -z stack-size=8388608 --stack-first
     --export-if-defined=flop_touch --export-if-defined=flop_size --export-if-defined=flop_band \
     -o "$o/$id.wasm" "$o/main.o" $core
 
-# The page: shell.html, its title the game's name, and the module and the
-# data file in base64 where it marks them. The name is made safe for HTML
-# and for sed.
+# The icons: the tab's inside the page, the rest beside it, with the
+# manifest that lists them.
+head=
+if [ -n "$icons" ]; then
+    for n in 16 32; do
+        [ ! -f "$icons/favicon-$n.png" ] || head="$head<link rel=\"icon\" type=\"image/png\" sizes=\"${n}x$n\" href=\"data:image/png;base64,$(base64 -w0 "$icons/favicon-$n.png")\">
+"
+    done
+    if [ -f "$icons/apple-touch-180.png" ]; then
+        cp "$icons/apple-touch-180.png" "$o/"
+        head="$head<link rel=\"apple-touch-icon\" href=\"apple-touch-180.png\">
+"
+    fi
+    list=
+    for f in icon-192:192:any icon-512:512:any maskable-512:512:maskable; do
+        n=${f%%:*} f=${f#*:}
+        px=${f%%:*} purpose=${f#*:}
+        [ -f "$icons/$n.png" ] || continue
+        cp "$icons/$n.png" "$o/"
+        list="$list${list:+,}
+    { \"src\": \"$n.png\", \"sizes\": \"${px}x$px\", \"type\": \"image/png\", \"purpose\": \"$purpose\" }"
+    done
+    if [ -n "$list" ]; then
+        w=$(num GAME_W) h=$(num GAME_H) json=$(printf '%s' "$name" | sed 's/[\\"]/\\&/g')
+        orient=any
+        if [ -n "$w" ] && [ -n "$h" ]; then
+            if [ "$w" -lt "$h" ]; then orient=portrait; else orient=landscape; fi
+        fi
+        printf '{\n  "name": "%s",\n  "short_name": "%s",\n  "start_url": ".",\n  "display": "fullscreen",\n  "orientation": "%s",\n  "background_color": "%s",\n  "theme_color": "%s",\n  "icons": [%s\n  ]\n}\n' \
+            "$json" "$json" "$orient" "$colour" "$colour" "$list" > "$o/manifest.webmanifest"
+        head="$head<link rel=\"manifest\" href=\"manifest.webmanifest\">
+"
+    fi
+fi
+
+# The page: shell.html, its title the game's name and its colour, the
+# icons in its head, and the module and the data file in base64 where it
+# marks them. The name is made safe for HTML and for sed.
 title=$(printf '%s' "$name" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/[\\/&|]/\\&/g')
+fill() { sed "s|@TITLE@|$title|g; s|@COLOR@|$colour|g"; }
 {
-    sed -n '/<!--@CORE@-->/q; p' "$fl/web/shell.html" | sed "s|@TITLE@|$title|g"
+    sed -n '/<!--@HEAD@-->/q; p' "$fl/web/shell.html" | fill
+    printf '%s' "$head"
+    sed '1,/<!--@HEAD@-->/d' "$fl/web/shell.html" | sed -n '/<!--@CORE@-->/q; p' | fill
     printf '<script type="application/wasm" id="core">'
     base64 -w0 "$o/$id.wasm"
     printf '</script>\n<script type="application/octet-stream" id="data">'
@@ -91,3 +149,4 @@ title=$(printf '%s' "$name" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/[\\
 mv "$o/index.html.tmp" "$o/index.html"
 echo "$o/$id.wasm: $(wc -c < "$o/$id.wasm") bytes"
 echo "$o/index.html: $(wc -c < "$o/index.html") bytes"
+[ ! -f "$o/manifest.webmanifest" ] || echo "$o/manifest.webmanifest: its icons beside it, for a phone's home screen"

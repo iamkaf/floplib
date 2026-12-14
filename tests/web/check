@@ -4,7 +4,8 @@
 # page by web/build, and played by Node (tests/web/run.mjs) with the input
 # of a session the native harness keeps of example/check/script: every
 # tick's picture, sound and state the same as gcc's harness gives; and
-# base/fix.c's square root in WebAssembly (tests/web/sqrt.mjs). Then,
+# base/fix.c's square root in WebAssembly (tests/web/sqrt.mjs); a page
+# built with icons (--icons) as web/build says. Then,
 # where a Chrome or Chromium is on the machine, the page itself, headless
 # at a phone's size (web/page.mjs): it starts with no error, ticks, is
 # drawn whole within the view, and an arrow held moves the square. Run
@@ -35,6 +36,34 @@ clang $(web/build --flags) -std=c11 -O2 -c tests/web/sqrt.c -o "$o/sqrt/sqrt.o"
 clang $(web/build --flags) -std=c11 -O2 -c base/fix.c -o "$o/sqrt/fix.o"
 wasm-ld --no-entry --export=root -o "$o/sqrt/sqrt.wasm" "$o/sqrt/sqrt.o" "$o/sqrt/fix.o"
 node tests/web/sqrt.mjs "$o/sqrt/sqrt.wasm"
+
+# The icons (--icons): the tab's inside the page, the others beside it and
+# in the manifest, with the manifest's GAME_COLOR; a manifest that includes
+# the example's and adds a line.
+mkdir -p "$o/icons/in"
+png=iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==
+for n in favicon-16 favicon-32 apple-touch-180 icon-192 icon-512 maskable-512; do
+    printf '%s' "$png" | base64 -d > "$o/icons/in/$n.png"
+done
+printf '#include "../../../example/manifest.h"\n#define GAME_COLOR "#29385d"\n' > "$o/icons/manifest.h"
+web/build --core "$objs" --data build/example/EXAMPLE.DAT --icons "$o/icons/in" "$o/icons/manifest.h" "$o/icons" >/dev/null
+p=$o/icons/web
+[ "$(grep -c '^<link rel="icon" type="image/png" sizes="[0-9]*x[0-9]*" href="data:image/png;base64,'"$png"'">$' "$p/index.html")" = 2 ] &&
+    grep -q '^<link rel="apple-touch-icon" href="apple-touch-180.png">$' "$p/index.html" &&
+    grep -q '^<link rel="manifest" href="manifest.webmanifest">$' "$p/index.html" &&
+    grep -q '<meta name="theme-color" content="#29385d">' "$p/index.html" &&
+    ! grep -q '<!--@HEAD@-->\|"@COLOR@"' "$p/index.html" &&
+    for n in apple-touch-180 icon-192 icon-512 maskable-512; do cmp -s "$o/icons/in/$n.png" "$p/$n.png" || exit 1; done &&
+    node -e 'const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+        const ok = m.name === "floplib example" && m.display === "fullscreen" && m.orientation === "landscape" &&
+            m.theme_color === "#29385d" && m.background_color === "#29385d" &&
+            m.icons.map(i => i.src + " " + i.sizes + " " + i.purpose).join(", ") ===
+            "icon-192.png 192x192 any, icon-512.png 512x512 any, maskable-512.png 512x512 maskable";
+        process.exit(ok ? 0 : 1)' "$p/manifest.webmanifest" ||
+    { echo "FAIL web icons: not as --icons says, in $p"; exit 1; }
+grep -q '<link\|<!--@HEAD@-->' "$o/web/index.html" && { echo "FAIL web icons: a page built without them has some"; exit 1; }
+grep -q '<meta name="theme-color" content="#000000">' "$o/web/index.html" || { echo "FAIL web icons: the page without GAME_COLOR is not black"; exit 1; }
+echo "ok web icons: the tab's in the page, three in the manifest beside it, its colour"
 
 printf '[{"at": 1200, "key": "ArrowRight"}, {"at": 2200, "key": "ArrowRight", "down": false}]\n' > "$o/steps.json"
 r=$(node web/page.mjs "$o/web/index.html" --size 390x844 --dpr 3 --touch --seconds 3 --steps "$o/steps.json" \

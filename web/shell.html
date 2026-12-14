@@ -1,7 +1,8 @@
 <!doctype html>
 <!-- web/shell.html: the web shell's page, which web/build fills in: the
-     game's name at @TITLE@, and the module and the data file, in base64,
-     where @CORE@ marks them. It is the shell for a browser, as linux/main.c
+     game's name at @TITLE@, its colour at @COLOR@, its icons where @HEAD@
+     marks them, and the module and the data file, in base64, where @CORE@
+     marks them. It is the shell for a browser, as linux/main.c
      is for Linux: it owns the canvas, the sound, the keyboard, the pointer,
      the touch screen, the pads, the clock and the save, and calls the core
      (web/main.c says what the module exports) FLOP_HZ times a second.
@@ -36,7 +37,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="@COLOR@">
 <title>@TITLE@</title>
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
@@ -48,6 +49,7 @@
   #ended { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
            font: 20px sans-serif; color: #ccc; background: #000c; }
 </style>
+<!--@HEAD@-->
 </head>
 <body>
 <canvas id="screen" tabindex="0"></canvas>
