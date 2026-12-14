@@ -416,7 +416,7 @@ static void mist_job(const void *arg, uint32_t *px, int y0, int y1)
             if (a && fr_z[i] > m->back)
                 a = (int)((i64)a * (m->front - fr_z[i]) / (m->front - m->back));
             if (a)
-                fr_blend(i, m->rgb, (unsigned)a);
+                fr_blend_fast(i, m->rgb, (unsigned)a);
         }
     }
 }

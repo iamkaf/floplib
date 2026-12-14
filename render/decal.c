@@ -48,7 +48,7 @@ static void paint(const void *arg, uint32_t *px, int y0, int y1)
             uint32_t c = s->image[ty * w + tx];
             unsigned alpha = (c >> 24) * s->opacity / 255;
             if (alpha)
-                fr_blend(i, c, alpha);
+                fr_blend_fast(i, c, alpha);
         }
     }
 }

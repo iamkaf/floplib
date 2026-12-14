@@ -89,7 +89,7 @@ int fr_iy0 = FR_MAX_H, fr_iy1;
 #endif
 static uint32_t img_dark = 96;
 static uint16_t img_k[256];            /* each level's share of the texel, of 256 */
-static int lit_same;                   /* a texel at full light, unfogged, is itself (fr_blend's pixel blended before) */
+int fr_lit_same;                       /* a texel at full light, unfogged, is itself (fr_blend's pixel blended before) */
 
 #if RD_TINT
 static uint16_t tint_k[256][16];       /* by green level and signed difference in steps of eight */
@@ -109,7 +109,7 @@ void fr_img_dark(int dark)
             tint_k[i][j] = img_k[l < 0 ? 0 : l > 255 ? 255 : l];
         }
 #endif
-    lit_same = img_k[255] == 256;      /* always, as the sum gives it; and tint_k[255][0] is it */
+    fr_lit_same = img_k[255] == 256;      /* always, as the sum gives it; and tint_k[255][0] is it */
 }
 
 /* Colours of its own (fr_own_ramp): each ramp's, its haze as the flat
@@ -1088,7 +1088,7 @@ void fr_blend(int i, uint32_t rgb, unsigned alpha)
 
     /* A pixel blended before (smoke over smoke) is its colour at full
        light, unfogged: image_rgb gives it back as it is. */
-    if (!(v == FR_WORD(0, 255, 0, 0) && iz && iz == z && lit_same && !(c >> 24)))
+    if (!(v == FR_WORD(0, 255, 0, 0) && iz && iz == z && fr_lit_same && !(c >> 24)))
         c = iz && iz == z ? image_rgb(v, c) : word_rgb(v);
     fr_ic[i] = mixc(c, rgb, alpha);
     if (!z)

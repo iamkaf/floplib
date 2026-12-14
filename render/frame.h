@@ -263,6 +263,20 @@ extern uint16_t fr_ord[FR_MAX_W * FR_MAX_H];
    (alpha 0 .. 256). Draw the sky first if painting over it: a painted
    sky pixel takes depth 1. fr_colour samples the clean ramp, level 0 .. 255. */
 void fr_blend(int i, uint32_t rgb, unsigned alpha);
+/* fr_blend, the same, but a pixel blended over already in this frame
+   (smoke over smoke) mixed here, with no call: its colour is kept at full
+   light, unfogged, which gives it back as it is (fr_lit_same), and its
+   row is marked. For a job that blends many layers. */
+extern int fr_lit_same;
+static inline __attribute__((always_inline)) void fr_blend_fast(int i, uint32_t rgb, unsigned alpha)
+{
+    uint32_t c = fr_ic[i];
+    if (fr_g[i] == FR_WORD(0, 255, 0, 0) && fr_iz[i] && fr_iz[i] == fr_z[i] && fr_lit_same && !(c >> 24))
+        fr_ic[i] = (((c & 0xff00ffu) * (256 - alpha) + (rgb & 0xff00ffu) * alpha) >> 8 & 0xff00ffu)
+                 | (((c & 0xff00u) * (256 - alpha) + (rgb & 0xff00u) * alpha) >> 8 & 0xff00u);
+    else
+        fr_blend(i, rgb, alpha);
+}
 uint32_t fr_colour(int ramp, int level);
 extern uint32_t fr_dropped;            /* jobs a frame had no room for, since the start: a harness's */
 #endif
