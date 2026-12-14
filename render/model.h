@@ -27,6 +27,49 @@
    material in md_paint_name before md_load, and sets md_paint before each
    draw: that material's u is moved by md_paint eighths of the atlas.
 
+   Colours of their own: a game that draws many copies of shared parts,
+   each in colours of its own (a club's kit, a venue's seats and walls,
+   a crowd's shirts in the home side's colours), makes each set of
+   colours once with md_recolour, after md_load and between frames, and
+   sets md_colours to a set's number before each draw, as it sets
+   md_paint: 0 draws the models' own colours. A set is a table of struct
+   md_tint, each entry naming a material (its name in the .glb; 0 names
+   every material) and saying what it becomes:
+
+   - from MD_WHOLE: the material's own colour is to (glTF's base colour,
+     which its texture's colours are times; a material with no texture is
+     that colour), its alpha as it was. A role a kit's parts share, Seat
+     A or Wall, or a footballer's shorts.
+   - from 0xRRGGBB: that colour of the material's texture, as the .glb's
+     image has it, is to (a palette swap), then times the material's own
+     colour as ever, its alpha as it was. The three club colours of an
+     atlas of shirt patterns, a crowd's mosaic. A material with no
+     texture has none.
+
+   The last MD_WHOLE entry naming a material holds, and the first swap
+   naming a colour of it. md_recolour gives the set's number, 1 on, or 0
+   with no room (MD_SETS, MD_SET_IMAGES, MD_SET_COLOURS, below), keeping
+   nothing of it. A set keeps an image of its own for each material whose
+   colours it changes, and draws every other with the models' own: the
+   draw costs a lookup a face. Its colours take the place's light
+   (md_light) as it is when the set is made and whenever md_light is
+   called after, and mips (md_mipmap) are made for it at the levels last
+   asked, and again by each md_mipmap after. A paint (md_paint) moves a
+   recoloured material's u as it moves its own; which faces give light is
+   as loaded. md_recolour_clear forgets every set (a new match, a new
+   venue), as md_load does; never between a frame's first draw and its
+   finish, whose faces a sized picture's bands draw after.
+
+   A part on a posed body (hair on a head, a glove on a hand): md_attach
+   takes a node's matrix in the pose (world[i], as flm_world makes them)
+   and where the body is drawn (md_draw_posed's x, y, z, basis, scale
+   and mirror), and gives the at and basis to draw the part with md_draw
+   (or md_draw_posed), with the same scale and mirror. The part is a
+   model of its own made in the node's frame, as a child of the node: its
+   origin the node's. One made where it sits on the body at rest rides
+   on world[i] times the node's rest matrix inverted (flm_invert of
+   flm_world's at flm_rest, then flm_mul).
+
    Light: what gives it, and the place's. A game names the colours that
    give light (lamps, lit windows, neon) in md_glow_rgb before md_load: a
    triangle whose texel at its middle is one of them gives light, as does
@@ -127,7 +170,9 @@
    The limits are a game's to raise, by defining them before this header
    is first included (its render-game.h): MD_MODELS, MD_VERTS, MD_TRIS,
    MD_IMAGES, MD_TEX, MD_TEXELS, MD_PIXELS, MD_PIECES, MD_UNPACKED, MD_NODES (one
-   model's nodes, 256 at first: a level's colliders and empties count) and,
+   model's nodes, 256 at first: a level's colliders and empties count),
+   MD_SETS (16 sets of colours), MD_SET_IMAGES (256 images recoloured,
+   every set's), MD_SET_COLOURS (their colours, 8192 words) and,
    posed, MD_POSED_NODES, every model's nodes, and MD_POSED_JOINTS, every
    model's skins' joints (1024 at first; one model's 256 at most). */
 
@@ -191,6 +236,22 @@ int md_find(const char *name);               /* a model by name, or -1 */
 /* Where model k's node of that name stands at rest, as glTF has it (Q16 m,
    Q14 quaternion): 0, or -1 if it has none. */
 int md_socket(int k, const char *name, struct flm_trs *trs);
+
+/* Sets of colours (above). */
+#define MD_WHOLE 0xff000000u           /* md_tint's from: the material's own colour */
+struct md_tint {
+    const char *name;                  /* the material's, or 0 for every one */
+    uint32_t from;                     /* MD_WHOLE, or a colour of its texture's, 0x00RRGGBB */
+    uint32_t to;                       /* what it becomes, 0x00RRGGBB */
+};
+int md_recolour(const struct md_tint *t, int n);   /* a set's number, 1 on, or 0 with no room */
+void md_recolour_clear(void);          /* every set forgotten */
+extern int md_colours;                 /* the set md_draw and md_draw_posed draw with; 0 none */
+/* Where to draw a part riding on a posed body's node (above): world, the
+   node's matrix (Q16, glTF's frame); x .. mirror, where the body is drawn;
+   at (Q12 m) and turn (Q14), md_draw's x, y, z and basis for the part. */
+void md_attach(const int32_t world[12], int32_t x, int32_t y, int32_t z, const int32_t basis[3][3], int32_t scale,
+               int mirror, int32_t at[3], int32_t turn[3][3]);
 
 /* Model k drawn: its frame is the columns of basis (right, up, ahead,
    Q14, as world vectors), at (x, y, z) Q12 m, scaled by scale (Q4),

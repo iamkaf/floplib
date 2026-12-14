@@ -41,6 +41,15 @@
 #ifndef MD_MIP_TEXELS
 #define MD_MIP_TEXELS (1 << 18)        /* every image's mips (md_mipmap), a word a texel */
 #endif
+#ifndef MD_SETS
+#define MD_SETS 16                     /* sets of colours (md_recolour) */
+#endif
+#ifndef MD_SET_IMAGES
+#define MD_SET_IMAGES 256              /* images recoloured, every set's */
+#endif
+#ifndef MD_SET_COLOURS
+#define MD_SET_COLOURS 8192            /* and their colours, every one's */
+#endif
 
 struct md_model md[MD_MODELS];
 int md_n;
@@ -76,14 +85,28 @@ static struct tri {
 } mt[MD_TRIS];
 static int nt;
 
-/* the images: each material's palette over its texture's texels */
-static struct dr_img img[MD_IMAGES];
+/* the images: each material's palette over its texture's texels; then,
+   from img + MD_IMAGES, the sets' images (md_recolour), each a copy of
+   one of them in colours of its own */
+static struct dr_img img[MD_IMAGES + MD_SET_IMAGES];
 static uint32_t img_pal[MD_IMAGES][256];
 static uint32_t img_own[MD_IMAGES][256];   /* the colours as loaded, before md_light's */
-static uint16_t img_n[MD_IMAGES];      /* how many */
+static uint16_t img_n[MD_IMAGES + MD_SET_IMAGES];   /* how many */
 static uint8_t img_paint[MD_IMAGES];   /* the paint's material: its u moves by md_paint */
 static uint8_t img_glow[MD_IMAGES];    /* its material gives light, every colour of it (md_glow_emissive) */
+static const char *img_name[MD_IMAGES];    /* its material's name (md_recolour), or 0 */
+static int16_t img_tex[MD_IMAGES];     /* its texture (txs), or -1 */
+static uint8_t img_base[MD_IMAGES][4]; /* its material's colour (glTF's base colour), sRGB and alpha */
 static int nimg;
+static uint32_t light_rgb = 0xffffff;  /* md_light's */
+/* the sets (md_recolour): each image's in each set, img's index; the
+   images of the sets, nset_img of them, each of image set_src's; their
+   colours, set_own as made and set_pal as drawn, nset_col words of each */
+int md_colours;
+static uint16_t set_map[MD_SETS][MD_IMAGES];
+static uint16_t set_src[MD_SET_IMAGES];
+static uint32_t set_own[MD_SET_COLOURS], set_pal[MD_SET_COLOURS];
+static int nset, nset_img, nset_col;
 /* the textures, each once, as palette indices, and their colours */
 static struct texture { char name[32]; int w, h, n; uint32_t pal[256]; const uint8_t *px; } txs[MD_TEX];
 static uint8_t tex_px[MD_PIXELS];
@@ -205,6 +228,19 @@ static int texture(const struct flm *m, int t)
     return ntex++;
 }
 
+/* A texel's colour p (0xAARRGGBB) times a material's, base (sRGB and alpha). */
+static uint32_t times(uint32_t p, const uint8_t *base, int opaque)
+{
+    uint32_t r = (p >> 16 & 255) * base[0] / 255, g = (p >> 8 & 255) * base[1] / 255;
+    uint32_t b = (p & 255) * base[2] / 255, a = (p >> 24) * base[3] / 255;
+
+    /* Opaque materials ignore alpha, including when colours are
+       averaged for mips or compared to share them with another image. */
+    if (opaque)
+        a = 255;
+    return a << 24 | r << 16 | g << 8 | b;
+}
+
 /* Material i of model m as an image: its texture's colours times its own, or one texel of it. */
 static int image(const struct flm *m, int i)
 {
@@ -221,16 +257,11 @@ static int image(const struct flm *m, int i)
         return -1;
     o = img + nimg, pal = img_pal[nimg];
     n = t < 0 ? 1 : txs[t].n;
-    for (c = 0; c < n; c++) {
-        uint32_t p = t < 0 ? 0xffffffffu : txs[t].pal[c];
-        uint32_t r = (p >> 16 & 255) * ma.base[0] / 255, g = (p >> 8 & 255) * ma.base[1] / 255;
-        uint32_t b = (p & 255) * ma.base[2] / 255, a = (p >> 24) * ma.base[3] / 255;
-        /* Opaque materials ignore alpha, including when colours are
-           averaged for mips or compared to share them with another image. */
-        if (ma.alpha == FLM_OPAQUE)
-            a = 255;
-        pal[c] = a << 24 | r << 16 | g << 8 | b;
-    }
+    for (c = 0; c < n; c++)
+        pal[c] = times(t < 0 ? 0xffffffffu : txs[t].pal[c], ma.base, ma.alpha == FLM_OPAQUE);
+    img_name[nimg] = ma.name, img_tex[nimg] = (int16_t)t;
+    for (c = 0; c < 4; c++)
+        img_base[nimg][c] = ma.base[c];
     for (c = 0; c < n; c++)
         img_own[nimg][c] = pal[c];
     img_n[nimg] = (uint16_t)n;
@@ -321,18 +352,39 @@ static int glows(int i, int a, int b, int c)
     return glow_colour(o->pal[o->px[((v * h) >> 16 & (h - 1)) * w + ((u * w) >> 16 & (w - 1))]]);
 }
 
+/* Image i's colours, as made (own) and as drawn (pal); and the image of
+   the models' it was made from, whose colours say which give light. */
+static const uint32_t *own_of(int i)
+{
+    return i < MD_IMAGES ? img_own[i] : set_own + (img[i].pal - set_pal);
+}
+
+static int src_of(int i)
+{
+    return i < MD_IMAGES ? i : set_src[i - MD_IMAGES];
+}
+
+/* image i's colours as drawn: as made, times the place's light, but for those that give light */
+static void relight(int i)
+{
+    uint32_t r = light_rgb >> 16 & 255, g = light_rgb >> 8 & 255, b = light_rgb & 255, *pal = (uint32_t *)img[i].pal;
+    const uint32_t *own = own_of(i), *was = own_of(src_of(i));
+
+    for (int c = 0; c < img_n[i]; c++) {
+        uint32_t p = own[c];
+        pal[c] = img_glow[src_of(i)] || glow_colour(was[c]) ? p
+            : (p & 0xff000000u) | ((p >> 16 & 255) * r / 255) << 16 | ((p >> 8 & 255) * g / 255) << 8 | (p & 255) * b / 255;
+    }
+}
+
 void md_light(uint32_t rgb, int ramp)
 {
-    uint32_t r = rgb >> 16 & 255, g = rgb >> 8 & 255, b = rgb & 255;
-    int i, c;
-
     glow_ramp = ramp;
-    for (i = 0; i < nimg; i++)
-        for (c = 0; c < img_n[i]; c++) {
-            uint32_t p = img_own[i][c];
-            img_pal[i][c] = img_glow[i] || glow_colour(p) ? p
-                : (p & 0xff000000u) | ((p >> 16 & 255) * r / 255) << 16 | ((p >> 8 & 255) * g / 255) << 8 | (p & 255) * b / 255;
-        }
+    light_rgb = rgb & 0xffffff;
+    for (int i = 0; i < nimg; i++)
+        relight(i);
+    for (int j = 0; j < nset_img; j++)
+        relight(MD_IMAGES + j);
 }
 
 /* Each image's mips (draw.h's dr_img), from its colours as they are now:
@@ -340,6 +392,7 @@ void md_light(uint32_t rgb, int ramp)
    alpha, so a cutout's clear texels lend it none of theirs. Images with
    the same texels and colours share theirs. */
 static uint32_t mip_px[MD_MIP_TEXELS];
+static int mip_levels, mip_used, mip_models;   /* md_mipmap's levels, the words used, and the models' images' share */
 
 static uint32_t mean4(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 {
@@ -354,55 +407,137 @@ static uint32_t mean4(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
     return (al + 2) / 4 << 24 | (r + al / 2) / al << 16 | (g + al / 2) / al << 8 | (bl + al / 2) / al;
 }
 
+/* the k-th image, the models' first and then the sets' */
+static int nth_img(int k)
+{
+    return k < nimg ? k : MD_IMAGES + (k - nimg);
+}
+
+/* the k-th image's mips, md_mipmap's levels, after those before it */
+static void mip_one(int k)
+{
+    int i = nth_img(k);
+    struct dr_img *o = img + i;
+    int L = mip_levels, w = 1 << o->wlog, h = 1 << o->hlog, need = 0, j, e;
+
+    o->mips = 0, o->mip = 0;
+    L = L > o->wlog ? o->wlog : L;
+    L = L > o->hlog ? o->hlog : L;
+    if (L <= 0)
+        return;
+    for (e = 0; e < k; e++) {          /* the same texels and colours: its mips */
+        int c;
+        j = nth_img(e);
+        if (img[j].px != o->px || img[j].wlog != o->wlog || img[j].hlog != o->hlog || img_n[j] != img_n[i] || !img[j].mips)
+            continue;
+        for (c = 0; c < img_n[i] && img[j].pal[c] == o->pal[c]; c++)
+            ;
+        if (c == img_n[i])
+            break;
+    }
+    if (e < k) {
+        o->mip = img[j].mip, o->mips = (uint8_t)(img[j].mips < L ? img[j].mips : L);
+        return;
+    }
+    for (j = 1; j <= L; j++)
+        need += (w >> j) * (h >> j);
+    if (mip_used + need > MD_MIP_TEXELS)
+        return;
+    {
+        uint32_t *at = mip_px + mip_used, *up = 0;
+        for (j = 1; j <= L; j++) {
+            int lw = w >> j, lh = h >> j;
+            for (int y = 0; y < lh; y++)
+                for (int x = 0; x < lw; x++) {
+                    uint32_t t[4];
+                    for (int q = 0; q < 4; q++) {
+                        int xx = 2 * x + (q & 1), yy = 2 * y + (q >> 1);
+                        t[q] = j == 1 ? o->pal[o->px[yy * w + xx]] : up[yy * (lw * 2) + xx];
+                    }
+                    at[y * lw + x] = mean4(t[0], t[1], t[2], t[3]);
+                }
+            up = at;
+            at += lw * lh;
+        }
+    }
+    o->mip = mip_px + mip_used, o->mips = (uint8_t)L;
+    mip_used += need;
+}
+
 void md_mipmap(int levels)
 {
-    int used = 0;
+    int k;
 
-    for (int i = 0; i < nimg; i++) {
-        struct dr_img *o = img + i;
-        int L = levels, w = 1 << o->wlog, h = 1 << o->hlog, need = 0, j;
-        o->mips = 0, o->mip = 0;
-        L = L > o->wlog ? o->wlog : L;
-        L = L > o->hlog ? o->hlog : L;
-        if (L <= 0)
-            continue;
-        for (j = 0; j < i; j++) {      /* the same texels and colours: its mips */
-            int c;
-            if (img[j].px != o->px || img[j].wlog != o->wlog || img[j].hlog != o->hlog || img_n[j] != img_n[i] || !img[j].mips)
-                continue;
-            for (c = 0; c < img_n[i] && img_pal[j][c] == img_pal[i][c]; c++)
-                ;
-            if (c == img_n[i])
-                break;
+    mip_levels = levels, mip_used = 0;
+    for (k = 0; k < nimg; k++)
+        mip_one(k);
+    mip_models = mip_used;
+    for (; k < nimg + nset_img; k++)
+        mip_one(k);
+}
+
+/* ---------------------------------------------------------------- sets of colours (md_recolour) */
+
+void md_recolour_clear(void)
+{
+    nset = nset_img = nset_col = 0;
+    mip_used = mip_models;
+}
+
+int md_recolour(const struct md_tint *t, int n)
+{
+    int was_img = nset_img, was_col = nset_col, i, k, c;
+    uint16_t *map;
+
+    if (nset == MD_SETS || n < 0)
+        return 0;
+    map = set_map[nset];
+    for (i = 0; i < nimg; i++) {
+        uint32_t want[256];
+        uint8_t base[4] = { img_base[i][0], img_base[i][1], img_base[i][2], img_base[i][3] };
+        int tx = img_tex[i], j, differ = 0;
+        map[i] = (uint16_t)i;
+        for (k = 0; k < n; k++)        /* the material's own colour: the last entry that names it */
+            if (t[k].from == MD_WHOLE && (!t[k].name || (img_name[i] && same(img_name[i], t[k].name))))
+                base[0] = (uint8_t)(t[k].to >> 16), base[1] = (uint8_t)(t[k].to >> 8), base[2] = (uint8_t)t[k].to;
+        for (c = 0; c < img_n[i]; c++) {
+            uint32_t p = tx < 0 ? 0xffffffffu : txs[tx].pal[c];
+            for (k = 0; k < n && tx >= 0; k++)   /* a colour of its texture's: the first entry that names it */
+                if (t[k].from != MD_WHOLE && (t[k].from & 0xffffff) == (p & 0xffffff)
+                    && (!t[k].name || (img_name[i] && same(img_name[i], t[k].name)))) {
+                    p = (p & 0xff000000u) | (t[k].to & 0xffffff);
+                    break;
+                }
+            want[c] = times(p, base, img[i].cutoff == 0);
+            differ |= want[c] != img_own[i][c];
         }
-        if (j < i) {
-            o->mip = img[j].mip, o->mips = (uint8_t)(img[j].mips < L ? img[j].mips : L);
-            continue;
+        if (!differ)
+            continue;                  /* as it is: drawn with its own image */
+        if (nset_img == MD_SET_IMAGES || nset_col + img_n[i] > MD_SET_COLOURS) {
+            nset_img = was_img, nset_col = was_col;   /* no room: nothing of it kept */
+            return 0;
         }
-        for (j = 1; j <= L; j++)
-            need += (w >> j) * (h >> j);
-        if (used + need > MD_MIP_TEXELS)
-            continue;
-        {
-            uint32_t *at = mip_px + used, *up = 0;
-            for (j = 1; j <= L; j++) {
-                int lw = w >> j, lh = h >> j;
-                for (int y = 0; y < lh; y++)
-                    for (int x = 0; x < lw; x++) {
-                        uint32_t t[4];
-                        for (int k = 0; k < 4; k++) {
-                            int xx = 2 * x + (k & 1), yy = 2 * y + (k >> 1);
-                            t[k] = j == 1 ? o->pal[o->px[yy * w + xx]] : up[yy * (lw * 2) + xx];
-                        }
-                        at[y * lw + x] = mean4(t[0], t[1], t[2], t[3]);
-                    }
-                up = at;
-                at += lw * lh;
-            }
-        }
-        o->mip = mip_px + used, o->mips = (uint8_t)L;
-        used += need;
+        j = MD_IMAGES + nset_img;
+        img[j] = img[i];
+        img[j].pal = set_pal + nset_col, img[j].mips = 0, img[j].mip = 0;
+        img_n[j] = img_n[i];
+        for (c = 0; c < img_n[i]; c++)
+            set_own[nset_col + c] = want[c];
+        set_src[nset_img++] = (uint16_t)i;
+        nset_col += img_n[i];
+        relight(j);
+        map[i] = (uint16_t)j;
     }
+    if (mip_levels)
+        for (k = nimg + was_img; k < nimg + nset_img; k++)
+            mip_one(k);
+    return ++nset;
+}
+
+/* the images to draw with: md_colours' set's, or 0 for the models' own */
+static const uint16_t *colours_now(void)
+{
+    return md_colours > 0 && md_colours <= nset ? set_map[md_colours - 1] : 0;
 }
 
 /* Outward in Q14, by the vertices' normals or by the winding (reversed
@@ -672,6 +807,8 @@ int md_load(const uint8_t *p, uint32_t size)
     __builtin_memset(bounce, 0, sizeof bounce);
 #endif
     md_n = 0, nv = 0, nt = 0, nimg = 0, ntex = 0, npx = 0, npiece = 0, glow_ramp = -1;
+    light_rgb = 0xffffff, mip_levels = mip_used = mip_models = 0;
+    nset = nset_img = nset_col = 0;
 #if MD_POSED
     nunrest = 0, njoint = 0;
 #endif
@@ -855,6 +992,7 @@ int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const 
     static uint8_t outside[MD_VERTS];
     static int32_t light[MD_VERTS], fog[MD_VERTS];
     const struct md_model *o;
+    const uint16_t *map = colours_now();
     int i, j, drawn = 0;
 
     if (k < 0 || k >= md_n || far_off(md + k, v, x, y, z, scale))
@@ -923,9 +1061,9 @@ int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const 
         else
             flags = colour_light(d, q, o->v0, fsun, &h);
         dr_s = h.s, dr_nrm = h.nrm;
-        dr_img = &img[q->img];
+        dr_img = &img[map ? map[q->img] : q->img];
         dr_img_lod = q->lod;
-        img_box(d, &img[q->img], dr_img_box);
+        img_box(d, dr_img, dr_img_box);
         dr_poly_any(d, 3, q->glow && glow_ramp >= 0 ? glow_ramp : 0, flags, a | b | c);
         drawn++;
     }
@@ -969,6 +1107,36 @@ void md_cast(int k, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3], 
     }
 }
 
+/* a matrix of glTF's frame in the renderer's: x turned round on both sides, its translation Q12 */
+static void frame(int32_t *d)
+{
+    d[1] = -d[1], d[2] = -d[2], d[4] = -d[4], d[8] = -d[8], d[3] = -d[3];
+    for (int r = 0; r < 3; r++)
+        d[r * 4 + 3] >>= 4;
+}
+
+void md_attach(const int32_t world[12], int32_t x, int32_t y, int32_t z, const int32_t basis[3][3], int32_t scale,
+               int mirror, int32_t at[3], int32_t turn[3][3])
+{
+    int32_t d[12];
+    int j, l, c;
+
+    __builtin_memcpy(d, world, sizeof d);
+    frame(d);                          /* the renderer's frame: x turned round both sides, its translation Q12 */
+    for (j = 0; j < 3; j++) {
+        i64 t = 0;
+        for (l = 0; l < 3; l++)        /* the body's basis, mirrored across first if it is */
+            t += (i64)basis[j][l] * (mirror && l == 0 ? -d[l * 4 + 3] : d[l * 4 + 3]);
+        at[j] = (j == 0 ? x : j == 1 ? y : z) + (int32_t)(t * scale >> 18);
+        for (c = 0; c < 3; c++) {      /* basis after the node's turn, mirrored on both sides, so md_draw's mirror undoes one */
+            i64 s = 0;
+            for (l = 0; l < 3; l++)
+                s += (i64)basis[j][l] * ((mirror && (l == 0) != (c == 0)) ? -d[l * 4 + c] : d[l * 4 + c]);
+            turn[j][c] = (int32_t)((s + 32768) >> 16);
+        }
+    }
+}
+
 #if MD_POSED
 /* ---------------------------------------------------------------- posed */
 
@@ -988,14 +1156,6 @@ static void turn(const struct posing *P, int i, i64 x, i64 y, i64 z, i64 out[3])
 
     for (r = 0; r < 3; r++)
         out[r] = (d[r * 4] * x + d[r * 4 + 1] * y + d[r * 4 + 2] * z) >> 16;
-}
-
-/* a matrix of glTF's frame in the renderer's: x turned round on both sides, its translation Q12 */
-static void frame(int32_t *d)
-{
-    d[1] = -d[1], d[2] = -d[2], d[4] = -d[4], d[8] = -d[8], d[3] = -d[3];
-    for (int r = 0; r < 3; r++)
-        d[r * 4 + 3] >>= 4;
 }
 
 /* every node's move: world after its rest inverted; every joint's: world after its inverse bind matrix */
@@ -1131,6 +1291,7 @@ struct posed_body {
     struct view v;
     int32_t basis[3][3];
     int mirror, paint;
+    const uint16_t *map;               /* md_colours' set's images, or 0 */
     const uint8_t *hide;
     struct shade h;
     struct dr_state st;                /* dr_poly's, at md_draw_posed */
@@ -1246,11 +1407,12 @@ static int body_faces(struct posed_body *b)
             lit_after(d, q, n, s, &b->h);
         else
             flags = colour_light(d, q, o->v0, fsun, &b->h);
+        const struct dr_img *im = &img[b->map ? b->map[q->img] : q->img];
 #if RD_BANDS
         if (b->out) {
-            b->st.img = &img[q->img];
+            b->st.img = im;
             b->st.lod = q->lod;
-            img_box(d, &img[q->img], b->st.box);
+            img_box(d, im, b->st.box);
             b->st.s = b->h.s, b->st.sun = sun;
             dr_keep(b->out, d, 3, ramp, flags, &b->st);
             sun = b->st.sun;
@@ -1259,9 +1421,9 @@ static int body_faces(struct posed_body *b)
         }
 #endif
         dr_s = b->h.s, dr_nrm = b->h.nrm, dr_sun = sun;
-        dr_img = &img[q->img];
+        dr_img = im;
         dr_img_lod = q->lod;
-        img_box(d, &img[q->img], dr_img_box);
+        img_box(d, im, dr_img_box);
         dr_poly(d, 3, ramp, flags);
         sun = dr_sun;
         drawn++;
@@ -1316,7 +1478,7 @@ static int body_early(const struct md_model *o, const struct view *v, int32_t x,
     __builtin_memcpy(m + w, world, (uint32_t)nodes * 48);
     if (hide)
         __builtin_memcpy(m + h, hide, (uint32_t)nodes);
-    *b = (struct posed_body){ .o = o, .v = *v, .mirror = mirror, .paint = md_paint, .hide = hide ? m + h : 0,
+    *b = (struct posed_body){ .o = o, .v = *v, .mirror = mirror, .paint = md_paint, .map = colours_now(), .hide = hide ? m + h : 0,
                         .P = { (int32_t (*)[12])(m + mo), (int32_t (*)[12])(m + jm), (int32_t (*)[3])(m + p) },
                         .cam = (struct cam *)(m + c), .light = (int32_t *)(m + l), .fog = (int32_t *)(m + f), .known = m + k,
                         .out = out, .world = (const int32_t (*)[12])(m + w), .at = { x, y, z }, .scale = scale };
@@ -1347,7 +1509,7 @@ int md_draw_posed(int k, const struct view *v, int32_t x, int32_t y, int32_t z, 
     else
 #endif
     {
-        struct posed_body b = { .o = o, .v = *v, .mirror = mirror, .paint = md_paint, .hide = hide, .P = here,
+        struct posed_body b = { .o = o, .v = *v, .mirror = mirror, .paint = md_paint, .map = colours_now(), .hide = hide, .P = here,
                           .cam = cam, .light = light, .fog = fog, .known = known };
         __builtin_memcpy(b.basis, basis, sizeof b.basis);
         shade_now(&b.h);
