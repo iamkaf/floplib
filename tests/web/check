@@ -5,8 +5,9 @@
 # of a session the native harness keeps of example/check/script: every
 # tick's picture, sound and state the same as gcc's harness gives; and
 # base/fix.c's square root in WebAssembly (tests/web/sqrt.mjs); a page
-# built with icons (--icons) as web/build says, and where Chrome is, served
-# installable and offline (tests/web/offline.mjs). Then,
+# built with icons (--icons) and with credits (--credits, made by
+# pack/credits) as web/build says, and where Chrome is, served installable
+# and offline (tests/web/offline.mjs). Then,
 # where a Chrome or Chromium is on the machine, the page itself, headless
 # at a phone's size (web/page.mjs): it starts with no error, ticks, is
 # drawn whole within the view, and an arrow held moves the square. Run
@@ -65,6 +66,33 @@ p=$o/icons/web
 grep -q '<link\|<!--@HEAD@-->' "$o/web/index.html" && { echo "FAIL web icons: a page built without them has some"; exit 1; }
 grep -q '<meta name="theme-color" content="#000000">' "$o/web/index.html" || { echo "FAIL web icons: the page without GAME_COLOR is not black"; exit 1; }
 echo "ok web icons: the tab's in the page, three in the manifest beside it, its colour"
+
+# The credits (--credits), made by pack/credits: the game's own lines, then
+# floplib's notice and each part's asked for, word for word from the files
+# floplib holds; beside the page, in its head as a comment, and in the
+# service worker's keep. A part unknown, and credits that would end the
+# comment, are refused.
+mkdir -p "$o/credits"
+printf 'A game.\nMusic by someone, CC BY 3.0.\n' > "$o/credits/game.txt"
+pack/credits "$o/credits/game.txt" opus ink yapper > "$o/credits/CREDITS.TXT"
+for f in "$o/credits/game.txt" LICENSE opus/COPYING render/ink-font.txt yapper/LICENSE yapper/NOTICE; do
+    grep -qxF "$(tail -n 1 "$f")" "$o/credits/CREDITS.TXT" || { echo "FAIL web credits: $f not in pack/credits's"; exit 1; }
+done
+[ "$(pack/credits "$o/credits/game.txt" | wc -l)" -lt "$(wc -l < "$o/credits/CREDITS.TXT")" ] &&
+    ! pack/credits "$o/credits/game.txt" | grep -q libopus &&
+    ! pack/credits "$o/credits/game.txt" lzma 2>/dev/null ||
+    { echo "FAIL web credits: pack/credits takes no part as it says"; exit 1; }
+web/build --core "$objs" --data build/example/EXAMPLE.DAT --icons "$o/icons/in" --credits "$o/credits/CREDITS.TXT" \
+    "$o/icons/manifest.h" "$o/credits" >/dev/null
+p=$o/credits/web
+cmp -s "$o/credits/CREDITS.TXT" "$p/credits.txt" &&
+    sed -n '/^<!--$/,/^-->$/p' "$p/index.html" | sed '1d;$d' | cmp -s - "$o/credits/CREDITS.TXT" &&
+    grep -q '"credits.txt"' "$p/sw.js" && [ ! -f "$o/icons/web/credits.txt" ] && ! grep -q 'credits.txt' "$o/icons/web/sw.js" ||
+    { echo "FAIL web credits: not beside the page, in its head and kept, as --credits says, in $p"; exit 1; }
+printf 'a --> b\n' > "$o/credits/bad.txt"
+web/build --core "$objs" --data build/example/EXAMPLE.DAT --credits "$o/credits/bad.txt" example/manifest.h "$o/credits/bad" 2>/dev/null &&
+    { echo "FAIL web credits: credits holding --> taken into the page's comment"; exit 1; }
+echo "ok web credits: pack/credits's notices, beside the page, in its head and kept offline"
 
 # Served, with icons of their sizes (one colour each, made here): Chrome
 # finds nothing in the way of installing it, and its service worker keeps

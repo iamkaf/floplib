@@ -3,7 +3,7 @@
 # from, with the core in WebAssembly and the data file inside it. Run from
 # the game's root.
 #
-#   floplib/web/build --core "OBJECTS" [--data FILE] [--icons DIR] [MANIFEST [OUT]]
+#   floplib/web/build --core "OBJECTS" [--data FILE] [--icons DIR] [--credits TEXT] [MANIFEST [OUT]]
 #   floplib/web/build --flags
 #
 # OBJECTS are the core's, compiled for wasm32 by clang with the flags
@@ -17,6 +17,11 @@
 #                           browser opens from a plain folder or from disk
 #   OUT/web/GAME_ID.wasm    the module alone: the core and main.c, for a
 #                           harness (tests/web)
+#
+# TEXT, if given, is the game's credits and notices, a plain text file
+# (pack/credits makes it): copied beside the page as OUT/web/credits.txt,
+# and inside the page too, a comment in its head, so the one
+# file carries them wherever it goes.
 #
 # DIR, if given, holds the game's icons, PNGs, each used if there:
 # favicon-16.png and favicon-32.png, the tab's, go inside the page;
@@ -45,18 +50,23 @@ set -eu
 fl=$(cd "$(dirname "$0")/.." && pwd)
 FLAGS="--target=wasm32 -msimd128 -mbulk-memory -mnontrapping-fptoint -ffreestanding -nostdlib
        -fno-stack-protector -ffunction-sections -fdata-sections"
-core= data= icons=
+core= data= icons= credits=
 while :; do
     case ${1-} in
     --flags) echo $FLAGS; exit 0 ;;
     --core) core=$2; shift 2 ;;
     --data) data=$2; shift 2 ;;
     --icons) icons=$2; shift 2 ;;
+    --credits) credits=$2; shift 2 ;;
     *) break ;;
     esac
 done
 [ -n "$core" ] || { sed -n '2,9s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 [ -z "$icons" ] || [ -d "$icons" ] || { echo "web/build: no icons at $icons" >&2; exit 2; }
+[ -z "$credits" ] || [ -f "$credits" ] || { echo "web/build: no credits at $credits" >&2; exit 2; }
+# An HTML comment ends at its first -->, so the credits may not hold one.
+[ -z "$credits" ] || ! grep -q -e '<!--' -e '-->' -e '--!>' "$credits" ||
+    { echo "web/build: the credits hold <!--, --> or --!>, which would end the page's comment of them" >&2; exit 2; }
 manifest=${1:-manifest.h}
 out=${2:-build}
 [ -f "$manifest" ] || { echo "web/build: no manifest at $manifest" >&2; exit 2; }
@@ -76,7 +86,7 @@ esac
 [ -f "$data" ] || { echo "web/build: no data file at $data" >&2; exit 2; }
 o=$out/web
 mkdir -p "$o"
-rm -f "$o/main.o" "$o/$id.wasm" "$o/index.html" "$o/manifest.webmanifest" "$o/sw.js" "$o/apple-touch-180.png" \
+rm -f "$o/main.o" "$o/$id.wasm" "$o/index.html" "$o/manifest.webmanifest" "$o/sw.js" "$o/credits.txt" "$o/apple-touch-180.png" \
       "$o/icon-192.png" "$o/icon-512.png" "$o/maskable-512.png"
 
 # shellcheck disable=SC2086
@@ -100,9 +110,18 @@ wasm-ld --no-entry --gc-sections --strip-all -z stack-size=8388608 --stack-first
     --export-if-defined=flop_touch --export-if-defined=flop_size --export-if-defined=flop_band \
     -o "$o/$id.wasm" "$o/main.o" $core
 
+# The credits: a comment in the head, and the file beside the page.
+head=
+if [ -n "$credits" ]; then
+    cp "$credits" "$o/credits.txt"
+    head="<!--
+$(cat "$credits")
+-->
+"
+fi
+
 # The icons: the tab's inside the page, the rest beside it, with the
 # manifest that lists them.
-head=
 if [ -n "$icons" ]; then
     for n in 16 32; do
         [ ! -f "$icons/favicon-$n.png" ] || head="$head<link rel=\"icon\" type=\"image/png\" sizes=\"${n}x$n\" href=\"data:image/png;base64,$(base64 -w0 "$icons/favicon-$n.png")\">
@@ -162,6 +181,7 @@ mv "$o/index.html.tmp" "$o/index.html"
 if [ -n "${sw:-}" ]; then
     files=$(printf '%s\n' "$sw" | sed -n 's/.*"src": "\([^"]*\)".*/"\1"/p' | tr '\n' ',')
     [ ! -f "$o/apple-touch-180.png" ] || files="$files\"apple-touch-180.png\","
+    [ ! -f "$o/credits.txt" ] || files="$files\"credits.txt\","
     build=$(cd "$o" && cat index.html manifest.webmanifest *.png | cksum | cut -d' ' -f1)
     cat > "$o/sw.js" <<EOF
 // build $build: floplib's web/build made this. The page, its manifest and
@@ -188,3 +208,4 @@ echo "$o/$id.wasm: $(wc -c < "$o/$id.wasm") bytes"
 echo "$o/index.html: $(wc -c < "$o/index.html") bytes"
 [ ! -f "$o/manifest.webmanifest" ] || echo "$o/manifest.webmanifest: its icons beside it, for a phone's home screen"
 [ ! -f "$o/sw.js" ] || echo "$o/sw.js: the page offline once installed, from https or localhost"
+[ ! -f "$o/credits.txt" ] || echo "$o/credits.txt: the credits, in the page too"

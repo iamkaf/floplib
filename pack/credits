@@ -1,0 +1,68 @@
+#!/bin/sh
+# pack/credits: a game's credits and the notices its code must carry, as
+# one plain text file for the floppy (CREDITS.TXT beside the executables)
+# and for the web build (web/build --credits). Run from anywhere:
+#
+#   floplib/pack/credits FILE [PART...] > OUT
+#
+# FILE is the game's own credits, written by the game: who made it, and
+# the music, sounds, fonts and models it ships with what their licences ask
+# (an author, a title, a link, the licence's link, what was changed). Then
+# come floplib's, Heddle's and ds5-native's MIT notice, which every game
+# carries (both shells link Heddle's decoder and ds5-native's pad layer),
+# and the notice of each PART the game ships whose licence asks for it to
+# go with the game:
+#
+#   opus     sound/opus.c (SFX_OPUS): libopus's BSD notice (opus/COPYING)
+#   ink      render/ink.c: Noto Serif Medium's copyright and the SIL Open
+#            Font License 1.1 (render/ink-font.txt)
+#   yapper   sound/talk.c: Yapper's MIT notice (yapper/LICENSE) and the
+#            notices of the data its voices hold (yapper/NOTICE)
+#
+# Nothing else floplib ships asks for a notice: the LZMA SDK's encoder
+# (heddle/lzma/) is in the public domain and runs only when a game is
+# built, as stb_image (tools/glb/) does. Every notice is read from the file
+# floplib holds, so a pinned copy brought up to date brings its notice too.
+set -eu
+fl=$(cd "$(dirname "$0")/.." && pwd)
+[ $# -ge 1 ] || { sed -n '6s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+[ -f "$1" ] || { echo "pack/credits: no credits at $1" >&2; exit 2; }
+game=$1
+shift
+for p in "$@"; do
+    case $p in
+        opus) need=opus/COPYING ;;
+        ink) need=render/ink-font.txt ;;
+        yapper) need="yapper/LICENSE yapper/NOTICE" ;;
+        *) echo "pack/credits: no part $p (opus, ink or yapper)" >&2; exit 2 ;;
+    esac
+    for f in $need; do
+        [ -f "$fl/$f" ] || { echo "pack/credits: $p's notice is not in this copy of floplib ($f)" >&2; exit 2; }
+    done
+done
+
+# Heddle and ds5-native are under floplib's own licence, word for word; if
+# that ever changes, each is printed with its own.
+notice() {
+    printf '\n\n%s\n\n' "$1"
+    cat "$2"
+}
+cat "$game"
+if cmp -s "$fl/LICENSE" "$fl/heddle/LICENSE" && cmp -s "$fl/LICENSE" "$fl/ds5/LICENSE"; then
+    notice "Built on floplib (https://github.com/iamkaf/floplib), with Heddle
+(https://github.com/iamkaf/heddle) and ds5-native
+(https://github.com/iamkaf/ds5-native), each under this licence:" "$fl/LICENSE"
+else
+    notice "Built on floplib (https://github.com/iamkaf/floplib), under this licence:" "$fl/LICENSE"
+    notice "Heddle (https://github.com/iamkaf/heddle), under this licence:" "$fl/heddle/LICENSE"
+    notice "ds5-native (https://github.com/iamkaf/ds5-native), under this licence:" "$fl/ds5/LICENSE"
+fi
+for p in "$@"; do
+    case $p in
+        opus) notice "Opus decoding by libopus (https://github.com/xiph/opus), under this licence:" "$fl/opus/COPYING" ;;
+        ink) notice "The lettering is Noto Serif Medium, under the SIL Open Font License 1.1:" "$fl/render/ink-font.txt" ;;
+        yapper)
+            notice "Voices by Yapper (https://github.com/tyrannyme/yapper), under this licence:" "$fl/yapper/LICENSE"
+            notice "Yapper's voices hold data from these works, under these licences:" "$fl/yapper/NOTICE" ;;
+    esac
+done
