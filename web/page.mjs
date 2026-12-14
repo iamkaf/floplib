@@ -163,6 +163,6 @@ try {
   console.error("web/page.mjs: " + e.message);
   code = 1;
 } finally {
-  browser.close();
+  await browser.close();
 }
 process.exit(code);

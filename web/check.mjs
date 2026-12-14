@@ -377,7 +377,7 @@ try {
 } catch (e) {
   if (e.message) fails.push(e.message);
 } finally {
-  browser.close();
+  await browser.close();
   for (const s of servers) { s.close(); s.closeAllConnections(); }
 }
 if (fails.length) { console.log(`FAIL web: ${fails.join("; ")}`); code = 1; }

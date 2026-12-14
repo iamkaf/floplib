@@ -6,7 +6,7 @@
 //   const c = await chrome({ size: [w, h] })   null: no Chrome here
 //   const s = await c.page()                   a new tab: s(method, params)
 //   s.on(f)                                    f(message) for each of its events
-//   c.close()
+//   await c.close()
 //
 // CHROME names the browser; else google-chrome, chromium or
 // chromium-browser on PATH.
@@ -28,7 +28,7 @@ export async function chrome({ size = [390, 844] } = {}) {
     "--no-default-browser-check", "--disable-extensions", "--disable-background-timer-throttling",
     "--disable-renderer-backgrounding", "--autoplay-policy=no-user-gesture-required",
     `--user-data-dir=${profile}`, `--window-size=${size[0]},${size[1]}`, "about:blank"],
-    { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
+    { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], detached: true });   /* a group of its own, to end whole */
   const toChrome = proc.stdio[3], fromChrome = proc.stdio[4];
   let nextId = 1, buf = "";
   const waiting = new Map(), handlers = [];
@@ -62,9 +62,11 @@ export async function chrome({ size = [390, 844] } = {}) {
       s.on = f => handlers.push(m => { if (m.sessionId === sessionId) f(m); });
       return s;
     },
-    close() {
-      proc.kill("SIGKILL");
-      rmSync(profile, { recursive: true, force: true });
+    async close() {                    /* Chrome gone first: it writes its profile until it is */
+      try { process.kill(-proc.pid, "SIGKILL"); } catch { proc.kill("SIGKILL"); }
+      await gone;
+      await new Promise(r => setTimeout(r, 200));   /* its other processes, gone with the group */
+      try { rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
     },
   };
 }
