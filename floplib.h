@@ -26,7 +26,7 @@
                          threads (flop_size and flop_band, below); GAME_W
                          and GAME_H are then its least and first size
      GAME_TIME           1: the core keeps time to its sound, and defines
-                         flop_time (below), which the shells then call;
+                         flop_time (below), which every shell then calls;
                          unset or 0, no shell carries the clock
 
    and, as strings, the names the shells use: GAME_NAME (the window's
@@ -461,8 +461,8 @@ void        flop_touch(const struct flop_touch *t);
 
 /* ---- time: what the player heard, for a game that keeps time to its sound ---- */
 
-/* A game with GAME_TIME 1 defines flop_time, and the Linux and Windows
-   shells and the harness call it before each tick with the time of this tick and of every press and release since the last,
+/* A game with GAME_TIME 1 defines flop_time, and every shell, the harness
+   too, calls it before each tick with the time of this tick and of every press and release since the last,
    each as a frame of the core's own sound: the frame the player was
    hearing then. Frames count from this tick's first (0, the first frame
    of the audio this tick will make), so they are negative: what is heard

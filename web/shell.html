@@ -160,11 +160,15 @@ let audio = null, node = null, out = null;
 const worklet = `registerProcessor("flop", class extends AudioWorkletProcessor {
   constructor(o) { super(); const p = o.processorOptions; this.q = []; this.at = 0; this.ch = p.ch; this.step = p.rate / sampleRate;
     this.most = p.most; this.block = p.block; this.want = 3 * p.block; this.held = 0; this.playing = false; this.g = 0; this.l = 0; this.r = 0;
-    this.port.onmessage = e => { if (e.data === 0) { this.q = []; this.at = 0; this.held = 0; this.playing = false; return; }
-      this.q.push(e.data); this.held += e.data.length / this.ch;
-      while (this.q.length > this.most) this.held -= this.q.shift().length / this.ch - this.at, this.at = 0; }; }
+    this.cores = []; this.told = 0;
+    this.port.onmessage = e => { if (e.data === 0) { this.q = []; this.cores = []; this.at = 0; this.held = 0; this.playing = false; return; }
+      this.q.push(e.data.f); this.cores.push(e.data.core); this.held += e.data.f.length / this.ch;
+      while (this.q.length > this.most) this.held -= this.q.shift().length / this.ch - this.at, this.cores.shift(), this.at = 0; }; }
   process(_, out) {
     const l = out[0][0], r = out[0][1] || l, ch = this.ch, m = l.length;
+    /* the song clock: the core's frame this quantum begins at, by the context's frame, every eighth quantum */
+    if (this.playing && this.q.length && ++this.told % Math.max(1, 1024 / m | 0) === 0)
+      this.port.postMessage([typeof currentFrame === "number" ? currentFrame : this.frame, this.cores[0] + this.at]);
     /* nothing plays until want frames are queued; run dry, it fades out and
        waits for them again, half a tick more each time */
     if (!this.playing && this.held >= this.want) this.playing = true;
@@ -180,7 +184,7 @@ const worklet = `registerProcessor("flop", class extends AudioWorkletProcessor {
         this.l = nb ? l0 + (nb[kk * ch] - l0) * f : l0;
         this.r = nb ? r0 + ((ch > 1 ? nb[kk * ch + 1] : nb[kk * ch]) - r0) * f : r0;
         this.at += step; this.held -= step;
-        if (this.at >= n) { this.at -= n; this.q.shift(); }
+        if (this.at >= n) { this.at -= n; this.q.shift(); this.cores.shift(); }
         this.g += (1 - this.g) * 0.01;
       } else this.g *= 0.99;   /* in and out over a few ms, never a click */
       l[i] = this.l * this.g; r[i] = this.r * this.g;
@@ -215,15 +219,16 @@ async function startSound() {
   } catch (e) {
     if (audio.sampleRate === RATE && soundPath !== "script") {
       let at = 0, lead = 3 / HZ;
-      node = { connect: () => {}, port: { postMessage: m => {
-        if (m === 0) { at = 0; return; }
-        const n = m.length / CH, b = audio.createBuffer(2, n, RATE), l = b.getChannelData(0), r = b.getChannelData(1);
+      node = { connect: () => {}, port: { postMessage: mc => {
+        if (mc === 0) { at = 0; return; }
+        const m = mc.f, n = m.length / CH, b = audio.createBuffer(2, n, RATE), l = b.getChannelData(0), r = b.getChannelData(1);
         for (let i = 0; i < n; i++) l[i] = m[i * CH], r[i] = m[i * CH + CH - 1];
         const now = audio.currentTime;
         if (at < now + 0.002) { if (at && lead < 8 / HZ) lead += 0.5 / HZ; at = now + lead; }   /* behind: the cushion again, larger */
         else if (at > now + 2 * lead + 4 / HZ) return;                                  /* far ahead (the clocks drift): let a tick go */
         const src = audio.createBufferSource();
         src.buffer = b, src.connect(out), src.start(at);
+        clockSee(at * RATE, mc.core);
         at += n / RATE;
       } } };
       return;
@@ -231,19 +236,67 @@ async function startSound() {
     const P = new Function("sampleRate", "let made; const AudioWorkletProcessor = class { constructor() { this.port = {}; } };" +
       "const registerProcessor = (n, c) => made = c;" + worklet + "; return made;")(audio.sampleRate);
     const p = new P({ processorOptions: opts }), sp = audio.createScriptProcessor(4096, 0, 2);
-    sp.onaudioprocess = e => p.process(null, [[e.outputBuffer.getChannelData(0), e.outputBuffer.getChannelData(1)]]);
+    sp.onaudioprocess = e => { p.frame = e.playbackTime * audio.sampleRate; p.process(null, [[e.outputBuffer.getChannelData(0), e.outputBuffer.getChannelData(1)]]); };
     node = { port: { postMessage: m => p.port.onmessage({ data: m }) }, connect: d => sp.connect(d) };
+    p.port.postMessage = m => clockSee(m[0], m[1]);
   }
+  if (node.port.onmessage !== undefined) node.port.onmessage = e => clockSee(e.data[0], e.data[1]);
   node.connect(out);
+}
+
+/* ---- the song clock (floplib.h's flop_time; base/clock.h is the C one) ----
+   A line, the core's frame heard against the page's clock (ms), through
+   what the sound says: the core's frame at a frame of the context's, and
+   the context's frame heard at a performance time by getOutputTimestamp,
+   which counts the output's own latency, or, without it, by outputLatency
+   and baseLatency. Each report moves the line a sixteenth of the way, and
+   its slope a little; three in a row far off start it again. */
+const ck = { have: false, far: 0, t0: 0, h0: 0, slope: RATE / 1000, known: 0, ev: [], lost: 0 };
+let madeFrames = 0;                               /* the core's frames made: the next tick's first */
+function heardAt(cf) {                            /* performance ms at which context frame cf is heard */
+  const ts = audio.getOutputTimestamp ? audio.getOutputTimestamp() : null;
+  if (ts && ts.performanceTime > 0) return ts.performanceTime + (cf / audio.sampleRate - ts.contextTime) * 1000;
+  return performance.now() + (cf / audio.sampleRate - audio.currentTime + (audio.outputLatency || 0) + (audio.baseLatency || 0)) * 1000;
+}
+function clockSee(cf, core) {
+  if (!hasTime || !Number.isFinite(core)) return;   /* no timed game, or samples a check played */
+  const t = heardAt(cf);
+  const p = ck.h0 + (t - ck.t0) * ck.slope, e = core - p, dt = t - ck.t0;
+  ck.known = audio.getOutputTimestamp || audio.outputLatency ? 2 : 1;
+  const off = Math.abs(e) > RATE / 100 || dt <= 0;
+  if (!ck.have || dt > 1000 || (off && ++ck.far >= 3)) { ck.have = true; ck.far = 0; ck.t0 = t; ck.h0 = core; ck.slope = RATE / 1000; return; }
+  if (off) return;
+  ck.far = 0, ck.h0 = p + e / 16, ck.t0 = t;
+  ck.slope = Math.max(RATE / 1000 * 0.99, Math.min(RATE / 1000 * 1.01, ck.slope + e / 1024 / Math.max(dt, 1)));
+}
+function stamp(kind, code, down, t) { if (!hasTime) return; if (ck.ev.length < 32) ck.ev.push([kind, code, down, t]); else ck.lost++; }
+const hasTime = typeof X.flop_time === "function", TIME = X.web_time();
+function stampTick() {
+  if (!hasTime) return;                           /* a game that keeps no time (GAME_TIME): none of it */
+  const now = performance.now(), dv = new DataView(mem.buffer);
+  if (!ck.have) ck.t0 = now, ck.h0 = madeFrames, ck.known = 0;
+  const at = t => ck.h0 + (Math.min(t, now) - ck.t0) * ck.slope - madeFrames;
+  const heard = Math.min(0, at(now));
+  ck.ev.sort((a, b) => a[3] - b[3]);
+  dv.setInt32(TIME, Math.round(heard), true);
+  dv.setUint8(TIME + 4, ck.ev.length); dv.setUint8(TIME + 5, Math.min(255, ck.lost)); dv.setUint8(TIME + 6, ck.known);
+  ck.ev.forEach(([kind, code, down, t], i) => {
+    const o = TIME + 8 + 8 * i;
+    dv.setUint8(o, kind); dv.setUint8(o + 1, down); dv.setUint16(o + 2, code, true);
+    dv.setInt32(o + 4, Math.round(Math.min(heard, at(t))), true);
+  });
+  ck.ev = []; ck.lost = 0;
+  if (hasTime) X.flop_time(TIME);
 }
 function sound() {
   if (!node || audio.state !== "running") return;
   const s = new Int16Array(mem.buffer, X.web_audio(), SAMPLES * CH), f = new Float32Array(s.length);
   for (let i = 0; i < s.length; i++) f[i] = s[i] / 32768;
-  play(f);
+  play(f, madeFrames - SAMPLES);
 }
-/* a tick's samples, CH to a frame from -1 to 1, to whichever path plays them */
-function play(f) { node.port.postMessage(f, [f.buffer]); }
+/* a tick's samples, CH to a frame from -1 to 1, to whichever path plays
+   them; core, the core's frame they begin at, for the song clock */
+function play(f, core) { node.port.postMessage({ f, core }, [f.buffer]); }
 
 /* ---- the keyboard ---- */
 const HID = {};
@@ -268,13 +321,13 @@ addEventListener("keydown", e => {
     return;
   }
   const k = HID[e.code];
-  if (k !== undefined) { down[k >> 3] |= 1 << (k & 7); pressed[k >> 3] |= 1 << (k & 7); }
+  if (k !== undefined) { if (!e.repeat) stamp(1, k, 1, e.timeStamp); down[k >> 3] |= 1 << (k & 7); pressed[k >> 3] |= 1 << (k & 7); }
   const t = e.key === "Backspace" ? 8 : e.key === "Enter" ? 10 : e.key === "Escape" ? 27
           : e.key.length === 1 && !e.ctrlKey && !e.metaKey && !(e.altKey && !e.getModifierState("AltGraph")) ? e.key.charCodeAt(0) : 0;
   if (t && t < 256 && typed.length < 15) typed.push(t);
   if (k !== undefined && !(e.ctrlKey && (e.code === "KeyR" || e.code === "KeyW")) && e.code !== "F5" && e.code !== "F11" && e.code !== "F12") e.preventDefault();
 });
-addEventListener("keyup", e => { const k = HID[e.code]; if (k !== undefined) down[k >> 3] &= ~(1 << (k & 7)); });
+addEventListener("keyup", e => { const k = HID[e.code]; if (k !== undefined) stamp(1, k, 0, e.timeStamp), down[k >> 3] &= ~(1 << (k & 7)); });
 /* The page in front or not: away from it, the game waits, silent, with no
    key held and the mouse let go (floplib.h's flop_want). */
 let away = false;
@@ -295,9 +348,10 @@ addEventListener("pointerdown", e => {
     return;
   }
   buttons = mouseBits(e.buttons); clicked |= BIT[e.button] || 0;
+  if (BIT[e.button]) stamp(2, BIT[e.button], 1, e.timeStamp);
   mx = e.clientX, my = e.clientY;
 });
-addEventListener("pointerup", e => { if (e.pointerType === "mouse") buttons = mouseBits(e.buttons); });
+addEventListener("pointerup", e => { if (e.pointerType === "mouse") { if (BIT[e.button] && buttons & BIT[e.button]) stamp(2, BIT[e.button], 0, e.timeStamp); buttons = mouseBits(e.buttons); } });
 addEventListener("pointermove", e => {
   if (e.pointerType !== "mouse") return;
   if (locked) dx += e.movementX, dy += e.movementY;
@@ -335,16 +389,16 @@ function finger(e, isDown) {
   startSound();
   let f = fingers.get(e.pointerId);
   if (!f && !isDown) return;
-  if (!f) { f = { id: nextId, x: 0, y: 0, down: 1 }; nextId = nextId % 65535 + 1; fingers.set(e.pointerId, f); }
+  if (!f) { f = { id: nextId, x: 0, y: 0, down: 1 }; nextId = nextId % 65535 + 1; fingers.set(e.pointerId, f); stamp(3, f.id, 1, e.timeStamp); }
   f.x = e.clientX, f.y = e.clientY;
-  if (e.type === "pointerup" || e.type === "pointercancel") f.down = 0;
+  if (e.type === "pointerup" || e.type === "pointercancel") f.down = 0, stamp(3, f.id, 0, e.timeStamp);
 }
 for (const t of ["pointerdown", "pointermove", "pointerup", "pointercancel"])
   canvas.parentElement.addEventListener(t, e => finger(e, t === "pointerdown"), { passive: false });
 addEventListener("touchend", () => startSound());
 
 /* ---- the pads ---- */
-const rumbling = [0, 0, 0, 0];
+const rumbling = [0, 0, 0, 0], padWas = [0, 0, 0, 0];
 function axis(v) { return Math.max(-32768, Math.min(32767, Math.round(v * 32767))); }
 /* the pads a page may read: none where the browser refuses */
 function gamepads() { try { return navigator.getGamepads ? navigator.getGamepads() : []; } catch (e) { return []; } }
@@ -360,6 +414,8 @@ function pads(dv) {
     let w = b(0) << 12 | b(1) << 13 | b(2) << 14 | b(3) << 15 | b(4) << 8 | b(5) << 9 | b(8) << 5 | b(9) << 4 |
             b(10) << 6 | b(11) << 7 | b(12) | b(13) << 1 | b(14) << 2 | b(15) << 3;
     dv.setUint16(o, w, true);
+    const was = padWas[n]; padWas[n] = w;
+    for (let c = was ^ w, bit; c; c &= c - 1) bit = c & -c, stamp(4 + n, bit, w & bit ? 1 : 0, p.timestamp || performance.now());
     dv.setUint8(o + 2, Math.round(v(6) * 255)); dv.setUint8(o + 3, Math.round(v(7) * 255));
     dv.setInt16(o + 4, axis(p.axes[0] || 0), true); dv.setInt16(o + 6, axis(-(p.axes[1] || 0)), true);
     dv.setInt16(o + 8, axis(p.axes[2] || 0), true); dv.setInt16(o + 10, axis(-(p.axes[3] || 0)), true);
@@ -437,6 +493,8 @@ let ended = false;
 const times = [];
 function tick(skip) {
   const bits = input();
+  stampTick();
+  madeFrames += SAMPLES;
   const t0 = performance.now();
   const quit = X.web_tick(picW, picH, skip ? 1 : 0);
   times.push(performance.now() - t0);

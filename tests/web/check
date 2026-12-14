@@ -3,7 +3,9 @@
 # wasm32 by clang with web/build's flags, linked with web/main.c into the
 # page by web/build, and played by Node (tests/web/run.mjs) with the input
 # of a session the native harness keeps of example/check/script: every
-# tick's picture, sound and state the same as gcc's harness gives; and
+# tick's picture, sound and state the same as gcc's harness gives; the
+# same of the example's core timed (tests/timed/core.c, GAME_TIME), its
+# session's times changed, so flop_time is given as the harness gives it; and
 # base/fix.c's square root in WebAssembly (tests/web/sqrt.mjs); a page
 # built with icons (--icons) and with credits (--credits, made by
 # pack/credits) as web/build says, and where Chrome is, served installable
@@ -32,6 +34,27 @@ check/harness/build --keep example/manifest.h "$o/harness" example/core.c base/r
 node tests/web/run.mjs "$o/web/flexample.wasm" build/example/EXAMPLE.DAT "$o/session/session.txt" 240 > "$o/web.txt"
 cmp -s "$o/native.txt" "$o/web.txt" || { diff "$o/native.txt" "$o/web.txt" | head -5; echo "FAIL web: the module plays the script otherwise than gcc's harness"; exit 1; }
 echo "ok web: the module plays 240 ticks as gcc's harness does"
+
+# Timed: a session's times (dev/keep.c's "t" lines), each heard 50 ms back
+# and each stamp 100 frames more, played by the module as by the harness.
+mkdir -p "$o/timed/core" "$o/timed/s2"
+{ cat example/manifest.h; echo '#define GAME_TIME 1'; } > "$o/timed/manifest.h"
+objs=
+for f in tests/timed/core base/rt base/data sound/sfx sound/place base/fix heddle/unpack heddle/unsplit; do
+    # shellcheck disable=SC2086
+    clang $(web/build --flags) -std=c11 -O2 -Wall -Wextra -Werror -Iexample -include "$o/timed/manifest.h" -c "$f.c" -o "$o/timed/core/${f##*/}.o"
+    objs="$objs $o/timed/core/${f##*/}.o"
+done
+web/build --core "$objs" --data build/example/EXAMPLE.DAT "$o/timed/manifest.h" "$o/timed" >/dev/null
+check/harness/build --keep "$o/timed/manifest.h" "$o/timed/harness" tests/timed/core.c base/rt.c base/data.c \
+    heddle/unpack.c heddle/unsplit.c sound/sfx.c sound/place.c base/fix.c
+"$o/timed/harness" -d build/example/EXAMPLE.DAT -s example/check/script -n 240 -k "$o/timed/s1" > /dev/null
+awk '$1 == "t" { x = "a0f6ffff" substr($3, 9, 8); for (i = 17; i < length($3); i += 16) x = x substr($3, i, 8) "3cf6ffff"; $3 = x } { print }' \
+    "$o/timed/s1/session.txt" > "$o/timed/s2/session.txt"
+"$o/timed/harness" -d build/example/EXAMPLE.DAT -p "$o/timed/s2/session.txt" -n 240 > "$o/timed/native.txt"
+node tests/web/run.mjs "$o/timed/web/flexample.wasm" build/example/EXAMPLE.DAT "$o/timed/s2/session.txt" 240 > "$o/timed/web.txt"
+cmp -s "$o/timed/native.txt" "$o/timed/web.txt" || { diff "$o/timed/native.txt" "$o/timed/web.txt" | head -5; echo "FAIL web: the timed module plays a session's times otherwise than gcc's harness"; exit 1; }
+echo "ok web: the timed module plays a session's times as gcc's harness does"
 
 mkdir -p "$o/sqrt"
 # shellcheck disable=SC2086

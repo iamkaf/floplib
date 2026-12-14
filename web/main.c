@@ -18,6 +18,7 @@
      web_info(k)          the manifest's numbers and names, by k (below)
      web_input()          the struct flop_input the next tick reads
      web_touch()          the struct flop_touch flop_touch reads
+     web_time()           the struct flop_time flop_time reads
      web_pixels()         the picture (FLOP_MAX_W by FLOP_MAX_H words at most)
      web_rgba(n)          the picture's first n pixels as a canvas's bytes
      web_audio()          the tick's sound
@@ -40,6 +41,7 @@
 
 static struct flop_input input;
 static struct flop_touch touch;
+static struct flop_time stamps;
 static uint32_t pixels[FLOP_MAX_W * FLOP_MAX_H];
 static uint32_t rgba[FLOP_MAX_W * FLOP_MAX_H];
 static int16_t audio[FLOP_SAMPLES * FLOP_CHANNELS];
@@ -51,6 +53,7 @@ static uint32_t pointer[FLOP_POINTER_W * FLOP_POINTER_H];
 
 WEB struct flop_input *web_input(void) { return &input; }
 WEB struct flop_touch *web_touch(void) { return &touch; }
+WEB struct flop_time *web_time(void) { return &stamps; }
 WEB uint32_t *web_pixels(void) { return pixels; }
 WEB int16_t *web_audio(void) { return audio; }
 WEB uint8_t *web_slot(void) { return slot; }
