@@ -82,7 +82,7 @@ static int gl_write(const char *path, const uint8_t *d, size_t n)
 
 /* ---------------------------------------------------------------- messages */
 
-static int quiet;
+static int quiet, version2;
 static const char *src_name = "";
 
 static void out_str(char *b, int *n, const char *s)
@@ -1698,6 +1698,322 @@ static void do_streams(struct mesh_out *mo, int nm)
             put8(&sec[S_IDX], t8[4 * i + (uint32_t)k]);
 }
 
+/* ---------------------------------------------------------------- version 3 */
+
+/* Version 3 (FORMAT.md) is version 2 made smaller, here from the version 2
+   file just made, as tests/reference.py's pack3 makes it. A flat mesh
+   (each face's corners share one normal) keeps each corner once, without
+   its normal, which the reader works out from the face's corners, or takes
+   from a list of the faces given one; and the keys are kept as steps, the
+   times as frames where they are whole ones. Off by default, two
+   roundings: -n DEG works a flat face's normal out when it is within DEG
+   degrees of its own, and -k BITS keeps translations to 1 / 2^BITS m. */
+static int round_deg = -1, round_key = -1;
+
+/* the normal the reader works out for a face from its corners' u16
+   positions (FORMAT.md; reference.py's derive) */
+static void derive(const uint32_t q[3][3], int n[3])
+{
+    int64_t e[3], f[3], x[3], big;
+    uint64_t s = 0, l, b;
+    int k;
+
+    for (k = 0; k < 3; k++) e[k] = (int64_t)q[1][k] - q[0][k], f[k] = (int64_t)q[2][k] - q[0][k];
+    x[0] = e[1] * f[2] - e[2] * f[1], x[1] = e[2] * f[0] - e[0] * f[2], x[2] = e[0] * f[1] - e[1] * f[0];
+    for (;;) {
+        for (big = 0, k = 0; k < 3; k++) big = x[k] < 0 ? (-x[k] > big ? -x[k] : big) : (x[k] > big ? x[k] : big);
+        if (big < (int64_t)1 << 30)
+            break;
+        for (k = 0; k < 3; k++) x[k] >>= 1;
+    }
+    for (k = 0; k < 3; k++) s += (uint64_t)(x[k] * x[k]);
+    for (l = 0, b = (uint64_t)1 << 30; b; b >>= 1)   /* the integer square root, a bit at a time: under 2^31 */
+        if ((l + b) * (l + b) <= s) l += b;
+    for (k = 0; k < 3; k++) {
+        int64_t num = 254 * x[k] + (int64_t)l, d = 2 * (int64_t)l, v;
+        if (!l) { n[k] = 0; continue; }
+        v = num >= 0 ? num / d : -((-num + d - 1) / d);
+        n[k] = v > 127 ? 127 : v < -127 ? -127 : (int)v;
+    }
+}
+
+/* cos of deg degrees by its series in doubles, + - * / alone */
+static double cosine(double deg)
+{
+    double x = deg * (3.141592653589793 / 180.0), term = 1.0, s = 1.0;
+    int n;
+
+    for (n = 1; n < 13; n++) {
+        term = term * (-(x * x)) / (double)((2 * n - 1) * (2 * n));
+        s = s + term;
+    }
+    return s;
+}
+
+static int near_n(const int a[3], const int b[3], double cos)
+{
+    int64_t dot = 0, aa = 0, bb = 0;
+    int k;
+
+    for (k = 0; k < 3; k++) dot += a[k] * b[k], aa += a[k] * a[k], bb += b[k] * b[k];
+    return dot > 0 && (double)dot >= cos * gl_sqrt((double)aa * (double)bb);
+}
+
+static void le32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8), p[2] = (uint8_t)(v >> 16), p[3] = (uint8_t)(v >> 24); }
+
+static uint32_t zigzag(uint32_t d) { return d << 1 ^ (uint32_t)-(int32_t)(d >> 31); }
+
+/* n-byte numbers into planes: every one's byte 0, then every byte 1 ... */
+static void planes(struct buf *b, const uint32_t *v, size_t n, int bytes)
+{
+    size_t i;
+    int k;
+
+    for (k = 0; k < bytes; k++)
+        for (i = 0; i < n; i++)
+            put8(b, v[i] >> 8 * k);
+}
+
+/* vertex i of a mesh but its normal, as bytes: its corner */
+static size_t corner(const uint8_t *const *S, uint32_t NV, uint32_t NT, uint32_t NC, uint32_t NS, int has, uint32_t at,
+                     const uint32_t first[4], uint32_t i, uint8_t key[22])
+{
+    size_t n = 0;
+    int k;
+
+    for (k = 0; k < 6; k++) key[n++] = S[S_POS][(uint32_t)k * NV + at];
+    if (has & HAS_T) for (k = 0; k < 4; k++) key[n++] = S[S_UV][(uint32_t)k * NT + first[1] + i];
+    if (has & HAS_C) for (k = 0; k < 4; k++) key[n++] = S[S_COL][(uint32_t)k * NC + first[2] + i];
+    if (has & HAS_S) for (k = 0; k < 8; k++) key[n++] = S[S_SKV][(uint32_t)k * NS + first[3] + i];
+    return n;
+}
+
+struct u32s { uint32_t *v; size_t n, cap; };
+
+static void add(struct u32s *a, uint32_t v)
+{
+    if (a->n == a->cap)
+        a->v = grow(a->v, sizeof *a->v * (a->cap = a->cap * 2 + 1024));
+    a->v[a->n++] = v;
+}
+
+static void pack3(const uint8_t *f, struct buf *out)
+{
+    const uint8_t *S[S_COUNT], *r;
+    uint32_t L[S_COUNT], at = 8 + 4 * S_COUNT, NV, NN, NT, NC, NS, NI, mi, nm, i, k;
+    int wide2 = f[6] & 1, wide3 = 0;
+    double cos = round_deg >= 0 ? cosine(round_deg) : 0;
+    struct buf sec3[S_COUNT + 1];
+    struct u32s pos = { 0 }, nrm = { 0 }, uv = { 0 }, col = { 0 }, skv = { 0 }, idx = { 0 }, gaps = { 0 }, given = { 0 };
+    uint32_t face = 0, after = 0;
+
+    memset(sec3, 0, sizeof sec3);
+    for (i = 0; i < S_COUNT; i++)
+        S[i] = f + at, L[i] = rd32(f + 8 + 4 * i), at += L[i];
+    NV = L[S_POS] / 6, NN = L[S_NRM] / 3, NT = L[S_UV] / 4, NC = L[S_COL] / 4, NS = L[S_SKV] / 8;
+    NI = L[S_IDX] / (wide2 ? 3 : 2);
+    put(&sec3[S_PART], S[S_PART], L[S_PART]);
+    nm = L[S_MESH] / 56;
+
+#define CODE(i) ((uint32_t)S[S_IDX][i] | (uint32_t)S[S_IDX][NI + (i)] << 8 | (wide2 ? (uint32_t)S[S_IDX][2 * NI + (i)] << 16 : 0))
+    for (mi = 0; mi < nm; mi++) {
+        uint8_t rec[56];
+        uint32_t p0, np, vf, vc, first[4], p, nt = 0, *tri;
+        int has, flat;
+        struct u32s *str[3] = { &uv, &col, &skv };
+
+        r = S[S_MESH] + 56 * mi;
+        memcpy(rec, r, 56);
+        p0 = rd16(r + 4), np = rd16(r + 6), vf = rd32(r + 8), vc = rd32(r + 12), has = r[54];
+        for (k = 0; k < 4; k++) first[k] = rd32(r + 16 + 4 * k);
+        for (p = p0; p < p0 + np; p++)
+            nt += rd32(S[S_PART] + 16 * p + 8) / 3;
+        tri = alloc(sizeof *tri * (3 * (size_t)nt + 1));
+        for (nt = 0, p = p0; p < p0 + np; p++) {   /* every face, as its vertices' numbers */
+            const uint8_t *pr = S[S_PART] + 16 * p;
+            uint32_t hw = rd32(pr + 12), a = rd32(pr + 4), c = rd32(pr + 8), code;
+            for (i = a; i < a + c; i++, nt++) {
+                code = CODE(i);
+                tri[nt] = hw - code;
+                hw += code == 0;
+            }
+        }
+        nt /= 3;
+        flat = (has & HAS_N) && nt > 0;
+        for (i = 0; flat && i < nt; i++)
+            for (k = 0; k < 3; k++)
+                if (S[S_NRM][k * NN + first[0] + tri[3 * i]] != S[S_NRM][k * NN + first[0] + tri[3 * i + 1]] ||
+                    S[S_NRM][k * NN + first[0] + tri[3 * i]] != S[S_NRM][k * NN + first[0] + tri[3 * i + 2]])
+                    flat = 0;
+        le32(rec + 8, (uint32_t)pos.n);
+        for (k = 0; k < 3; k++)
+            if (has & 2 << k)
+                le32(rec + 20 + 4 * k, (uint32_t)str[k]->n);
+        if (flat) {
+            /* each corner (a vertex but its normal) numbered as first used:
+               a vertex's corner is new where its number is, as vertices are
+               numbered as first used too */
+            uint32_t *cof = alloc(sizeof *cof * (size_t)(vc + 1)), *head, *next, *made, nc = 0, nmade = 0, tsize = 16;
+            uint32_t *table, chw = 0, t;
+            while (tsize < vc * 2) tsize <<= 1;
+            table = alloc(sizeof *table * tsize);
+            for (i = 0; i < vc; i++) {
+                uint8_t key[22], o[22];
+                uint32_t h = 2166136261u, s;
+                size_t n = corner(S, NV, NT, NC, NS, has, vf + i, first, i, key);
+                for (k = 0; k < n; k++) h = (h ^ key[k]) * 16777619u;
+                for (h &= tsize - 1; (s = table[h]); h = (h + 1) & (tsize - 1))
+                    if (corner(S, NV, NT, NC, NS, has, vf + s - 1, first, s - 1, o) == n && !memcmp(o, key, n))
+                        break;
+                if (s)
+                    cof[i] = cof[s - 1];
+                else {
+                    table[h] = i + 1;
+                    cof[i] = nc++;
+                    add(&pos, vf + i);
+                    if (has & HAS_T) add(&uv, first[1] + i);
+                    if (has & HAS_C) add(&col, first[2] + i);
+                    if (has & HAS_S) add(&skv, first[3] + i);
+                }
+            }
+            gl_free(table);
+            head = alloc(sizeof *head * (size_t)(nc + 1));
+            next = alloc(sizeof *next * (3 * (size_t)nt + 1));
+            made = alloc(sizeof *made * (3 * (size_t)nt + 1));
+            for (i = 0; i < nc; i++) head[i] = 0xffffffff;
+            for (t = 0, p = p0; p < p0 + np; p++) {
+                uint32_t n3 = rd32(S[S_PART] + 16 * p + 8) / 3, end = t + n3;
+                le32(sec3[S_PART].d + 16 * p + 12, chw);
+                for (; t < end; t++) {
+                    uint32_t q[3][3], c, s;
+                    int d[3], st[3], *use;
+                    for (c = 0; c < 3; c++) {
+                        uint32_t cid = cof[tri[3 * t + c]];
+                        add(&idx, cid == chw ? 0 : chw - cid);
+                        chw += cid == chw;
+                        for (k = 0; k < 3; k++)
+                            q[c][k] = (uint32_t)S[S_POS][2 * k * NV + vf + tri[3 * t + c]] |
+                                      (uint32_t)S[S_POS][(2 * k + 1) * NV + vf + tri[3 * t + c]] << 8;
+                    }
+                    for (k = 0; k < 3; k++) st[k] = (int8_t)S[S_NRM][k * NN + first[0] + tri[3 * t]];
+                    derive((const uint32_t (*)[3])q, d);
+                    if ((round_deg < 0 ? memcmp(d, st, sizeof d) != 0 : !near_n(d, st, cos)) || face - after == 65535) {
+                        add(&gaps, face - after);
+                        add(&given, (uint32_t)(st[0] & 255) | (uint32_t)(st[1] & 255) << 8 | (uint32_t)(st[2] & 255) << 16);
+                        after = face + 1, use = st;
+                    } else
+                        use = d;
+                    face++;
+                    for (c = 0; c < 3; c++) {      /* the vertices the reader makes: a corner and a normal, once */
+                        uint32_t cid = cof[tri[3 * t + c]], un = (uint32_t)(use[0] & 255) | (uint32_t)(use[1] & 255) << 8 | (uint32_t)(use[2] & 255) << 16;
+                        for (s = head[cid]; s != 0xffffffff && made[s] != un; s = next[s])
+                            ;
+                        if (s == 0xffffffff)
+                            made[nmade] = un, next[nmade] = head[cid], head[cid] = nmade++;
+                    }
+                }
+            }
+            le32(rec + 12, nc), le32(rec + 16, nmade);
+            rec[54] = (uint8_t)(has | 16);
+            wide3 |= nc > 65536;
+            gl_free(cof), gl_free(head), gl_free(next), gl_free(made);
+        } else {
+            for (i = 0; i < vc; i++) add(&pos, vf + i);
+            if (has & HAS_N) {
+                le32(rec + 16, (uint32_t)nrm.n);
+                for (i = 0; i < vc; i++) add(&nrm, first[0] + i);
+            }
+            for (k = 0; k < 3; k++)
+                if (has & 2 << k)
+                    for (i = 0; i < vc; i++) add(str[k], first[k + 1] + i);
+            for (p = p0; p < p0 + np; p++) {
+                const uint8_t *pr = S[S_PART] + 16 * p;
+                for (i = rd32(pr + 4); i < rd32(pr + 4) + rd32(pr + 8); i++) add(&idx, CODE(i));
+            }
+            wide3 |= vc > 65536;
+        }
+        put(&sec3[S_MESH], rec, 56);
+        gl_free(tri);
+    }
+#undef CODE
+
+    {   /* the keys: times as frames where they are whole ones, values as steps, translations rounded if asked */
+        struct u32s times = { 0 }, values = { 0 };
+        uint32_t na = L[S_ANIM] / 16, a, c;
+        for (a = 0; a < na; a++) {
+            const uint8_t *ar = S[S_ANIM] + 16 * a;
+            uint32_t c0 = rd16(ar + 4), nch = rd16(ar + 6), fps = 0, any = 0;
+            for (c = c0; c < c0 + nch; c++) any |= rd32(S[S_CHAN] + 16 * c + 8);
+            for (fps = any ? 1 : 256; fps < 256; fps++) {   /* the fewest frames a second at which every key is on one */
+                int ok = 1;
+                for (c = c0; ok && c < c0 + nch; c++) {
+                    const uint8_t *cr = S[S_CHAN] + 16 * c;
+                    for (k = 0; ok && k < rd32(cr + 8); k++) {
+                        uint64_t t = rd32(S[S_KEYT] + 4 * (rd32(cr + 4) + k)), fr = (t * fps + 32768) >> 16;
+                        ok = (fr * 131072 + fps) / (2 * fps) == t;
+                    }
+                }
+                if (ok)
+                    break;
+            }
+            fps &= 255;
+            put(&sec3[S_ANIM], ar, 12);
+            put32(&sec3[S_ANIM], rd32(ar + 12) | fps << 8);
+            for (c = c0; c < c0 + nch; c++) {
+                const uint8_t *cr = S[S_CHAN] + 16 * c;
+                uint32_t nk = rd32(cr + 8), per = (cr[2] == 1 ? 4u : 3u) * (cr[3] == 2 ? 3u : 1u), prev = 0;
+                int sh = round_key >= 0 && cr[2] == 0 && round_key < 16 ? 16 - round_key : 0;
+                int32_t last[12] = { 0 };
+                if (nk >= 1u << 24)
+                    die(": a channel of %u keys: at most 16777215", nk);
+                put(&sec3[S_CHAN], cr, 4);
+                put16(&sec3[S_CHAN], nk), put8(&sec3[S_CHAN], nk >> 16), put8(&sec3[S_CHAN], (uint32_t)sh);
+                for (k = 0; k < nk; k++) {
+                    uint64_t t = rd32(S[S_KEYT] + 4 * (rd32(cr + 4) + k));
+                    uint32_t fr = fps ? (uint32_t)((t * fps + 32768) >> 16) : (uint32_t)t;
+                    add(&times, fr - prev);
+                    prev = fr;
+                }
+                for (k = 0; k < nk * per; k++) {
+                    int64_t x = (int32_t)rd32(S[S_KEYV] + rd32(cr + 12) + 4 * k);
+                    if (sh) {
+                        int64_t lo = -((int64_t)1 << 31 >> sh), hi = (((int64_t)1 << 31) - 1) >> sh;
+                        x = (x + ((int64_t)1 << sh >> 1)) >> sh;
+                        x = x < lo ? lo : x > hi ? hi : x;
+                    }
+                    add(&values, zigzag((uint32_t)x - (uint32_t)last[k % per]));
+                    last[k % per] = (int32_t)x;
+                }
+            }
+        }
+        planes(&sec3[S_KEYT], times.v, times.n, 4);
+        planes(&sec3[S_KEYV], values.v, values.n, 4);
+        gl_free(times.v), gl_free(values.v);
+    }
+
+    for (k = 0; k < 6; k++) for (i = 0; i < pos.n; i++) put8(&sec3[S_POS], S[S_POS][k * NV + pos.v[i]]);
+    for (k = 0; k < 3; k++) for (i = 0; i < nrm.n; i++) put8(&sec3[S_NRM], S[S_NRM][k * NN + nrm.v[i]]);
+    for (k = 0; k < 4; k++) for (i = 0; i < uv.n; i++) put8(&sec3[S_UV], S[S_UV][k * NT + uv.v[i]]);
+    for (k = 0; k < 4; k++) for (i = 0; i < col.n; i++) put8(&sec3[S_COL], S[S_COL][k * NC + col.v[i]]);
+    for (k = 0; k < 8; k++) for (i = 0; i < skv.n; i++) put8(&sec3[S_SKV], S[S_SKV][k * NS + skv.v[i]]);
+    planes(&sec3[S_IDX], idx.v, idx.n, wide3 ? 3 : 2);
+    planes(&sec3[S_COUNT], gaps.v, gaps.n, 2);
+    planes(&sec3[S_COUNT], given.v, given.n, 3);
+    for (i = 0; i < S_COUNT; i++)
+        if (i == S_STRS || i == S_NODE || i == S_MATL || i == S_TEXR || i == S_SKIN || i == S_JNTS || i == S_PIX)
+            put(&sec3[i], S[i], L[i]);
+
+    put(out, "FLMD", 4);
+    put16(out, 3);
+    put16(out, (uint32_t)wide3);
+    for (i = 0; i <= S_COUNT; i++) put32(out, (uint32_t)sec3[i].n);
+    for (i = 0; i <= S_COUNT; i++) {
+        if (sec3[i].n) put(out, sec3[i].d, sec3[i].n);
+        gl_free(sec3[i].d);
+    }
+    gl_free(pos.v), gl_free(nrm.v), gl_free(uv.v), gl_free(col.v), gl_free(skv.v), gl_free(idx.v), gl_free(gaps.v), gl_free(given.v);
+}
+
 /* ---------------------------------------------------------------- main */
 
 static int glb_main(int argc, char **argv)
@@ -1711,24 +2027,31 @@ static int glb_main(int argc, char **argv)
 
     for (ai = 1; ai < argc; ai++) {
         if (streq(argv[ai], "-q")) quiet = 1;
+        else if (streq(argv[ai], "-2")) version2 = 1;
         else if (streq(argv[ai], "-t") && ai + 1 < argc) lib_path = argv[++ai];
-        else if ((streq(argv[ai], "-p") || streq(argv[ai], "-u")) && ai + 1 < argc) {
+        else if ((streq(argv[ai], "-p") || streq(argv[ai], "-u") || streq(argv[ai], "-n") || streq(argv[ai], "-k")) && ai + 1 < argc) {
             const char *a = argv[ai + 1];
             int v = 0;
             while (*a >= '0' && *a <= '9' && v < 100) v = v * 10 + (*a++ - '0');
             if (*a || a == argv[ai + 1]) v = 99;
-            *(argv[ai][1] == 'p' ? &pos_sh : &uv_sh) = 16 - v;
+            if (argv[ai][1] == 'n') round_deg = v > 45 ? -2 : v;
+            else if (argv[ai][1] == 'k') round_key = v > 16 ? -2 : v;
+            else *(argv[ai][1] == 'p' ? &pos_sh : &uv_sh) = 16 - v;
             ai++;
         }
         else if (!in) in = argv[ai];
         else if (!outp) outp = argv[ai];
         else in = 0, ai = argc;
     }
-    if (!in || !outp || pos_sh < 0 || pos_sh > 16 || uv_sh < 0 || uv_sh > 16) {
-        static const char use[] = "usage: glb [-q] [-p BITS] [-u BITS] [-t SHARED.flm] IN.glb OUT.flm\n"
+    if (!in || !outp || pos_sh < 0 || pos_sh > 16 || uv_sh < 0 || uv_sh > 16 || round_deg < -1 || round_key < -1 ||
+        (version2 && (round_deg >= 0 || round_key >= 0))) {
+        static const char use[] = "usage: glb [-q] [-2] [-p BITS] [-u BITS] [-n DEG] [-k BITS] [-t SHARED.flm] IN.glb OUT.flm\n"
                                   "  -p BITS  finest position step 1/2^BITS m (0 .. 16, 10 = 1 mm)\n"
                                   "  -u BITS  finest texcoord step 1/2^BITS (0 .. 16, 12)\n"
-                                  "  -t FILE  textures' pixels into FILE, shared by every model made with it, each once\n";
+                                  "  -t FILE  textures' pixels into FILE, shared by every model made with it, each once\n"
+                                  "  -2       version 2, as version 3 unpacks to (FORMAT.md)\n"
+                                  "  -n DEG   a flat face's normal worked out within DEG degrees of its own (0 .. 45): rounds\n"
+                                  "  -k BITS  translation keys to 1/2^BITS m (0 .. 16, 10 = 1 mm): rounds\n";
         gl_err(use, sizeof use - 1);
         return 2;
     }
@@ -1834,6 +2157,13 @@ static int glb_main(int argc, char **argv)
     for (i = 0; i < S_COUNT; i++)
         if (sec[i].n)
             put(&file, sec[i].d, sec[i].n);
+    if (!version2) {                   /* version 3, from the version 2 just made */
+        struct buf v3;
+        memset(&v3, 0, sizeof v3);
+        pack3(file.d, &v3);
+        gl_free(file.d);
+        file = v3;
+    }
     if (!gl_write(outp, file.d, file.n))
         die(": cannot write %s", outp);
     if (lib_path)

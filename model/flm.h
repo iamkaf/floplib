@@ -127,6 +127,15 @@ int  flm_open(struct flm *m, const void *data, uint32_t size);   /* 0, or < 0: n
    is given, a shared texture's texels read as 0. */
 int  flm_share(struct flm *m, const struct flm *shared);
 
+/* Version 3, the smaller form tools/glb writes (FORMAT.md), is unpacked
+   into version 2 before flm_open reads it. flm_unpacked: the bytes of
+   version 2 it makes, 0 if it is not a version 3 model or is damaged, and
+   in words the work flm_unpack needs beside them. flm_unpack: 0, or < 0 if
+   damaged or given too little room. Nothing is allocated; the work is
+   free again once it returns. */
+uint32_t flm_unpacked(const void *data, uint32_t size, uint32_t *words);
+int  flm_unpack(const void *data, uint32_t size, void *out, uint32_t cap, uint32_t *work, uint32_t words);
+
 void flm_node(const struct flm *m, int i, struct flm_node *n);
 int  flm_find(const struct flm *m, const char *name);            /* the first node of that name, or FLM_NONE */
 void flm_mesh(const struct flm *m, int i, struct flm_mesh *o);

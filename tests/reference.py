@@ -485,6 +485,326 @@ def world(trs, parent):
     return out
 
 
+
+# ---------------------------------------------------------------- version 3: version 2, smaller
+
+def _u16(b, o):
+    return b[o] | b[o + 1] << 8
+
+
+def _u32(b, o):
+    return _u16(b, o) | _u16(b, o + 2) << 16
+
+
+def _le(v, n):
+    return (v & ((1 << 8 * n) - 1)).to_bytes(n, "little")
+
+
+def _planes(words, n):
+    """n-byte numbers in planes: every number's byte 0, then every byte 1 ..."""
+    return b"".join(bytes((w >> 8 * k) & 255 for w in words) for k in range(n))
+
+
+def _unplanes(b, n):
+    m = len(b) // n
+    return [sum(b[k * m + i] << 8 * k for k in range(n)) for i in range(m)]
+
+
+def _sections(f, n, head):
+    lens = [_u32(f, 8 + 4 * i) for i in range(n)]
+    out, at = [], head
+    for ln in lens:
+        out.append(f[at:at + ln])
+        at += ln
+    assert at == len(f), "a model's sections do not fill it"
+    return out
+
+
+def derive(a, b, c):
+    """a face's normal from its corners' u16 positions (FORMAT.md): the cross product, made small enough to square in
+    64 bits, its length by the integer square root, each axis rounded to Q7"""
+    e = [b[k] - a[k] for k in range(3)]
+    f = [c[k] - a[k] for k in range(3)]
+    x = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]]
+    while max(abs(v) for v in x) >= 1 << 30:
+        x = [v >> 1 for v in x]
+    ln = math.isqrt(sum(v * v for v in x))
+    if not ln:
+        return (0, 0, 0)
+    return tuple(max(-127, min(127, (254 * v + ln) // (2 * ln))) for v in x)
+
+
+def cosine(deg):
+    """cos of deg degrees by its series in doubles, + - * / alone, as glb.c sums it"""
+    x = deg * (3.141592653589793 / 180.0)
+    term = s = 1.0
+    for n in range(1, 13):
+        term = term * (-(x * x)) / float((2 * n - 1) * (2 * n))
+        s = s + term
+    return s
+
+
+def near(a, b, cos):
+    """two Q7 normals within the angle whose cosine is cos"""
+    dot = sum(p * q for p, q in zip(a, b))
+    aa, bb = sum(p * p for p in a), sum(q * q for q in b)
+    return dot > 0 and float(dot) >= cos * math.sqrt(float(aa) * float(bb))
+
+
+def zigzag(d):
+    d = (d + 2**31) % 2**32 - 2**31
+    return ((d << 1) ^ (d >> 31)) & 0xffffffff
+
+
+def frames(t, fps):
+    """a frame's time, Q16 seconds: f / fps rounded"""
+    return (t * 131072 + fps) // (2 * fps)
+
+
+def pack3(v2, deg=None, kbits=None):
+    """a version 2 model, as glb -2 writes it, in version 3 (FORMAT.md): what glb writes, byte for byte. deg: a flat
+    face's normal is worked out, not given, within deg degrees (glb -n); kbits: translations kept to 1 / 2^kbits m
+    (glb -k). Neither: version 2 comes back the same, byte for byte."""
+    assert v2[:4] == b"FLMD" and _u16(v2, 4) == 2
+    wide2 = _u16(v2, 6) & 1
+    S = _sections(v2, 19, 84)
+    NV, NN, NT, NC, NS = len(S[10]) // 6, len(S[11]) // 3, len(S[12]) // 4, len(S[13]) // 4, len(S[14]) // 8
+    NI = len(S[15]) // (3 if wide2 else 2)
+    pos = [tuple(S[10][k * NV + v] for k in range(6)) for v in range(NV)]
+    nrm = [tuple(S[11][k * NN + v] for k in range(3)) for v in range(NN)]
+    uv = [tuple(S[12][k * NT + v] for k in range(4)) for v in range(NT)]
+    col = [tuple(S[13][k * NC + v] for k in range(4)) for v in range(NC)]
+    skv = [tuple(S[14][k * NS + v] for k in range(8)) for v in range(NS)]
+    codes = [S[15][i] | S[15][NI + i] << 8 | (S[15][2 * NI + i] << 16 if wide2 else 0) for i in range(NI)]
+    cos = cosine(deg) if deg is not None else None
+    sgn = lambda n: tuple(v - 256 if v > 127 else v for v in n)
+    STREAMS = ((2, "uv", uv, 1), (4, "col", col, 2), (8, "skv", skv, 3))
+
+    out = {k: [] for k in ("pos", "nrm", "uv", "col", "skv", "idx")}
+    meshes, parts, gaps, given = bytearray(), bytearray(S[3]), [], []
+    face = after = 0                   # every flat face counted, and the one after the last given
+    wide3 = False
+    for mi in range(len(S[2]) // 56):
+        r = S[2][56 * mi:56 * mi + 56]
+        p0, np_, vf, vc = _u16(r, 4), _u16(r, 6), _u32(r, 8), _u32(r, 12)
+        first = [_u32(r, 16 + 4 * k) for k in range(4)]
+        has = r[54]
+        tris = []                      # each part's triangles, as vertex numbers
+        for p in range(p0, p0 + np_):
+            pr = S[3][16 * p:16 * p + 16]
+            hw, tl = _u32(pr, 12), []
+            for i in range(_u32(pr, 4), _u32(pr, 4) + _u32(pr, 8)):
+                tl.append(hw - codes[i])
+                hw += codes[i] == 0
+            tris.append([tl[k:k + 3] for k in range(0, len(tl), 3)])
+        flat = has & 1 and any(tris) and all(nrm[first[0] + t[0]] == nrm[first[0] + t[1]] == nrm[first[0] + t[2]]
+                                              for tl in tris for t in tl)
+        rec = bytearray(r)
+        rec[8:12] = _le(len(out["pos"]), 4)
+        for bit, key, _, k in STREAMS:
+            if has & bit:
+                rec[16 + 4 * k:20 + 4 * k] = _le(len(out[key]), 4)
+        if flat:
+            def corner(v):
+                return (pos[vf + v],) + tuple(src[first[k] + v] for bit, _, src, k in STREAMS if has & bit)
+            cid, made = {}, set()
+            for pk, tl in enumerate(tris):
+                parts[16 * (p0 + pk) + 12:16 * (p0 + pk) + 16] = _le(len(cid), 4)
+                for t in tl:
+                    for v in t:        # each corner once, numbered as first used, coded as indices are
+                        c = corner(v)
+                        if c in cid:
+                            out["idx"].append(len(cid) - cid[c])
+                            continue
+                        cid[c] = len(cid)
+                        out["idx"].append(0)
+                        out["pos"].append(c[0])
+                        k = 1
+                        for bit, key, _, _ in STREAMS:
+                            if has & bit:
+                                out[key].append(c[k])
+                                k += 1
+                    stored = sgn(nrm[first[0] + t[0]])
+                    q = [[S[10][k * NV + vf + v] | S[10][(k + 1) * NV + vf + v] << 8 for k in (0, 2, 4)] for v in t]
+                    d = derive(*q)
+                    if (d != stored if cos is None else not near(d, stored, cos)) or face - after == 65535:
+                        gaps.append(face - after)
+                        given.append(stored)
+                        after, used = face + 1, stored
+                    else:
+                        used = d
+                    face += 1
+                    made.update((cid[corner(v)], used) for v in t)
+            rec[12:16] = _le(len(cid), 4)
+            rec[16:20] = _le(len(made), 4)
+            rec[54] = has | 16
+            wide3 |= len(cid) > 65536
+        else:
+            out["pos"] += pos[vf:vf + vc]
+            if has & 1:
+                rec[16:20] = _le(len(out["nrm"]), 4)
+                out["nrm"] += nrm[first[0]:first[0] + vc]
+            for bit, key, src, k in STREAMS:
+                if has & bit:
+                    out[key] += src[first[k]:first[k] + vc]
+            for p in range(p0, p0 + np_):
+                pr = S[3][16 * p:16 * p + 16]
+                out["idx"] += codes[_u32(pr, 4):_u32(pr, 4) + _u32(pr, 8)]
+            wide3 |= vc > 65536
+        meshes += rec
+
+    # the keys: times as frames where they are whole ones, values as steps, translations rounded if asked
+    anims, chans, times, values = bytearray(), bytearray(), [], []
+    for ai in range(len(S[6]) // 16):
+        a = S[6][16 * ai:16 * ai + 16]
+        c0, nch = _u16(a, 4), _u16(a, 6)
+        chs = []
+        for c in range(c0, c0 + nch):
+            r = S[7][16 * c:16 * c + 16]
+            nk, per = _u32(r, 8), (4 if r[2] == 1 else 3) * (3 if r[3] == 2 else 1)
+            t = [_u32(S[16], 4 * (_u32(r, 4) + k)) for k in range(nk)]
+            v = [_u32(S[17], _u32(r, 12) + 4 * e) for e in range(nk * per)]
+            chs.append((r, t, v, per))
+        allt = [x for _, t, _, _ in chs for x in t]
+        fps = next((f for f in range(1, 256) if all(frames((x * f + 32768) // 65536, f) == x for x in allt)), 0) if allt else 0
+        anims += a[:12] + _le(_u32(a, 12) | fps << 8, 4)
+        for r, t, v, per in chs:
+            sh = max(0, 16 - kbits) if kbits is not None and r[2] == 0 else 0
+            assert len(t) < 1 << 24
+            chans += r[:4] + _le(len(t), 3) + bytes([sh])
+            prev = 0
+            for x in t:
+                f = (x * fps + 32768) // 65536 if fps else x
+                times.append(f - prev)
+                prev = f
+            last = [0] * per
+            for k in range(len(t)):
+                for e in range(per):
+                    x = v[k * per + e]
+                    x = x - 2**32 if x >= 2**31 else x
+                    if sh:
+                        x = max(-(2**31) >> sh, min((2**31 - 1) >> sh, (x + (1 << sh >> 1)) >> sh))
+                    values.append(zigzag(x - last[e]))
+                    last[e] = x
+
+    sec = [S[0], S[1], bytes(meshes), bytes(parts), S[4], S[5], bytes(anims), bytes(chans), S[8], S[9],
+           b"".join(bytes(p[k] for p in out["pos"]) for k in range(6)),
+           b"".join(bytes(n[k] for n in out["nrm"]) for k in range(3)),
+           b"".join(bytes(x[k] for x in out["uv"]) for k in range(4)),
+           b"".join(bytes(x[k] for x in out["col"]) for k in range(4)),
+           b"".join(bytes(x[k] for x in out["skv"]) for k in range(8)),
+           _planes(out["idx"], 3 if wide3 else 2), _planes(times, 4), _planes(values, 4), S[18],
+           _planes(gaps, 2) + b"".join(bytes(n[k] & 255 for n in given) for k in range(3))]
+    return b"FLMD" + _le(3, 2) + _le(int(wide3), 2) + b"".join(_le(len(s), 4) for s in sec) + b"".join(sec)
+
+
+
+def unpack3(v3):
+    """a version 3 model in version 2, as model/flm.c's flm_unpack makes it"""
+    assert v3[:4] == b"FLMD" and _u16(v3, 4) == 3
+    wide3 = _u16(v3, 6) & 1
+    S = _sections(v3, 20, 88)
+    NV, NN, NT, NC, NS = len(S[10]) // 6, len(S[11]) // 3, len(S[12]) // 4, len(S[13]) // 4, len(S[14]) // 8
+    NI = len(S[15]) // (3 if wide3 else 2)
+    codes = _unplanes(S[15], 3 if wide3 else 2)
+    ng = len(S[19]) // 5
+    gaps = _unplanes(S[19][:2 * ng], 2)
+    given = [tuple(v - 256 if v > 127 else v for v in (S[19][2 * ng + k * ng + i] for k in range(3))) for i in range(ng)]
+    get = lambda sec, n, total, v: tuple(sec[k * total + v] for k in range(n))
+    STREAMS = ((2, "uv", S[12], NT, 4, 1), (4, "col", S[13], NC, 4, 2), (8, "skv", S[14], NS, 8, 3))
+
+    out = {k: [] for k in ("pos", "nrm", "uv", "col", "skv", "idx")}
+    meshes, parts = bytearray(), bytearray(S[3])
+    face, g, nextface = 0, 0, gaps[0] if ng else -1
+    wide2 = False
+    for mi in range(len(S[2]) // 56):
+        r = S[2][56 * mi:56 * mi + 56]
+        p0, np_, vf, vc, has = _u16(r, 4), _u16(r, 6), _u32(r, 8), _u32(r, 12), r[54]
+        first = [_u32(r, 16 + 4 * k) for k in range(4)]
+        rec = bytearray(r)
+        rec[8:12] = _le(len(out["pos"]), 4)
+        rec[54] = has & 15
+        for bit, key, _, _, _, k in STREAMS:
+            if has & bit:
+                rec[16 + 4 * k:20 + 4 * k] = _le(len(out[key]), 4)
+        if has & 1:
+            rec[16:20] = _le(len(out["nrm"]), 4)
+        if has & 16:
+            made = {}
+            for p in range(p0, p0 + np_):
+                pr = S[3][16 * p:16 * p + 16]
+                parts[16 * p + 12:16 * p + 16] = _le(len(made), 4)
+                chw, at = _u32(pr, 12), _u32(pr, 4)
+                for i in range(at, at + _u32(pr, 8), 3):
+                    t = []
+                    for k in range(3):
+                        t.append(chw - codes[i + k])
+                        chw += codes[i + k] == 0
+                    if face == nextface:
+                        n = given[g]
+                        g += 1
+                        nextface = face + 1 + gaps[g] if g < ng else -1
+                    else:
+                        n = derive(*[[S[10][k * NV + vf + c] | S[10][(k + 1) * NV + vf + c] << 8 for k in (0, 2, 4)] for c in t])
+                    face += 1
+                    for c in t:
+                        if (c, n) in made:
+                            out["idx"].append(len(made) - made[(c, n)])
+                            continue
+                        made[(c, n)] = len(made)
+                        out["idx"].append(0)
+                        out["pos"].append(get(S[10], 6, NV, vf + c))
+                        out["nrm"].append(tuple(x & 255 for x in n))
+                        for bit, key, sec, total, nb, k in STREAMS:
+                            if has & bit:
+                                out[key].append(get(sec, nb, total, first[k] + c))
+            assert len(made) == first[0]
+            rec[12:16] = _le(len(made), 4)
+            vc = len(made)
+        else:
+            out["pos"] += [get(S[10], 6, NV, vf + v) for v in range(vc)]
+            if has & 1:
+                out["nrm"] += [get(S[11], 3, NN, first[0] + v) for v in range(vc)]
+            for bit, key, sec, total, nb, k in STREAMS:
+                if has & bit:
+                    out[key] += [get(sec, nb, total, first[k] + v) for v in range(vc)]
+            for p in range(p0, p0 + np_):
+                pr = S[3][16 * p:16 * p + 16]
+                out["idx"] += codes[_u32(pr, 4):_u32(pr, 4) + _u32(pr, 8)]
+        wide2 |= vc > 65536
+        meshes += rec
+
+    anims, chans, times, values = bytearray(), bytearray(), [], []
+    T, V = _unplanes(S[16], 4), _unplanes(S[17], 4)
+    for ai in range(len(S[6]) // 16):
+        a = S[6][16 * ai:16 * ai + 16]
+        fps = a[13]
+        anims += a[:12] + _le(a[12] & 1, 4)
+        for c in range(_u16(a, 4), _u16(a, 4) + _u16(a, 6)):
+            r = S[7][8 * c:8 * c + 8]
+            nk, sh, per = r[4] | r[5] << 8 | r[6] << 16, r[7], (4 if r[2] == 1 else 3) * (3 if r[3] == 2 else 1)
+            chans += r[:4] + _le(len(times), 4) + _le(nk, 4) + _le(4 * len(values), 4)
+            f = 0
+            for k in range(nk):
+                f = (f + T[len(times)]) & 0xffffffff
+                times.append(frames(f, fps) & 0xffffffff if fps else f)
+            last = [0] * per
+            for k in range(nk):
+                for e in range(per):
+                    z = V[len(values)]
+                    last[e] = (last[e] + ((z >> 1) ^ -(z & 1))) & 0xffffffff
+                    values.append((last[e] << sh) & 0xffffffff)
+    sec = [S[0], S[1], bytes(meshes), bytes(parts), S[4], S[5], bytes(anims), bytes(chans), S[8], S[9],
+           b"".join(bytes(p[k] for p in out["pos"]) for k in range(6)),
+           b"".join(bytes(n[k] for n in out["nrm"]) for k in range(3)),
+           b"".join(bytes(x[k] for x in out["uv"]) for k in range(4)),
+           b"".join(bytes(x[k] for x in out["col"]) for k in range(4)),
+           b"".join(bytes(x[k] for x in out["skv"]) for k in range(8)),
+           _planes(out["idx"], 3 if wide2 else 2), b"".join(_le(t, 4) for t in times),
+           b"".join(_le(v, 4) for v in values), S[18]]
+    return b"FLMD" + _le(2, 2) + _le(int(wide2), 2) + b"".join(_le(len(x), 4) for x in sec) + b"".join(sec)
+
+
 if __name__ == "__main__":
     for line in lines(sys.argv[1])[0]:
         print(line if line is not None else "(a JPEG texture: held near)")
