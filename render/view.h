@@ -101,6 +101,12 @@ struct dir { int32_t x, y, z; };       /* a direction in the world */
 void       vw_set(struct view *v, int32_t x, int32_t y, int32_t z, uint32_t yaw, int32_t pitch);
 void       vw_set_fine(struct view *v, int32_t x, int32_t y, int32_t z, uint32_t yaw8, int32_t pitch8);   /* angles in 1/256 of a unit */
 void       vw_zoom(struct view *v, int32_t zoom);
+/* The eye at (x, y, z) looking at (tx, ty, tz): vw_set_fine's heading and
+   pitch worked out from them (fix.h's fx_atan2_8), so a camera can be
+   given a place and what it watches, its turn kept as fine as the angles
+   are. The two must lie less than 2^31 apart along each axis; a target
+   straight above or below has no heading and gives 0. */
+void       vw_look_at(struct view *v, int32_t x, int32_t y, int32_t z, int32_t tx, int32_t ty, int32_t tz);
 #if VW_ROLL
 /* The eye at (x, y, z) facing any way: its right, up and ahead, world
    vectors of length near one, Q30. Ahead is kept; up is made square to it

@@ -77,6 +77,44 @@ int32_t fx_sin22(uint32_t a)
     return s0 * 256 + ((s1 - s0) * (int32_t)(a & 0xfff) >> 4);
 }
 
+/* atan(2^-i) in 1/2^32 of a turn: the steps CORDIC turns by, eight bits
+   finer than the answer so that their roundings do not add up to one */
+static const uint32_t atan_step[31] = {
+    536870912u, 316933406u, 167458907u, 85004756u, 42667331u, 21354465u, 10679838u, 5340245u,
+    2670163u, 1335087u, 667544u, 333772u, 166886u, 83443u, 41722u, 20861u,
+    10430u, 5215u, 2608u, 1304u, 652u, 326u, 163u, 81u,
+    41u, 20u, 10u, 5u, 3u, 1u, 1u,
+};
+
+uint32_t fx_atan2_8(i64 y, i64 x)
+{
+    /* (x, y) turned onto +x by ever smaller known angles, each a shift and
+       an add, the angle the sum of the turns; first onto the right half,
+       and scaled to about 2^40 so that the shifts lose nothing that
+       counts. */
+    uint32_t a = 0;
+    i64 m;
+
+    if (x == 0 && y == 0)
+        return 0;
+    if (x < 0)
+        x = -x, y = -y, a = 0x80000000u;
+    m = x > (y < 0 ? -y : y) ? x : (y < 0 ? -y : y);
+    while (m < (i64)1 << 39)
+        x *= 2, y *= 2, m *= 2;
+    while (m >= (i64)1 << 41)
+        x >>= 1, y >>= 1, m >>= 1;
+    for (int i = 0; i < 31; i++) {
+        i64 nx;
+        if (y > 0)
+            nx = x + (y >> i), y -= x >> i, a += atan_step[i];
+        else
+            nx = x - (y >> i), y += x >> i, a -= atan_step[i];
+        x = nx;
+    }
+    return (a + 128) >> 8;
+}
+
 uint32_t fx_sqrt(uint64_t v)
 {
     /* Newton's, on integers, from a power of two above the root, which it

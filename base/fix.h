@@ -38,6 +38,11 @@ int32_t  fx_sin8(uint32_t a);           /* Q14, a in 1/256 of a unit: between fx
 void     fx_turn(uint32_t a, int32_t *s, int32_t *c);
 int32_t  fx_sin22(uint32_t a);          /* the same in Q22 */
 uint32_t fx_sqrt(uint64_t v);           /* floor of the square root */
+/* The angle of (x, y), from +x toward +y, in 1/256 of a unit (24 bits a
+   turn, as fx_sin8 takes it), within 1 of them; 0 for (0, 0). |each| <
+   2^62. Turned to the heading of a direction (dx, dz), as view.h's: the
+   heading is fx_atan2_8(dx, dz). By CORDIC: shifts and adds, 31 rounds. */
+uint32_t fx_atan2_8(i64 y, i64 x);
 uint32_t fx_hash(uint32_t x, uint32_t y);
 int32_t  fx_len(i64 x, i64 y, i64 z);   /* length within 9%, no root; |each| < 2^31 */
 

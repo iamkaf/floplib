@@ -106,6 +106,15 @@ void vw_set_axes(struct view *v, int32_t x, int32_t y, int32_t z, const int32_t 
 }
 #endif
 
+void vw_look_at(struct view *v, int32_t x, int32_t y, int32_t z, int32_t tx, int32_t ty, int32_t tz)
+{
+    i64 dx = (i64)tx - x, dy = (i64)ty - y, dz = (i64)tz - z;
+    i64 h = (i64)fx_sqrt((uint64_t)(dx * dx + dz * dz));
+    uint32_t p = fx_atan2_8(dy, h);    /* h >= 0: within a quarter turn of level, either way */
+
+    vw_set_fine(v, x, y, z, fx_atan2_8(dx, dz), (int32_t)(p << 8) >> 8);
+}
+
 void vw_zoom(struct view *v, int32_t zoom)
 {
     v->zoom = zoom < 128 ? 128 : zoom;

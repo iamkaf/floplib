@@ -292,6 +292,43 @@ static void long_step(void)
     dr_img_lod = lod, dr_img_aniso = aniso;
 }
 
+/* fx_atan2_8 within 1 of the true angle, any way round; vw_look_at puts
+   what it looks at in the middle of the picture, within what the sines
+   hold to (fix.h: 0.002) */
+static void look_at(void)
+{
+    uint32_t r = 12345;
+    for (int i = 0; i < 200000; i++) {
+        r = r * 1103515245u + 12345u;
+        i64 x = (int32_t)r >> (r & 15);
+        r = r * 1103515245u + 12345u;
+        i64 y = (int32_t)r >> (r & 15);
+        if (i < 8)
+            x = (i & 1 ? 1 : -1) * (i & 2 ? 0 : 7), y = (i & 4 ? 1 : -1) * (i & 2 ? 7 : 0);
+        if (x == 0 && y == 0)
+            continue;
+        double t = atan2((double)y, (double)x) / (2 * M_PI) * 16777216.0;
+        int32_t d = (int32_t)(((uint32_t)fx_atan2_8(y, x) - (uint32_t)(i64)llround(t < 0 ? t + 16777216.0 : t)) << 8) >> 8;
+        if (d > 1 || d < -1) {
+            fail("an arctangent off by more than 1", (int)x, (int)y);
+            break;
+        }
+    }
+    for (int i = 0; i < 20000; i++) {
+        struct view v;
+        int32_t p[6];
+        for (int k = 0; k < 6; k++)
+            r = r * 1103515245u + 12345u, p[k] = (int32_t)(r >> 8) % (4000 * FX_M);
+        vw_look_at(&v, p[0], p[1], p[2], p[3], p[4], p[5]);
+        struct cam c = vw_cam(&v, p[3], p[4], p[5]);
+        i64 far = c.a, off = (i64)(c.r < 0 ? -c.r : c.r) + (c.u < 0 ? -c.u : c.u);
+        if (far <= 0 || off * 250 > far + 250) {
+            fail("a look not at what it looks at", (int)c.r, (int)c.u);
+            break;
+        }
+    }
+}
+
 int main(void)
 {
     struct dv d[4];
@@ -395,6 +432,7 @@ int main(void)
     clipped();
     near_face();
     long_step();
+    look_at();
     printf(fails ? "image: %d failed\n" : "image: all held\n", fails);
     return fails != 0;
 }
