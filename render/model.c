@@ -649,7 +649,7 @@ static int open_file(struct flm *m, const uint8_t *p, uint32_t n, uint32_t *used
     uint32_t words, size, room = (uint32_t)sizeof unpacked - *used, at;
     uint8_t *out = (uint8_t *)unpacked + *used;
 
-    if (n < 6 || p[4] != 3)
+    if (n < 6 || (p[4] != 3 && p[4] != 4))
         return flm_open(m, p, n);
     size = flm_unpacked(p, n, &words);
     at = (size + 3) & ~3u;

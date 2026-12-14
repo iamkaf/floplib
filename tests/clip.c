@@ -55,7 +55,7 @@ int main(int argc, char **argv)
         return 2;
     n = fread(data, 1, sizeof data, f);
     fclose(f);
-    if (n > 6 && data[4] == 3) {       /* version 3: unpacked into version 2 first */
+    if (n > 6 && (data[4] == 3 || data[4] == 4)) {   /* versions 3 and 4: unpacked into version 2 first */
         static uint8_t v2[1 << 24];
         static uint32_t work[1 << 20];
         uint32_t words, size = flm_unpacked(data, (uint32_t)n, &words);

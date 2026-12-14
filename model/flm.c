@@ -631,25 +631,30 @@ void flm_apply(const int32_t a[12], const int32_t p[3], int32_t o[3])
         o[r] = t[r];
 }
 
-/* ---------------------------------------------------------------- version 3 */
+/* ---------------------------------------------------------------- versions 3 and 4 */
 
-/* Version 3 unpacked into version 2 (FORMAT.md; tests/reference.py's
-   unpack3). It reads nothing outside the bytes given and writes nothing
-   outside the room; what it makes, flm_open then checks as any model. */
+/* Version 3, and version 4, unpacked into version 2 (FORMAT.md;
+   tests/reference.py's unpack3 and unpack4). It reads nothing outside the
+   bytes given and writes nothing outside the room; what it makes,
+   flm_open then checks as any model. */
 
-#define HEAD3 (8 + 4 * (FLM_SECTIONS + 1))
 #define S_GIVEN FLM_SECTIONS
+#define S_TABLE (FLM_SECTIONS + 1)
 
-struct v3 { const uint8_t *s[FLM_SECTIONS + 1]; uint32_t len[FLM_SECTIONS + 1]; int wide; };
+struct v3 { const uint8_t *s[FLM_SECTIONS + 2]; uint32_t len[FLM_SECTIONS + 2]; int wide, four; };
 
 static int open3(struct v3 *f, const uint8_t *b, uint32_t size)
 {
-    uint32_t at = HEAD3, i;
+    uint32_t n, at, i;
 
-    if (size < HEAD3 || b[0] != 'F' || b[1] != 'L' || b[2] != 'M' || b[3] != 'D' || u16(b + 4) != 3 || u16(b + 6) > 1)
+    if (size < 8 || b[0] != 'F' || b[1] != 'L' || b[2] != 'M' || b[3] != 'D' || (u16(b + 4) != 3 && u16(b + 4) != 4) || u16(b + 6) > 1)
         return 0;
-    f->wide = b[6] & 1;
-    for (i = 0; i <= FLM_SECTIONS; i++) {
+    f->four = u16(b + 4) == 4, f->wide = b[6] & 1;
+    n = FLM_SECTIONS + 1 + (uint32_t)f->four, at = 8 + 4 * n;
+    if (size < at)
+        return 0;
+    f->s[S_TABLE] = b + size, f->len[S_TABLE] = 0;
+    for (i = 0; i < n; i++) {
         uint32_t l = u32(b + 8 + 4 * i);
         if (l > size - at)
             return 0;
@@ -657,8 +662,17 @@ static int open3(struct v3 *f, const uint8_t *b, uint32_t size)
         at += l;
     }
     return at == size && !(f->len[S_MESH] % 56) && !(f->len[S_PART] % 16) && !(f->len[S_ANIM] % 16) && !(f->len[S_CHAN] % 8) &&
-           !(f->len[S_POS] % 6) && !(f->len[S_NRM] % 3) && !(f->len[S_UV] % 4) && !(f->len[S_COL] % 4) && !(f->len[S_SKV] % 8) &&
-           !(f->len[S_IDX] % (f->wide ? 3u : 2u)) && !(f->len[S_KEYT] % 4) && !(f->len[S_KEYV] % 4) && !(f->len[S_GIVEN] % 5);
+           (f->four || (!(f->len[S_POS] % 6) && !(f->len[S_COL] % 4))) && !(f->len[S_NRM] % 3) && !(f->len[S_UV] % 4) &&
+           !(f->len[S_SKV] % 8) && !(f->len[S_IDX] % (f->wide ? 3u : 2u)) && !(f->len[S_KEYT] % 4) && !(f->len[S_KEYV] % 4) &&
+           !(f->len[S_GIVEN] % 5);
+}
+
+/* the work a flat mesh of vc corners and v2 vertices needs: a word a
+   corner and a vertex, and in version 4 its corners' positions (6 bytes
+   each) and colours (4) as they are */
+static uint64_t flat_words(const struct v3 *f, const uint8_t *r, uint32_t vc, uint32_t v2)
+{
+    return (uint64_t)vc + v2 + (f->four ? ((uint64_t)6 * vc + 3) / 4 + (r[54] & 4 ? vc : 0) : 0);
 }
 
 /* the version 2 file's vertices in each stream (positions, normals,
@@ -675,7 +689,7 @@ static uint32_t sizes2(const struct v3 *f, uint32_t nv[5], int *wide, uint32_t *
         const uint8_t *r = f->s[S_MESH] + 56 * i;
         uint32_t n = r[54] & 16 ? u32(r + 16) : u32(r + 12);
         if (r[54] & 16) {
-            w = (uint64_t)u32(r + 12) + n;
+            w = flat_words(f, r, u32(r + 12), n);
             if (w > 0x3fffffff) return 0;
             *words = (uint32_t)w > *words ? (uint32_t)w : *words;
         }
@@ -701,6 +715,114 @@ uint32_t flm_unpacked(const void *data, uint32_t size, uint32_t *words)
 
     *words = 0;
     return open3(&f, data, size) ? sizes2(&f, nv, &wide, words) : 0;
+}
+
+/* Version 4's positions and colours (FORMAT.md): where each plane starts,
+   and how far each has been read. */
+struct v4 {
+    const uint8_t *low[3], *high[3], *count, *step[2], *size[2], *pal[3], *col[5];
+    uint32_t nt, ne, np, nq, hat[3], ti, ei, raw, wat, pi, qe;
+};
+
+static uint32_t zz8(uint32_t z) { return z >> 1 ^ (uint32_t)-(int32_t)(z & 1); }
+
+/* where version 4's planes start, each checked to fit its section, with
+   ns vertices in the positions and nc in the colours: 0 if damaged */
+static int open4(const struct v3 *f, struct v4 *c, uint32_t ns, uint32_t nc)
+{
+    uint64_t nh[3] = { 0, 0, 0 }, raw = 0, wide = 0, at;
+    uint32_t mi, k, nm = f->len[S_MESH] / 56, pi = 0;
+    const uint8_t *tb = f->s[S_TABLE];
+
+    for (k = 0; k < sizeof *c; k++) ((uint8_t *)c)[k] = 0;
+    for (mi = 0; mi < nm; mi++) {
+        const uint8_t *r = f->s[S_MESH] + 56 * mi;
+        if (r[55] > 15 || (r[55] & 8 && !(r[54] & 4)))
+            return 0;
+        for (k = 0; k < 3; k++)
+            c->nt += r[55] >> k & 1, nh[k] += r[55] >> k & 1 ? 0 : u32(r + 12);
+        c->np += r[55] >> 3 & 1;
+        raw += r[54] & 4 && !(r[55] & 8) ? u32(r + 12) : 0;
+    }
+    if (c->nt > f->len[S_TABLE])
+        return 0;
+    for (k = 0; k < c->nt; k++) c->ne += tb[k] + 1u;
+    at = c->nt + 2 * (uint64_t)c->ne;
+    if (at + 2 * (uint64_t)c->np > f->len[S_TABLE])
+        return 0;
+    c->count = tb, c->step[0] = tb + c->nt, c->step[1] = c->step[0] + c->ne;
+    c->size[0] = tb + at, c->size[1] = c->size[0] + c->np;
+    for (mi = 0; mi < nm; mi++) {
+        const uint8_t *r = f->s[S_MESH] + 56 * mi;
+        if (r[55] & 8) {
+            uint32_t n = (c->size[0][pi] | (uint32_t)c->size[1][pi] << 8) + 1;
+            c->nq += n, pi++;
+            wide += n > 256 ? u32(r + 12) : 0;
+        }
+    }
+    at += 2 * (uint64_t)c->np;
+    if (at + 3 * (uint64_t)c->nq != f->len[S_TABLE] || 3 * (uint64_t)ns + nh[0] + nh[1] + nh[2] != f->len[S_POS] ||
+        2 * (uint64_t)nc + 2 * raw + wide != f->len[S_COL])
+        return 0;
+    for (k = 0; k < 3; k++) c->pal[k] = tb + at + (uint64_t)k * c->nq;
+    for (at = 0, k = 0; k < 3; k++)
+        c->low[k] = f->s[S_POS] + at, c->high[k] = c->low[k] + ns, at += ns + nh[k];
+    c->col[0] = f->s[S_COL], c->col[1] = c->col[0] + nc, c->col[2] = c->col[1] + raw, c->col[3] = c->col[2] + raw;
+    c->col[4] = c->col[3] + wide;
+    return 1;
+}
+
+/* a mesh's vc positions on axis k, from vertex at of the stream, version
+   4's into version 2's bytes: lo and hi, each its own plane. 0, or -2 if
+   damaged */
+static int axis4(struct v4 *c, int tabled, int k, uint32_t at, uint32_t vc, uint8_t *lo, uint8_t *hi)
+{
+    uint16_t table[256];
+    uint32_t i, n, j = 0, v = 0;
+
+    if (!tabled) {
+        for (i = 0; i < vc; i++) lo[i] = c->low[k][at + i], hi[i] = c->high[k][c->hat[k] + i];
+        c->hat[k] += vc;
+        return 0;
+    }
+    if (c->ti >= c->nt)
+        return -2;
+    n = c->count[c->ti++] + 1u;
+    for (i = 0; i < n; i++, c->ei++)
+        table[i] = (uint16_t)(v = (v + (c->step[0][c->ei] | (uint32_t)c->step[1][c->ei] << 8)) & 0xffff);
+    for (i = 0; i < vc; i++) {
+        j = (j + zz8(c->low[k][at + i])) & 255;
+        if (j >= n)
+            return -2;
+        lo[i] = (uint8_t)table[j], hi[i] = (uint8_t)(table[j] >> 8);
+    }
+    return 0;
+}
+
+/* a mesh's vc colours, from vertex at of the stream, version 4's into
+   version 2's four planes, n bytes apart from out: 0, or -2 if damaged */
+static int colour4(struct v4 *c, int paletted, uint32_t at, uint32_t vc, uint8_t *out, uint32_t n)
+{
+    uint32_t i, k, size, j;
+
+    if (!paletted) {
+        for (i = 0; i < vc; i++)
+            out[i] = c->col[0][at + i], out[n + i] = c->col[1][c->raw + i], out[2 * n + i] = c->col[2][c->raw + i];
+        c->raw += vc;
+    } else {
+        if (c->pi >= c->np)
+            return -2;
+        size = (c->size[0][c->pi] | (uint32_t)c->size[1][c->pi] << 8) + 1;
+        for (i = 0; i < vc; i++) {
+            j = c->col[0][at + i] | (size > 256 ? (uint32_t)c->col[3][c->wat + i] << 8 : 0);
+            if (j >= size)
+                return -2;
+            for (k = 0; k < 3; k++) out[k * n + i] = c->pal[k][c->qe + j];
+        }
+        c->wat += size > 256 ? vc : 0, c->qe += size, c->pi++;
+    }
+    for (i = 0; i < vc; i++) out[3 * n + i] = c->col[4][at + i];
+    return 0;
 }
 
 /* a face's normal, worked out from its corners' u16 positions: the cross
@@ -735,9 +857,10 @@ static uint32_t plane32(const uint8_t *s, uint32_t n, uint32_t i) { return s[i] 
 int flm_unpack(const void *data, uint32_t size, void *room, uint32_t cap, uint32_t *work, uint32_t words)
 {
     struct v3 f;
+    struct v4 c;
     uint8_t *o = room, *at, *s2[FLM_SECTIONS];
-    uint32_t nv[5], n3[5], want, need, i, k, c, mi, ni3, ni2, nm, run3[5] = { 0 }, run2[5] = { 0 };
-    uint32_t ng, g = 0, face = 0, nextface, nk3, nval3, kat = 0, vat = 0, ca = 0;
+    uint32_t nv[5], n3[5], want, need, i, k, ci, mi, ni3, ni2, nm, run3[5] = { 0 }, run2[5] = { 0 };
+    uint32_t ng, g = 0, face = 0, nextface, nk3, nval3, kat = 0, vat = 0, ca = 0, pat = 0, iat = 0;
     int wide;
     static const uint8_t bytes[5] = { 6, 3, 4, 4, 8 };
     static const int sec[5] = { S_POS, S_NRM, S_UV, S_COL, S_SKV };
@@ -745,6 +868,17 @@ int flm_unpack(const void *data, uint32_t size, void *room, uint32_t cap, uint32
     if (!open3(&f, data, size) || !(want = sizes2(&f, nv, &wide, &need)) || want > cap || need > words)
         return -1;
     for (k = 0; k < 5; k++) n3[k] = f.len[sec[k]] / bytes[k];
+    nm = f.len[S_MESH] / 56;
+    if (f.four) {                      /* version 4's positions and colours: each mesh's vertices, counted */
+        uint64_t ns = 0, nc = 0;
+        for (mi = 0; mi < nm; mi++) {
+            const uint8_t *r = f.s[S_MESH] + 56 * mi;
+            ns += u32(r + 12), nc += r[54] & 4 ? u32(r + 12) : 0;
+        }
+        if (ns > 0xffffffff || !open4(&f, &c, (uint32_t)ns, (uint32_t)nc))
+            return -2;
+        n3[0] = (uint32_t)ns, n3[3] = (uint32_t)nc;
+    }
     ni3 = f.len[S_IDX] / (f.wide ? 3 : 2), ni2 = wide ? 3 : 2;
     ng = f.len[S_GIVEN] / 5, nextface = ng ? f.s[S_GIVEN][0] | (uint32_t)f.s[S_GIVEN][ng] << 8 : 0xffffffff;
     nk3 = f.len[S_KEYT] / 4, nval3 = f.len[S_KEYV] / 4;
@@ -764,51 +898,90 @@ int flm_unpack(const void *data, uint32_t size, void *room, uint32_t cap, uint32
         for (k = 0; k < ni2; k++) s2[S_IDX][k * ni3 + i] = (uint8_t)(code >> 8 * k);
     }
 
-    nm = f.len[S_MESH] / 56;
     for (mi = 0; mi < nm; mi++) {
         const uint8_t *r = f.s[S_MESH] + 56 * mi;
         uint8_t *r2 = s2[S_MESH] + 56 * mi;
-        uint32_t has = r[54], vc = u32(r + 12), v2 = has & 16 ? u32(r + 16) : vc, p0 = u16(r + 4), np = u16(r + 6);
+        uint32_t has = r[54], how = f.four ? r[55] : 0, vc = u32(r + 12), v2 = has & 16 ? u32(r + 16) : vc;
+        uint32_t p0 = f.four ? pat : u16(r + 4), np = u16(r + 6), seen = 0, p;
+        const uint8_t *src[5];
+        uint32_t sn[5], sa[5];
+        r2[4] = (uint8_t)p0, r2[5] = (uint8_t)(p0 >> 8);
         put32(r2 + 8, run2[0]), put32(r2 + 12, v2);
         for (k = 1; k < 5; k++)
             if (has >> (k - 1) & 1) put32(r2 + 12 + 4 * k, run2[k]);
+            else if (f.four) put32(r2 + 12 + 4 * k, NONE32);
         r2[54] = (uint8_t)(has & 15);
-        for (k = 0; k < 5; k++)        /* its vertices are where version 3 has them */
+        if (f.four)
+            r2[55] = 0;
+        for (k = 0; k < 5; k++) {      /* its vertices are where version 3 has them */
             if ((k == 0 || has >> (k - 1) & 1) && (k != 1 || !(has & 16)) && vc > n3[k] - run3[k])
                 return -2;
+            src[k] = f.s[sec[k]], sn[k] = n3[k], sa[k] = run3[k];
+        }
         if (p0 + np > f.len[S_PART] / 16)
             return -2;
+        pat = p0 + np;
         if (!(has & 16)) {
             for (k = 0; k < 5; k++)
                 if (k == 0 || has >> (k - 1) & 1) {
                     uint32_t e;
-                    for (e = 0; e < bytes[k]; e++)
-                        for (i = 0; i < vc; i++)
-                            s2[sec[k]][e * nv[k] + run2[k] + i] = f.s[sec[k]][e * n3[k] + run3[k] + i];
+                    if (f.four && k == 0) {
+                        for (e = 0; e < 3; e++)
+                            if (axis4(&c, how >> e & 1, (int)e, run3[0], vc, s2[S_POS] + 2 * e * nv[0] + run2[0],
+                                      s2[S_POS] + (2 * e + 1) * nv[0] + run2[0]))
+                                return -2;
+                    } else if (f.four && k == 3) {
+                        if (colour4(&c, how >> 3 & 1, run3[3], vc, s2[S_COL] + run2[3], nv[3]))
+                            return -2;
+                    } else
+                        for (e = 0; e < bytes[k]; e++)
+                            for (i = 0; i < vc; i++)
+                                s2[sec[k]][e * nv[k] + run2[k] + i] = f.s[sec[k]][e * n3[k] + run3[k] + i];
                     run3[k] += vc, run2[k] += vc;
                 }
+            for (p = p0; f.four && p < p0 + np; p++) {   /* version 4's parts: where their indices start, and the vertices before */
+                uint32_t n = u32(f.s[S_PART] + 16 * p + 8);
+                if (n > ni3 - iat)
+                    return -2;
+                put32(s2[S_PART] + 16 * p + 4, iat), put32(s2[S_PART] + 16 * p + 12, seen);
+                for (i = iat; i < iat + n; i++)
+                    seen += !(s2[S_IDX][i] | s2[S_IDX][ni3 + i] | (ni2 > 2 ? s2[S_IDX][2 * ni3 + i] : 0));
+                iat += n;
+            }
             continue;
         }
         {   /* flat: each face's corners, its normal worked out or given, a vertex for each corner and normal, once */
-            uint32_t *head = work, *next = work + vc, made = 0, p, e;
+            uint32_t *head = work, *next = work + vc, made = 0, e, v;
+            if (f.four) {              /* its corners' positions and colours, as version 3 has them, in the work */
+                uint8_t *pq = (uint8_t *)(work + vc + v2), *cq = (uint8_t *)(work + vc + v2 + ((uint64_t)6 * vc + 3) / 4);
+                for (e = 0; e < 3; e++)
+                    if (axis4(&c, how >> e & 1, (int)e, run3[0], vc, pq + 2 * e * vc, pq + (2 * e + 1) * vc))
+                        return -2;
+                src[0] = pq, sn[0] = vc, sa[0] = 0;
+                if (has & 4) {
+                    if (colour4(&c, how >> 3 & 1, run3[3], vc, cq, vc))
+                        return -2;
+                    src[3] = cq, sn[3] = vc, sa[3] = 0;
+                }
+            }
             for (i = 0; i < vc; i++) head[i] = 0xffffffff;
             for (p = p0; p < p0 + np; p++) {
                 const uint8_t *pr = f.s[S_PART] + 16 * p;
-                uint32_t chw = u32(pr + 12), a = u32(pr + 4), n = u32(pr + 8);
-                put32(s2[S_PART] + 16 * p + 12, made);
+                uint32_t chw = f.four ? seen : u32(pr + 12), a = f.four ? iat : u32(pr + 4), n = u32(pr + 8);
+                put32(s2[S_PART] + 16 * p + 4, a), put32(s2[S_PART] + 16 * p + 12, made);
                 if (n % 3 || a > ni3 || n > ni3 - a)
                     return -2;
                 for (i = a; i < a + n; i += 3) {
-                    uint32_t t[3], q[3][3], v;
+                    uint32_t t[3], q[3][3];
                     int8_t nr[3];
-                    for (c = 0; c < 3; c++) {
-                        uint32_t code = f.s[S_IDX][i + c] | (uint32_t)f.s[S_IDX][ni3 + i + c] << 8 |
-                                        (f.wide ? (uint32_t)f.s[S_IDX][2 * ni3 + i + c] << 16 : 0);
+                    for (ci = 0; ci < 3; ci++) {
+                        uint32_t code = f.s[S_IDX][i + ci] | (uint32_t)f.s[S_IDX][ni3 + i + ci] << 8 |
+                                        (f.wide ? (uint32_t)f.s[S_IDX][2 * ni3 + i + ci] << 16 : 0);
                         if (code > chw || (!code && chw >= vc))
                             return -2;
-                        t[c] = chw - code, chw += !code;
+                        t[ci] = chw - code, chw += !code;
                         for (k = 0; k < 3; k++)
-                            q[c][k] = f.s[S_POS][2 * k * n3[0] + run3[0] + t[c]] | (uint32_t)f.s[S_POS][(2 * k + 1) * n3[0] + run3[0] + t[c]] << 8;
+                            q[ci][k] = src[0][2 * k * sn[0] + sa[0] + t[ci]] | (uint32_t)src[0][(2 * k + 1) * sn[0] + sa[0] + t[ci]] << 8;
                     }
                     derive((const uint32_t (*)[3])q, nr);
                     if (face++ == nextface) {      /* given: its step from the normal worked out */
@@ -816,10 +989,10 @@ int flm_unpack(const void *data, uint32_t size, void *room, uint32_t cap, uint32
                         g++;
                         nextface = g < ng ? face + (f.s[S_GIVEN][g] | (uint32_t)f.s[S_GIVEN][ng + g] << 8) : 0xffffffff;
                     }
-                    for (c = 0; c < 3; c++) {
+                    for (ci = 0; ci < 3; ci++) {
                         uint8_t *nn = s2[S_NRM] + run2[1];
                         uint32_t code = 0;
-                        for (v = head[t[c]]; v != 0xffffffff; v = next[v])
+                        for (v = head[t[ci]]; v != 0xffffffff; v = next[v])
                             if ((int8_t)nn[v] == nr[0] && (int8_t)nn[nv[1] + v] == nr[1] && (int8_t)nn[2 * nv[1] + v] == nr[2])
                                 break;
                         if (v != 0xffffffff)
@@ -827,17 +1000,18 @@ int flm_unpack(const void *data, uint32_t size, void *room, uint32_t cap, uint32
                         else {                     /* a new vertex: the corner's streams and this normal */
                             if (made >= v2)
                                 return -2;
-                            v = made++, next[v] = head[t[c]], head[t[c]] = v;
+                            v = made++, next[v] = head[t[ci]], head[t[ci]] = v;
                             for (k = 0; k < 3; k++) nn[k * nv[1] + v] = (uint8_t)nr[k];
                             for (k = 0; k < 5; k++)
                                 if (k != 1 && (k == 0 || has >> (k - 1) & 1))
                                     for (e = 0; e < bytes[k]; e++)
-                                        s2[sec[k]][e * nv[k] + run2[k] + v] = f.s[sec[k]][e * n3[k] + run3[k] + t[c]];
+                                        s2[sec[k]][e * nv[k] + run2[k] + v] = src[k][e * sn[k] + sa[k] + t[ci]];
                         }
                         for (k = 0; k < ni2; k++)
-                            s2[S_IDX][k * ni3 + i + c] = (uint8_t)(code >> 8 * k);
+                            s2[S_IDX][k * ni3 + i + ci] = (uint8_t)(code >> 8 * k);
                     }
                 }
+                seen = chw, iat = a + n;
             }
             if (made != v2)
                 return -2;
@@ -854,9 +1028,9 @@ int flm_unpack(const void *data, uint32_t size, void *room, uint32_t cap, uint32
         put32(s2[S_ANIM] + 16 * mi + 12, ar[12] & 1u);
         if (c0 != ca || n > f.len[S_CHAN] / 8 - ca)
             return -2;
-        for (c = c0; c < c0 + n; c++, ca++) {
-            const uint8_t *cr = f.s[S_CHAN] + 8 * c;
-            uint8_t *c2 = s2[S_CHAN] + 16 * c;
+        for (ci = c0; ci < c0 + n; ci++, ca++) {
+            const uint8_t *cr = f.s[S_CHAN] + 8 * ci;
+            uint8_t *c2 = s2[S_CHAN] + 16 * ci;
             uint32_t nk = cr[4] | (uint32_t)cr[5] << 8 | (uint32_t)cr[6] << 16, sh = cr[7], fr = 0, last[12] = { 0 }, e;
             uint32_t per = (cr[2] == FLM_ROTATION ? 4u : 3u) * (cr[3] == FLM_CUBIC ? 3u : 1u);
             if (nk > nk3 - kat || nk * per > nval3 - vat || sh > 31)
