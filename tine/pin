@@ -1,0 +1,33 @@
+#!/bin/sh
+# tine/pin [REV | DIR]: floplib's copy of Tine (iamkaf/tine), made again from
+# one commit: its decoder (tine.h, tine.c and the room.c and conv.c it
+# includes), its licence, and tine/tine.sha256, which names the commit and
+# each file's hash. REV is a branch, a tag or a whole commit hash, fetched
+# from GitHub (main when none is given); DIR, a checkout, gives its last
+# commit instead, to try a change before it is pushed. Change it in its own
+# repo, commit there, then run this from floplib's root.
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+files="tine.h tine.c room.c conv.c"
+if [ -d "${1:-}" ]; then
+    src=$1
+    git -C "$src" diff --quiet HEAD -- src LICENSE || { echo "tine/pin: $src has changes not committed" >&2; exit 1; }
+    commit=$(git -C "$src" rev-parse HEAD)
+else
+    src=$tmp/repo
+    git init -q "$src"
+    git -C "$src" fetch -q --depth 1 https://github.com/iamkaf/tine.git "${1:-main}"
+    commit=$(git -C "$src" rev-parse FETCH_HEAD)
+fi
+# Every file is fetched whole before any replaces floplib's copy, so a failed
+# fetch leaves the copy as it was.
+mkdir -p "$tmp/out"
+for f in $files; do git -C "$src" show "$commit:src/$f" > "$tmp/out/$f"; done
+git -C "$src" show "$commit:LICENSE" > "$tmp/out/LICENSE"
+for f in $files LICENSE; do cp "$tmp/out/$f" "tine/$f"; done
+{
+    echo "# Copied from tine commit $commit (MIT, copyright 2026 Kaf; LICENSE beside these, tine/pin): its decoder, which sound/tine.c renders a game's music with."
+    for f in $files; do sha256sum "tine/$f"; done
+} > tine/tine.sha256
+echo "tine: tine $commit"

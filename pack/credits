@@ -20,6 +20,7 @@
 #            whose notice is in the game's own credits
 #   yapper   sound/talk.c: Yapper's MIT notice (yapper/LICENSE) and the
 #            notices of the data its voices hold (yapper/NOTICE)
+#   tine     sound/tine.c (MU_TINE): Tine's MIT notice (tine/LICENSE)
 #
 # Nothing else floplib ships asks for a notice: the LZMA SDK's encoder
 # (heddle/lzma/) is in the public domain and runs only when a game is
@@ -36,7 +37,8 @@ for p in "$@"; do
         opus) need=opus/COPYING ;;
         ink) need=render/ink-font.txt ;;
         yapper) need="yapper/LICENSE yapper/NOTICE" ;;
-        *) echo "pack/credits: no part $p (opus, ink or yapper)" >&2; exit 2 ;;
+        tine) need=tine/LICENSE ;;
+        *) echo "pack/credits: no part $p (opus, ink, yapper or tine)" >&2; exit 2 ;;
     esac
     for f in $need; do
         [ -f "$fl/$f" ] || { echo "pack/credits: $p's notice is not in this copy of floplib ($f)" >&2; exit 2; }
@@ -66,5 +68,6 @@ for p in "$@"; do
         yapper)
             notice "Voices by Yapper (https://github.com/tyrannyme/yapper), under this licence:" "$fl/yapper/LICENSE"
             notice "Yapper's voices hold data from these works, under these licences:" "$fl/yapper/NOTICE" ;;
+        tine) notice "Music rendered by Tine (https://github.com/iamkaf/tine), under this licence:" "$fl/tine/LICENSE" ;;
     esac
 done

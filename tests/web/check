@@ -112,8 +112,8 @@ echo "ok web icons: the tab's in the page, three in the manifest beside it, its 
 # comment, are refused.
 mkdir -p "$o/credits"
 printf 'A game.\nMusic by someone, CC BY 3.0.\n' > "$o/credits/game.txt"
-pack/credits "$o/credits/game.txt" opus ink yapper > "$o/credits/CREDITS.TXT"
-for f in "$o/credits/game.txt" LICENSE opus/COPYING render/ink-font.txt yapper/LICENSE yapper/NOTICE; do
+pack/credits "$o/credits/game.txt" opus ink yapper tine > "$o/credits/CREDITS.TXT"
+for f in "$o/credits/game.txt" LICENSE opus/COPYING render/ink-font.txt yapper/LICENSE yapper/NOTICE tine/LICENSE; do
     grep -qxF "$(tail -n 1 "$f")" "$o/credits/CREDITS.TXT" || { echo "FAIL web credits: $f not in pack/credits's"; exit 1; }
 done
 [ "$(pack/credits "$o/credits/game.txt" | wc -l)" -lt "$(wc -l < "$o/credits/CREDITS.TXT")" ] &&
