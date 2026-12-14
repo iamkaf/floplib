@@ -50,6 +50,7 @@
 #ifndef MD_SET_COLOURS
 #define MD_SET_COLOURS 8192            /* and their colours, every one's */
 #endif
+_Static_assert(MD_IMAGES + MD_SET_IMAGES <= 65536, "an image is named by a u16");
 
 struct md_model md[MD_MODELS];
 int md_n;
