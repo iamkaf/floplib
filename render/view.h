@@ -69,10 +69,12 @@
 #ifdef GAME_MAX_W
 extern int vw_f;                       /* a sized picture's: frame.h's fr_size sets it */
 #define VW_F    vw_f
+#elif defined RD_W
+/* a size of the game's own (frame.h): as fr_size's, 90 degrees across at
+   16 by 9 and never less either way */
+#define VW_F    (RD_W / 2 < RD_H * 8 / 9 ? RD_W / 2 : RD_H * 8 / 9)
 #else
-/* focal length, pixels: as fr_size's, 90 degrees across at 16 by 9 and
-   never less either way: 320 at 640 x 360 */
-#define VW_F    (FR_W / 2 < FR_H * 8 / 9 ? FR_W / 2 : FR_H * 8 / 9)
+#define VW_F    320                    /* focal length, pixels: FR_W / 2 */
 #endif
 #define VW_NEAR (FX_M / 10)            /* 10 cm */
 
