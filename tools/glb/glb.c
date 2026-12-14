@@ -1,7 +1,7 @@
 /* glb.c: a glTF 2.0 binary (.glb) into a floplib model (FORMAT.md).
 
      cc -O2 -o glb tools/glb/glb.c -lm
-     glb [-q] [-p BITS] [-u BITS] [-t SHARED.flm] IN.glb OUT.flm
+     glb [-q] [-2 | -3] [-p BITS] [-u BITS] [-n DEG] [-k BITS] [-t SHARED.flm] IN.glb OUT.flm
 
    It keeps what a game can use: the node tree with its names, the meshes
    as triangles (positions, normals, texture coordinates, vertex colours,
@@ -17,6 +17,10 @@
    -t FILE  the textures' pixels go in FILE, each once, however many
             models made with it use them; it is made if not there and
             added to otherwise (one glb at a time)
+   -2, -3   version 2 or 3 (FORMAT.md), not version 4, which unpacks to them
+   -n DEG   a flat face's normal is worked out within DEG degrees of its
+            own (rounds: off unless asked)
+   -k BITS  translation keys are kept to 1 / 2^BITS metre (rounds)
    -q       nothing but warnings and errors
 
    The same input gives the same bytes from any compiler on any system:
@@ -82,7 +86,7 @@ static int gl_write(const char *path, const uint8_t *d, size_t n)
 
 /* ---------------------------------------------------------------- messages */
 
-static int quiet, version2;
+static int quiet, version2, version3;
 static const char *src_name = "";
 
 static void out_str(char *b, int *n, const char *s)
@@ -746,6 +750,8 @@ struct buf { uint8_t *d; size_t n, cap; };
 
 static void put(struct buf *b, const void *p, size_t n)
 {
+    if (!n)
+        return;
     if (b->n + n > b->cap) {
         b->cap = (b->n + n) * 2 + 256;
         b->d = grow(b->d, b->cap);
@@ -2015,6 +2021,169 @@ static void pack3(const uint8_t *f, struct buf *out)
     gl_free(pos.v), gl_free(nrm.v), gl_free(uv.v), gl_free(col.v), gl_free(skv.v), gl_free(idx.v), gl_free(gaps.v), gl_free(given.v);
 }
 
+/* ---------------------------------------------------------------- version 4 */
+
+/* Version 4 (FORMAT.md) is version 3 made smaller again, here from the
+   version 3 file just made, as tests/reference.py's pack4 makes it. A
+   world is built on few values: a wall's corners share their x, a floor's
+   their y. So each axis of a mesh's positions that takes at most 256
+   values is kept as a table of them, and each vertex as a byte, its
+   place in the table less the vertex before's. A mesh whose colours are
+   few (a light baked into them) keeps their red, green and blue in a
+   palette, and each vertex its place in it. The running counts in the
+   meshes' and parts' records are left for the reader to work out. */
+
+/* a sorted, by merging runs of 1, 2, 4 ... between a and t */
+static void sort32(uint32_t *a, uint32_t *t, size_t n)
+{
+    size_t w, i, l, r, e, m, k;
+    uint32_t *from = a, *to = t, *s;
+
+    for (w = 1; w < n; w *= 2) {
+        for (i = 0; i < n; i += 2 * w) {
+            l = i, m = i + w < n ? i + w : n, e = i + 2 * w < n ? i + 2 * w : n, r = m;
+            for (k = i; k < e; k++)
+                to[k] = l < m && (r >= e || from[l] <= from[r]) ? from[l++] : from[r++];
+        }
+        s = from, from = to, to = s;
+    }
+    if (from != a)
+        for (i = 0; i < n; i++) a[i] = from[i];
+}
+
+/* the values of v once each, sorted, into u: how many */
+static size_t distinct(const uint32_t *v, size_t n, uint32_t *u, uint32_t *t)
+{
+    size_t i, m = 0;
+
+    for (i = 0; i < n; i++) u[i] = v[i];
+    sort32(u, t, n);
+    for (i = 0; i < n; i++)
+        if (!m || u[i] != u[m - 1]) u[m++] = u[i];
+    return m;
+}
+
+/* x's place in u, sorted, which holds it */
+static uint32_t place(const uint32_t *u, size_t m, uint32_t x)
+{
+    size_t lo = 0, hi = m - 1, mid;
+
+    while (lo < hi) {
+        mid = (lo + hi) / 2;
+        if (u[mid] < x) lo = mid + 1;
+        else hi = mid;
+    }
+    return (uint32_t)lo;
+}
+
+static uint32_t zz8(uint32_t d) { int32_t s = (int32_t)((d + 128) & 255) - 128; return s >= 0 ? 2 * (uint32_t)s : (uint32_t)(-2 * s - 1); }
+
+static void pack4(const uint8_t *f, struct buf *out)
+{
+    const uint8_t *S[S_COUNT + 1];
+    uint32_t L[S_COUNT + 1], at = 8 + 4 * (S_COUNT + 1), NV, NC, nm, mi, i, k, vat = 0, cat = 0, most = 1;
+    struct buf meshes, parts, low[3], high[3], counts, first, green, blue, wider, alpha, tab;
+    struct u32s steps = { 0 }, sizes = { 0 }, pal = { 0 };
+    uint32_t *v, *u, *t;
+
+    memset(&meshes, 0, sizeof meshes), memset(&parts, 0, sizeof parts), memset(low, 0, sizeof low), memset(high, 0, sizeof high);
+    memset(&counts, 0, sizeof counts), memset(&first, 0, sizeof first), memset(&green, 0, sizeof green);
+    memset(&blue, 0, sizeof blue), memset(&wider, 0, sizeof wider), memset(&alpha, 0, sizeof alpha), memset(&tab, 0, sizeof tab);
+    for (i = 0; i <= S_COUNT; i++)
+        S[i] = f + at, L[i] = rd32(f + 8 + 4 * i), at += L[i];
+    NV = L[S_POS] / 6, NC = L[S_COL] / 4, nm = L[S_MESH] / 56;
+    put(&parts, S[S_PART], L[S_PART]);
+    for (mi = 0; mi < nm; mi++) {
+        uint32_t c = rd32(S[S_MESH] + 56 * mi + 12);
+        most = c > most ? c : most;
+    }
+    v = alloc(sizeof *v * most), u = alloc(sizeof *u * most), t = alloc(sizeof *t * most);
+    for (mi = 0; mi < nm; mi++) {
+        uint8_t rec[56];
+        uint32_t p0, np, vc, has, how = 0, p;
+        size_t m;
+
+        memcpy(rec, S[S_MESH] + 56 * mi, 56);
+        p0 = rd16(rec + 4), np = rd16(rec + 6), vc = rd32(rec + 12), has = rec[54];
+        for (p = p0; p < p0 + np; p++)
+            memset(parts.d + 16 * p + 4, 0, 4), memset(parts.d + 16 * p + 12, 0, 4);
+        for (k = 0; k < 3; k++) {      /* each axis by a table of its values, if at most 256 */
+            for (i = 0; i < vc; i++)
+                v[i] = (uint32_t)S[S_POS][2 * k * NV + vat + i] | (uint32_t)S[S_POS][(2 * k + 1) * NV + vat + i] << 8;
+            m = distinct(v, vc, u, t);
+            if (!vc || m > 256) {
+                for (i = 0; i < vc; i++) put8(&low[k], v[i]), put8(&high[k], v[i] >> 8);
+                continue;
+            }
+            how |= 1u << k;
+            put8(&counts, (uint32_t)m - 1);
+            for (i = 0; i < m; i++) add(&steps, u[i] - (i ? u[i - 1] : 0));
+            {
+                uint32_t last = 0, j;
+                for (i = 0; i < vc; i++) {
+                    j = place(u, m, v[i]);
+                    put8(&low[k], zz8(j - last));
+                    last = j;
+                }
+            }
+        }
+        vat += vc;
+        if (has & HAS_C) {             /* the colours by a palette, if at most half as many as the vertices */
+            for (i = 0; i < vc; i++)
+                v[i] = (uint32_t)S[S_COL][cat + i] << 16 | (uint32_t)S[S_COL][NC + cat + i] << 8 | S[S_COL][2 * NC + cat + i];
+            m = distinct(v, vc, u, t);
+            if (vc && 2 * m <= vc && m <= 65536) {
+                how |= 8;
+                add(&sizes, (uint32_t)m - 1);
+                for (i = 0; i < m; i++) add(&pal, u[i]);
+                for (i = 0; i < vc; i++) {
+                    uint32_t j = place(u, m, v[i]);
+                    put8(&first, j);
+                    if (m > 256) put8(&wider, j >> 8);
+                }
+            } else
+                for (i = 0; i < vc; i++) put8(&first, v[i] >> 16), put8(&green, v[i] >> 8), put8(&blue, v[i]);
+            for (i = 0; i < vc; i++) put8(&alpha, S[S_COL][3 * NC + cat + i]);
+            cat += vc;
+        }
+        memset(rec + 4, 0, 2), memset(rec + 8, 0, 4), memset(rec + 20, 0, 12);
+        if (!(has & 16))
+            memset(rec + 16, 0, 4);
+        rec[55] = (uint8_t)how;
+        put(&meshes, rec, 56);
+    }
+    gl_free(v), gl_free(u), gl_free(t);
+    put(&tab, counts.d, counts.n);
+    planes(&tab, steps.v, steps.n, 2);
+    planes(&tab, sizes.v, sizes.n, 2);
+    for (k = 0; k < 3; k++)
+        for (i = 0; i < pal.n; i++) put8(&tab, pal.v[i] >> (16 - 8 * k));
+
+    put(out, "FLMD", 4);
+    put16(out, 4);
+    put16(out, rd16(f + 6));
+    for (i = 0; i <= S_COUNT + 1; i++) {
+        size_t n = i == S_MESH ? meshes.n : i == S_PART ? parts.n : i == S_POS ? low[0].n + high[0].n + low[1].n + high[1].n + low[2].n + high[2].n :
+                   i == S_COL ? first.n + green.n + blue.n + wider.n + alpha.n : i == S_COUNT + 1 ? tab.n : L[i];
+        put32(out, (uint32_t)n);
+    }
+    for (i = 0; i <= S_COUNT + 1; i++)
+        if (i == S_MESH) put(out, meshes.d, meshes.n);
+        else if (i == S_PART) put(out, parts.d, parts.n);
+        else if (i == S_POS)
+            for (k = 0; k < 3; k++) put(out, low[k].d, low[k].n), put(out, high[k].d, high[k].n);
+        else if (i == S_COL) {
+            put(out, first.d, first.n), put(out, green.d, green.n), put(out, blue.d, blue.n);
+            put(out, wider.d, wider.n), put(out, alpha.d, alpha.n);
+        } else if (i == S_COUNT + 1)
+            put(out, tab.d, tab.n);
+        else
+            put(out, S[i], L[i]);
+    gl_free(meshes.d), gl_free(parts.d), gl_free(counts.d), gl_free(first.d), gl_free(green.d), gl_free(blue.d);
+    gl_free(wider.d), gl_free(alpha.d), gl_free(tab.d), gl_free(steps.v), gl_free(sizes.v), gl_free(pal.v);
+    for (k = 0; k < 3; k++) gl_free(low[k].d), gl_free(high[k].d);
+}
+
 /* ---------------------------------------------------------------- main */
 
 static int glb_main(int argc, char **argv)
@@ -2029,6 +2198,7 @@ static int glb_main(int argc, char **argv)
     for (ai = 1; ai < argc; ai++) {
         if (streq(argv[ai], "-q")) quiet = 1;
         else if (streq(argv[ai], "-2")) version2 = 1;
+        else if (streq(argv[ai], "-3")) version3 = 1;
         else if (streq(argv[ai], "-t") && ai + 1 < argc) lib_path = argv[++ai];
         else if ((streq(argv[ai], "-p") || streq(argv[ai], "-u") || streq(argv[ai], "-n") || streq(argv[ai], "-k")) && ai + 1 < argc) {
             const char *a = argv[ai + 1];
@@ -2045,12 +2215,13 @@ static int glb_main(int argc, char **argv)
         else in = 0, ai = argc;
     }
     if (!in || !outp || pos_sh < 0 || pos_sh > 16 || uv_sh < 0 || uv_sh > 16 || round_deg < -1 || round_key < -1 ||
-        (version2 && (round_deg >= 0 || round_key >= 0))) {
-        static const char use[] = "usage: glb [-q] [-2] [-p BITS] [-u BITS] [-n DEG] [-k BITS] [-t SHARED.flm] IN.glb OUT.flm\n"
+        (version2 && (round_deg >= 0 || round_key >= 0)) || (version2 && version3)) {
+        static const char use[] = "usage: glb [-q] [-2 | -3] [-p BITS] [-u BITS] [-n DEG] [-k BITS] [-t SHARED.flm] IN.glb OUT.flm\n"
                                   "  -p BITS  finest position step 1/2^BITS m (0 .. 16, 10 = 1 mm)\n"
                                   "  -u BITS  finest texcoord step 1/2^BITS (0 .. 16, 12)\n"
                                   "  -t FILE  textures' pixels into FILE, shared by every model made with it, each once\n"
-                                  "  -2       version 2, as version 3 unpacks to (FORMAT.md)\n"
+                                  "  -2       version 2, as versions 3 and 4 unpack to (FORMAT.md)\n"
+                                  "  -3       version 3, as version 4 unpacks to\n"
                                   "  -n DEG   a flat face's normal worked out within DEG degrees of its own (0 .. 45): rounds\n"
                                   "  -k BITS  translation keys to 1/2^BITS m (0 .. 16, 10 = 1 mm): rounds\n";
         gl_err(use, sizeof use - 1);
@@ -2164,6 +2335,13 @@ static int glb_main(int argc, char **argv)
         pack3(file.d, &v3);
         gl_free(file.d);
         file = v3;
+    }
+    if (!version2 && !version3) {      /* and version 4, from that */
+        struct buf v4;
+        memset(&v4, 0, sizeof v4);
+        pack4(file.d, &v4);
+        gl_free(file.d);
+        file = v4;
     }
     if (!gl_write(outp, file.d, file.n))
         die(": cannot write %s", outp);
