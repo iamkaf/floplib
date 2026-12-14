@@ -864,6 +864,68 @@ static int far_off(const struct md_model *o, const struct view *v, int32_t x, in
     return c.a > r && (i64)2 * r * VW_F < (i64)md_far * c.a;
 }
 
+/* Model o placed so, its box (lo, hi) wholly beyond one of the view's
+   five sides, as dr_out's: not drawn, before a vertex is placed. The box
+   placed is a box turned, its middle and its three half sides turned to
+   the eye by vw_cam (which is affine, so a side's turn is the difference
+   of two points'); a side's test is linear, so the box's corner nearest
+   inside is its middle's value plus each half side's taken as it helps.
+   Exact but for vw_cam's rounding, which the margin covers: a model any
+   pixel of which could show is drawn. */
+static i64 side(struct cam c, int k)
+{
+    switch (k) {
+    case 0:  return c.a;               /* VW_NEAR is the caller's */
+#if RD_BANDS                            /* twice over: a sized picture may be an odd number across; its window's sides */
+    case 1:  return (i64)c.a * (FR_W - 2 * fr_wx0) + 2 * (i64)c.r * VW_F;
+    case 2:  return (i64)c.a * (2 * fr_wx1 - FR_W) - 2 * (i64)c.r * VW_F;
+    case 3:  return (i64)c.a * (FR_H - 2 * fr_wy0) - 2 * (i64)c.u * VW_F;
+    default: return (i64)c.a * (2 * fr_wy1 - FR_H) + 2 * (i64)c.u * VW_F;
+#else
+    case 1:  return (i64)c.a * (FR_W / 2) + (i64)c.r * VW_F;
+    case 2:  return (i64)c.a * (FR_W / 2) - (i64)c.r * VW_F;
+    case 3:  return (i64)c.a * (FR_H / 2) - (i64)c.u * VW_F;
+    default: return (i64)c.a * (FR_H / 2) + (i64)c.u * VW_F;
+#endif
+    }
+}
+
+static int unseen(const struct md_model *o, const struct view *v, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3],
+                  int32_t scale, int mirror)
+{
+    struct cam c[4];
+    i64 mid[3], half[3];
+    int j, k;
+
+    if (!o->nv)
+        return 0;
+    for (j = 0; j < 3; j++)
+        mid[j] = ((i64)o->lo[j] + o->hi[j]) / 2, half[j] = ((i64)o->hi[j] - o->lo[j]) / 2 + 2;
+    if (mirror)
+        mid[0] = -mid[0];
+    for (k = 0; k < 4; k++) {          /* the middle, and the middle and each half side */
+        i64 p[3] = { mid[0], mid[1], mid[2] }, w[3];
+        if (k)
+            p[k - 1] += half[k - 1];
+        for (j = 0; j < 3; j++)
+            w[j] = (j == 0 ? x : j == 1 ? y : z) + ((p[0] * basis[j][0] + p[1] * basis[j][1] + p[2] * basis[j][2]) * scale >> 18);
+        if (w[0] != (int32_t)w[0] || w[1] != (int32_t)w[1] || w[2] != (int32_t)w[2])
+            return 0;                  /* too far for a Q12 world: drawn as ever */
+        c[k] = vw_cam(v, (int32_t)w[0], (int32_t)w[1], (int32_t)w[2]);
+    }
+    for (k = 0; k < 5; k++) {
+        i64 at = side(c[0], k), reach = 0, m = side((struct cam){ 4, 4, 4 }, k);
+        for (j = 1; j < 4; j++) {
+            i64 d = side(c[j], k) - at;
+            reach += d < 0 ? -d : d;
+        }
+        m = k ? (m < 0 ? -m : m) + 8 * (i64)VW_F : 8;   /* a few units' rounding either way */
+        if (at + reach + m < (k ? 0 : VW_NEAR))
+            return 1;
+    }
+    return 0;
+}
+
 /* With md_cast_sun, a one-sided triangle whose normal n (the world's, any length) turns from the sun is not cast. */
 static int32_t sun[3];
 
@@ -996,7 +1058,7 @@ int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const 
     const uint16_t *map = colours_now();
     int i, j, drawn = 0;
 
-    if (k < 0 || k >= md_n || far_off(md + k, v, x, y, z, scale))
+    if (k < 0 || k >= md_n || far_off(md + k, v, x, y, z, scale) || unseen(md + k, v, x, y, z, basis, scale, mirror))
         return 0;
     o = md + k;
 #if RD_BANDS

@@ -30,6 +30,9 @@
    them here and there: counted and printed. Run on behind their
    neighbours by a centimetre (model.h's overlap), they leave none.
 
+   Out of sight: a model md_draw leaves out, placed all round the eye,
+   has every corner beyond one side of the view.
+
    It prints the pictures' hash, which the test built by gcc and by clang
    must print alike. Built sized (render/frame.h's bands), the same
    checks hold through the bands, and with --time W H it times a frame of
@@ -483,6 +486,46 @@ static void seams(void)
     md_recolour_clear();
 }
 
+/* ---------------------------------------------------------------- out of sight */
+
+/* Models placed all round the eye, near and far, turned, scaled and
+   mirrored: each one md_draw leaves out before placing a vertex (unseen)
+   has every corner, placed as md_draw places it, beyond one side of the
+   view (dr_out's), so none of its triangles could have been drawn. How
+   many were left out, and how many more could have been, is printed. */
+static void out_of_sight(void)
+{
+    const int models[] = { body, car, slice, md_find("wheel") };
+    int left = 0, could = 0;
+    struct view vw;
+
+    reload();
+    begin();
+    vw_set(&vw, FX_M / 3, 2 * FX_M, -FX_M, 0x1234, -0x0300);
+    for (int m = 0; m < 4; m++)
+        for (uint32_t a = 0; a < 65536; a += 0x0400 + 0x2b)
+            for (int r = 1; r <= 64; r *= 2)
+                for (int up = -2; up <= 2; up++) {
+                    const struct md_model *o = md + models[m];
+                    int32_t b[3][3], x = (int32_t)((i64)fx_sin(a) * r * FX_M >> 14) + FX_M / 3,
+                                     z = (int32_t)((i64)fx_cos(a) * r * FX_M >> 14) - FX_M, y = 2 * FX_M + up * r * FX_M / 2;
+                    int32_t scale = 8 << (r & 3), mirror = (int)(a >> 10) & 1, out = 0x1f;
+                    turned(a * 7 + (uint32_t)up * 0x1111, b);
+                    place_at(o, x, y, z, (const int32_t (*)[3])b, scale, mirror);
+                    for (int i = 0; i < o->nv; i++)
+                        out &= dr_out(vw_cam(&vw, wp[i][0], wp[i][1], wp[i][2]));
+                    if (unseen(o, &vw, x, y, z, (const int32_t (*)[3])b, scale, mirror)) {
+                        left++;
+                        if (!out)
+                            fail("a model left out that could be seen");
+                    } else
+                        could += out != 0;
+                }
+    printf("out of sight: %d placements left out, %d more could have been\n", left, could);
+    if (!left)
+        fail("no model left out: the test sees none out of sight");
+}
+
 /* ---------------------------------------------------------------- the cost */
 
 /* a frame of 22 posed figures (the car, posed) and 200 placements (the
@@ -607,6 +650,7 @@ int main(int argc, char **argv)
         colours();
         posed();
         seams();
+        out_of_sight();
     }
     attach();
     fails += changed(RD_BANDS ? 0x793b0c07u : 0x3d1fe681u);

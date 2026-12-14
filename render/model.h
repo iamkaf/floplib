@@ -168,6 +168,15 @@
    nothing. Both are 0 at first: every model drawn however small, every
    triangle cast.
 
+   Out of sight: md_draw leaves out a model whose box (lo, hi, placed as
+   it is drawn) lies wholly beyond one side of the view, behind the eye or
+   off one edge of the picture (a sized picture's window), and returns 0
+   for it before placing a vertex: a town round a stadium seen from the
+   pitch costs a few sums a model, not its every vertex. The same pictures
+   to the pixel, since every triangle of such a model lies beyond that side
+   too. md_draw_posed draws every body as ever: a pose can move its parts
+   out of their box at rest.
+
    Nearest first: a game whose world is one big model, its faces kept in
    whatever order its maker wrote them (a material at a time, layers laid
    over layers), sets md_near_first, and in a sized picture's bands
