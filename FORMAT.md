@@ -1,6 +1,6 @@
 # floplib's model format
 
-A model (`.flm`) is what `tools/glb` makes of a glTF 2.0 binary, and what a game's core reads with `model/flm.c`. It is made to be packed: under the LZMA that packs a game's data, like numbers sit together, in planes of bytes, and the same `.glb` always gives the same bytes.
+A model (`.flm`) is what `tools/glb` makes of a glTF 2.0 binary, and what a game's core reads with `model/flm.c`. This is version 2, which the reader reads; the importer writes [version 3](#version-3), version 2 made smaller, which the reader unpacks into version 2 first. It is made to be packed: under the LZMA that packs a game's data, like numbers sit together, in planes of bytes, and the same `.glb` always gives the same bytes.
 
 Everything is little-endian, with no alignment: a reader takes it byte by byte, in place.
 
@@ -29,7 +29,7 @@ A header of 84 bytes, then 19 sections, one after another in this order, each as
 | bytes | |
 |---|---|
 | 0 | `FLMD` |
-| 4 | u16 version: 2 (1 had no animation's loop) |
+| 4 | u16 version: 2 (1 had no animation's loop; 3, below, unpacks to 2) |
 | 6 | u16 flags: bit 0, indices in three planes, not two (a mesh has more than 65536 vertices) |
 | 8 | u32 × 19: each section's length in bytes |
 
@@ -164,6 +164,32 @@ Each stream holds every mesh's vertices that have it, in mesh order, and is spli
 A mesh's vertices are numbered in the order its triangles first use them, each once (two corners alike in every number once quantized are one vertex).
 
 **Indices.** Two planes (low byte, high byte), or three with the header's flag, each as many bytes as there are indices. Each index is coded against hw, the vertices its mesh has used so far, which starts at the part's record: the code is hw − index, so a vertex used for the first time is 0, and then hw grows by one.
+
+## Version 3
+
+What `tools/glb` writes: version 2 made smaller, which a reader turns back into version 2 before it reads it (`model/flm.c`'s `flm_unpack`, `render/model.h`'s `md_load`). Lossless at first: it unpacks to the version 2 file `glb -2` writes, byte for byte, so a game's pictures are the same either way. `tests/reference.py`'s `pack3` and `unpack3` are the reference.
+
+Everything not said here is version 2's.
+
+**The header** is 88 bytes: `FLMD`, u16 version 3, u16 flags (bit 0: version 3's own indices are in three planes), then the lengths of 20 sections: version 2's 19, then the given normals (below).
+
+**A flat mesh**: one whose every face's three corners have one normal, as an exporter of flat shading writes them. Its "what it has" byte holds 16 as well as 1. Its streams (positions, and texcoords, colours and skinning where it has them) hold each of its corners once, a corner being a vertex but its normal, in the order its faces first use them; the normals stream holds none of it. Its record's vertices are its corners, and its first vertex in the normals (16) is instead how many vertices it has in version 2. Its indices number its corners, coded as version 2's are, against the corners used so far; a part's record says the corners seen before it.
+
+Each face's normal is worked out from its corners' positions, as u16s from the stream (the shift is the same on every axis): the cross product of the second less the first and the third less the first, each of its axes halved (rounding down) until all are under 2^30 across, then each axis to Q7 as floor((254 x + l) / 2l), l the integer square root of their squares' sum, held to ±127; 0s if l is 0. A face whose normal is not that is **given** its own: the faces of every flat mesh in the file, counted in order (mesh, part, face), are listed in the last section. It holds the gaps, u16 in two planes, each the faces worked out before the next given one; then that face's normal as its step from the one worked out, three planes of bytes (x, y, z), added mod 256. A gap is never more than 65535: a face past that is given, even if its normal is the one worked out.
+
+The reader makes a vertex of each corner and normal the first time a face uses them, which is version 2's numbering, and codes the face's indices against them.
+
+**Animations** (16): the last u32 holds the loop in bit 0 and, in bits 8 to 15, the frames a second its keys are on (0: none, their times as they are). The importer takes the fewest frames a second, 1 to 255, at which every key time is a whole frame f: floor((131072 f + fps) / 2 fps), Q16 seconds.
+
+**Channel** (8): u16 node; u8 path; u8 interp; u24 its keys; u8 its shift. Its first key and value follow the channel before.
+
+**Key times**: each channel's times as steps from the time before (the first from 0), in frames if its animation has them; u32 in four planes.
+
+**Key values**: each number of each key as its step from the same number of the key before (the first from 0), mod 2^32, zigzagged (a step d is 2d, or −2d − 1 if d is negative); u32 in four planes. A value is its sum shifted left by the channel's shift.
+
+**The roundings**, off unless asked: `glb -n DEG` gives a flat face its own normal only where the one worked out is more than DEG degrees from it, so a face's light may move by a level or two; `glb -k BITS` keeps translations to 1 / 2^BITS metres (the channel's shift: 16 − BITS), so a moving part may move by that much.
+
+**Unpacking** needs the version 2 file's room and, beside it, a word for each corner and each version 2 vertex of the largest flat mesh; `flm_unpacked` says both.
 
 ## What it leaves out
 
