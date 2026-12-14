@@ -63,6 +63,20 @@ uint32_t fx_sqrt(uint64_t v)
 
     if (v < 2)
         return (uint32_t)v;
+#ifdef __wasm__
+    /* In WebAssembly, where a 64-bit division is slow and f64.sqrt is the
+       standard's, correctly rounded: from its root of v as a double, within
+       one of the true one, a step either way gives the very root rounded
+       down that Newton's does (tests/web holds them alike). */
+    x = (uint64_t)__builtin_sqrt((double)v);
+    if (x > 0xffffffffu)
+        x = 0xffffffffu;
+    while (x * x > v)
+        x--;
+    while (x < 0xffffffffu && (x + 1) * (x + 1) <= v)
+        x++;
+    return (uint32_t)x;
+#endif
     x = (uint64_t)1 << ((65 - __builtin_clzll(v)) / 2);
     for (;;) {
         y = (x + v / x) >> 1;

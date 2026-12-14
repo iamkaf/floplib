@@ -3,7 +3,8 @@
 # wasm32 by clang with web/build's flags, linked with web/main.c into the
 # page by web/build, and played by Node (tests/web/run.mjs) with the input
 # of a session the native harness keeps of example/check/script: every
-# tick's picture, sound and state the same as gcc's harness gives. Then,
+# tick's picture, sound and state the same as gcc's harness gives; and
+# base/fix.c's square root in WebAssembly (tests/web/sqrt.mjs). Then,
 # where a Chrome or Chromium is on the machine, the page itself, headless
 # at a phone's size (web/page.mjs): it starts with no error, ticks, is
 # drawn whole within the view, and an arrow held moves the square. Run
@@ -26,6 +27,14 @@ check/harness/build --keep example/manifest.h "$o/harness" example/core.c base/r
 node tests/web/run.mjs "$o/web/flexample.wasm" build/example/EXAMPLE.DAT "$o/session/session.txt" 240 > "$o/web.txt"
 cmp -s "$o/native.txt" "$o/web.txt" || { diff "$o/native.txt" "$o/web.txt" | head -5; echo "FAIL web: the module plays the script otherwise than gcc's harness"; exit 1; }
 echo "ok web: the module plays 240 ticks as gcc's harness does"
+
+mkdir -p "$o/sqrt"
+# shellcheck disable=SC2086
+clang $(web/build --flags) -std=c11 -O2 -c tests/web/sqrt.c -o "$o/sqrt/sqrt.o"
+# shellcheck disable=SC2086
+clang $(web/build --flags) -std=c11 -O2 -c base/fix.c -o "$o/sqrt/fix.o"
+wasm-ld --no-entry --export=root -o "$o/sqrt/sqrt.wasm" "$o/sqrt/sqrt.o" "$o/sqrt/fix.o"
+node tests/web/sqrt.mjs "$o/sqrt/sqrt.wasm"
 
 printf '[{"at": 1200, "key": "ArrowRight"}, {"at": 2200, "key": "ArrowRight", "down": false}]\n' > "$o/steps.json"
 r=$(node web/page.mjs "$o/web/index.html" --size 390x844 --dpr 3 --touch --seconds 3 --steps "$o/steps.json" \
