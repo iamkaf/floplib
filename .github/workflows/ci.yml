@@ -80,6 +80,8 @@ jobs:
         run: tests/opus
       - name: The music player
         run: tests/music
+      - name: The save in two slots
+        run: tests/save
       - run: example/build
       - run: example/check/check
       - name: The store keeps no step whose input changed

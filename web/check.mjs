@@ -304,7 +304,7 @@ try {
         const look = setInterval(() => { a.getFloatTimeDomainData(buf); for (const v of buf) peak = Math.max(peak, Math.abs(v)); }, 10);
         await new Promise(done => { const t = setInterval(() => {
           if (n < got.length) { const s = got[n++], f = new Float32Array(s.length); for (let i = 0; i < s.length; i++) f[i] = s[i] / 32768;
-                                flop.node.port.postMessage(f); }
+                                flop.play(f); }
           else { clearInterval(t); setTimeout(done, 400); } }, 1000 / 60); });
         clearInterval(look);
         return peak; })()`, true);

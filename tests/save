@@ -1,0 +1,13 @@
+#!/bin/sh
+# tests/save: base/save.h (tests/save.c), from gcc and clang, and built
+# freestanding for x86-64 and wasm32. Run from floplib's root.
+set -eu
+mkdir -p build/save
+for cc in gcc clang; do
+    "$cc" -std=c11 -O2 -Wall -Wextra -Werror -include example/manifest.h -o "build/save/save-$cc" tests/save.c
+    "build/save/save-$cc"
+done
+printf '#include "base/save.h"\nint flop_keep(const void *f, unsigned n) { static struct save s; static char r[64]; return save_keep(&s, f, n, r, sizeof r, 0); }\n' > build/save/free.c
+gcc -std=c11 -Os -ffreestanding -nostdlib -Wall -Wextra -Werror -I. -include example/manifest.h -c build/save/free.c -o build/save/free.o
+clang $(web/build --flags) -std=c11 -Os -Wall -Wextra -Werror -I. -include example/manifest.h -c build/save/free.c -o build/save/free-wasm.o
+echo "ok   save: freestanding, for x86-64 and wasm32"

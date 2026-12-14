@@ -1,13 +1,14 @@
 /* tests/web/probe.c: a core for web/check.mjs to play (tests/web/check),
    which every part of that check can see: a press of a key, the mouse's
    left button, a finger or a pad's button counts one and sounds a tone for
-   a tenth of a second; the count is the picture's colour and its save,
-   written as it changes; flop_touch takes the fingers. Built with
+   a tenth of a second; the count is the picture's colour and its save
+   (base/save.h), written as it changes; flop_touch takes the fingers. Built with
    -DLOOK=1, it turns a view by the mouse (FLOP_WANT_MOUSE), which the
    page captures, and the motion turns it. Two more are broken on purpose,
    for the check to fail: -DFORGET=1 never takes its save back, -DDEAF=1
    makes no sound. Its manifest is probe.h. */
 #include "../../floplib.h"
+#include "../../base/save.h"
 
 #ifndef LOOK
 #define LOOK 0
@@ -18,34 +19,32 @@
 #ifndef DEAF
 #define DEAF 0
 #endif
-#define MAGIC 0x50524f42u                      /* "PROB" */
-
 static struct { uint32_t count, saved, sounding, turn, held, phase; } s;
+static struct save sv = { FLOP_TAG('P', 'R', 'O', 'B'), 1, 0, 0, 0, 0, 0, 0, 0 };
 static uint32_t kept;                          /* the count a save held */
 static uint8_t fingers;
 
 int flop_load(const void *data, uint32_t size) { (void)data; return size == 0; }
 int flop_keep(const void *file, uint32_t size)
 {
-    const uint32_t *w = file;
-    if (FORGET || size < 8 || w[0] != MAGIC)
+    if (FORGET)
         return 0;
-    kept = w[1];
-    return 1;
+    return save_keep(&sv, file, size, &kept, sizeof kept, 0);
 }
 int flop_save(void *p, int quitting)
 {
-    uint32_t *w = p;
     (void)quitting;
     if (s.count == s.saved)
         return 0;
     s.saved = s.count;
-    for (uint32_t i = 0; i < FLOP_SLOT / 4; i++) w[i] = 0;
-    w[0] = MAGIC, w[1] = s.count;
-    return 1;
+    return save_write(&sv, p, &s.count, sizeof s.count);
 }
-void flop_saved(int where) { (void)where; }
-void flop_init(void) { s = (__typeof__(s)){ kept, kept, 0, 0, 0, 0 }; }
+void flop_saved(int where) { save_saved(&sv, where); }
+void flop_init(void)
+{
+    save_fresh(&sv);
+    s = (__typeof__(s)){ kept, kept, 0, 0, 0, 0 };
+}
 void flop_screen(uint32_t most) { (void)most; }
 const void *flop_icon(uint32_t side) { (void)side; return 0; }
 uint32_t flop_pointer(uint32_t *px)

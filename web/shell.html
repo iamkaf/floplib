@@ -240,8 +240,10 @@ function sound() {
   if (!node || audio.state !== "running") return;
   const s = new Int16Array(mem.buffer, X.web_audio(), SAMPLES * CH), f = new Float32Array(s.length);
   for (let i = 0; i < s.length; i++) f[i] = s[i] / 32768;
-  node.port.postMessage(f, [f.buffer]);
+  play(f);
 }
+/* a tick's samples, CH to a frame from -1 to 1, to whichever path plays them */
+function play(f) { node.port.postMessage(f, [f.buffer]); }
 
 /* ---- the keyboard ---- */
 const HID = {};
@@ -499,10 +501,11 @@ function frame(now) {
   }
 }
 /* for a check (web/check.mjs) and a harness: the module, the ticks' times,
-   what flop_load and flop_keep said, the sound's last node, a tick by hand
+   what flop_load and flop_keep said, the sound's last node and a tick's
+   samples played as the game's are (play), a tick by hand
    while held, and where a pixel of the picture is on the page */
 window.flop = { exports: X, times, get fps() { return fps; }, name: NAME, id: ID, save: saveKey, bad, kept: X.web_kept(),
-  get audio() { return audio; }, get out() { return out; }, get node() { return node; },
+  get audio() { return audio; }, get out() { return out; }, get node() { return node; }, play: f => node && play(f),
   get hold() { return hold; }, set hold(v) { hold = !!v; },
   tick: n => { for (let i = 0; i < (n || 1) && !ended; i++) tick(false); draw(); cursor(); },
   at: (x, y) => [left + (x + 0.5) * scale, topPx + (y + 0.5) * scale], get size() { return [picW, picH]; } };
