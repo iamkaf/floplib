@@ -50,6 +50,10 @@
    - RD_OWN_GIVEN: the ramps fr_own_ramp may give colours of their own,
      a bit each. Default all.
    - RD_NO_STARS(): non-zero hides the stars. Default 0.
+   - RD_HUNG: 0 leaves out what hangs in the sky (sky.c: the stars, the
+     bodies and the ring across it) and its code, about 6 KB before
+     packing in a sized picture's build, for a game whose skies have
+     none. Default 1.
    - RD_GROUND(x, z): the ground a body's shadow falls on (cast.c), a
      room's floor included. Default wd_height.
    - The shadows (shadow.c):
@@ -118,6 +122,9 @@
 #endif
 #ifndef RD_NO_STARS
 #define RD_NO_STARS() 0
+#endif
+#ifndef RD_HUNG
+#define RD_HUNG 1
 #endif
 #ifndef RD_GROUND
 #define RD_GROUND wd_height

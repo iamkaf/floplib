@@ -11,7 +11,10 @@
    a pixel costs one multiply.
 
    Stars and bodies hang at fixed directions, and land where the true
-   projection puts them. Stars come from fx_hash of their number and the
+   projection puts them. Where they and the ring across the sky land is
+   worked out once a frame, and they are drawn a row at a time over the
+   sky the geometry left, so a sized picture (frame.h's bands) draws them
+   band by band, as it draws the sky. Stars come from fx_hash of their number and the
    seed, each frame, and are never stored. Each is a single pixel on an
    entry of RP_STAR, so the dither never mixes it away.
 
@@ -65,7 +68,6 @@ static int32_t fall(int32_t d, int32_t k)
     return (int32_t)(kk * 256 / (kk + (i64)d * d + 1));
 }
 
-#if !RD_BANDS
 /* A direction (Q14, unit length) as a point a little ahead of the eye:
    where it lands, in Q4 pixels. 0 when it is behind or far off. */
 static int at(const struct view *v, int32_t dx, int32_t dy, int32_t dz, int32_t *x, int32_t *y)
@@ -78,8 +80,6 @@ static int at(const struct view *v, int32_t dx, int32_t dy, int32_t dz, int32_t 
     *y = FR_H * 8 - (int32_t)((i64)p.u * VW_F * 16 / p.a);
     return *x > -0x4000 && *x < 0x8000 && *y > -0x4000 && *y < 0x8000;
 }
-
-#endif
 
 static int32_t clamp(i64 v)
 {
@@ -112,7 +112,6 @@ static int32_t cover(int32_t clouds, int x, int y)
     return a < 0 ? 0 : a > 256 ? 256 : a;
 }
 
-#if !RD_BANDS
 /* floor(sqrt(v)) for v < 2^30. */
 static int32_t root(uint32_t v)
 {
@@ -127,45 +126,66 @@ static int32_t root(uint32_t v)
     return (int32_t)r;
 }
 
-static void body(const struct view *v, const struct body *b)
+/* A body as it lands on the picture this frame (disc_at), drawn a row
+   at a time (disc_rows): a sized picture draws each band's own rows. */
+struct disc {
+    int32_t cx, cy, inv, cr, sr, ist, rin, rout, lx, ly, lz, x0, x1, y0, y1, bands;
+    uint32_t yaw;
+    int ring;
+};
+
+static int disc_at(const struct view *v, const struct body *b, struct disc *o)
 {
-    int32_t cx, cy, r, ex, ey, x, y, x0, x1, y0, y1, inv, cr, sr, st, ist, lx, ly, lz, rin, rout;
+    int32_t cx, cy, r, ex, ey, st;
     i64 s = fx_sin((uint32_t)b->phase << 8), c = fx_cos((uint32_t)b->up);
 
     if (!b->size || !at(v, (int32_t)(fx_sin(b->yaw) * c >> 14), fx_sin((uint32_t)b->up),
                         (int32_t)(fx_cos(b->yaw) * c >> 14), &cx, &cy))
-        return;
+        return 0;
     /* The radius in Q4 pixels: size turns times 2 pi, times the focal length. */
     r = (int32_t)(((i64)b->size * VW_F * 16 * 25736 * v->zoom) >> 36);
     if (r < 16)
-        return;
-    rin = b->ring_in << 10;             /* Q14 of the radius */
-    rout = b->ring_out << 10;
-    cr = fx_cos((uint32_t)(b->ring_roll * 256));
-    sr = fx_sin((uint32_t)(b->ring_roll * 256));
+        return 0;
+    o->cx = cx, o->cy = cy;
+    o->rin = b->ring_in << 10;          /* Q14 of the radius */
+    o->rout = b->ring_out << 10;
+    o->cr = fx_cos((uint32_t)(b->ring_roll * 256));
+    o->sr = fx_sin((uint32_t)(b->ring_roll * 256));
     st = fx_sin((uint32_t)b->ring_tilt * 64) + 512;
-    ist = (int32_t)(((i64)1 << 28) / st);
+    o->ist = (int32_t)(((i64)1 << 28) / st);
     /* The box round the planet and its rings, an ellipse turned by the
        roll, in Q14 of the radius each way. */
-    st = (int32_t)((i64)rout * st >> 14);
-    ex = (int32_t)fx_sqrt((uint64_t)((i64)rout * rout * cr * cr + (i64)st * st * sr * sr) >> 28);
-    ey = (int32_t)fx_sqrt((uint64_t)((i64)rout * rout * sr * sr + (i64)st * st * cr * cr) >> 28);
+    st = (int32_t)((i64)o->rout * st >> 14);
+    ex = (int32_t)fx_sqrt((uint64_t)((i64)o->rout * o->rout * o->cr * o->cr + (i64)st * st * o->sr * o->sr) >> 28);
+    ey = (int32_t)fx_sqrt((uint64_t)((i64)o->rout * o->rout * o->sr * o->sr + (i64)st * st * o->cr * o->cr) >> 28);
     ex = ((ex > 16384 ? ex : 16384) * (i64)r >> 18) + 2;
     ey = ((ey > 16384 ? ey : 16384) * (i64)r >> 18) + 2;
-    x0 = (cx >> 4) - ex; x1 = (cx >> 4) + ex;
-    y0 = (cy >> 4) - ey; y1 = (cy >> 4) + ey;
-    x0 = x0 < 0 ? 0 : x0; x1 = x1 > FR_W ? FR_W : x1;
-    y0 = y0 < 0 ? 0 : y0; y1 = y1 > FR_H ? FR_H : y1;
-    inv = (int32_t)(((i64)1 << 30) / r);
+    o->x0 = (cx >> 4) - ex; o->x1 = (cx >> 4) + ex;
+    o->y0 = (cy >> 4) - ey; o->y1 = (cy >> 4) + ey;
+    o->x0 = o->x0 < 0 ? 0 : o->x0; o->x1 = o->x1 > FR_W ? FR_W : o->x1;
+    o->y0 = o->y0 < 0 ? 0 : o->y0; o->y1 = o->y1 > FR_H ? FR_H : o->y1;
+    o->inv = (int32_t)(((i64)1 << 30) / r);
     /* Towards the light, in the picture's frame: right, up, out. */
-    lx = (int32_t)(fx_sin((uint32_t)b->light << 8) * s >> 14);
-    ly = (int32_t)(fx_cos((uint32_t)b->light << 8) * s >> 14);
-    lz = fx_cos((uint32_t)b->phase << 8);
+    o->lx = (int32_t)(fx_sin((uint32_t)b->light << 8) * s >> 14);
+    o->ly = (int32_t)(fx_cos((uint32_t)b->light << 8) * s >> 14);
+    o->lz = fx_cos((uint32_t)b->phase << 8);
+    o->bands = b->bands, o->yaw = b->yaw, o->ring = b->ring_out != 0;
+    return 1;
+}
+
+/* the body's rows from y0 to y1 - 1 */
+static void disc_rows(const struct disc *o, int y0, int y1)
+{
+    int32_t x, y, cx = o->cx, cy = o->cy, inv = o->inv, cr = o->cr, sr = o->sr, ist = o->ist, rin = o->rin,
+           rout = o->rout, lx = o->lx, ly = o->ly, lz = o->lz;
+
+    y0 = y0 > o->y0 ? y0 : o->y0;
+    y1 = y1 < o->y1 ? y1 : o->y1;
     for (y = y0; y < y1; y++) {
         uint32_t *g = fr_g + y * FR_W;
         const int32_t *z = fr_z + y * FR_W;
         int32_t ny = (int32_t)((i64)(cy - y * 16 - 8) * inv >> 16);    /* Q14 of the radius, up */
-        for (x = x0; x < x1; x++) {
+        for (x = o->x0; x < o->x1; x++) {
             int32_t nx = (int32_t)((i64)(x * 16 + 8 - cx) * inv >> 16), u, vv, w, l;
             i64 d2 = (i64)nx * nx + (i64)ny * ny, rr;
             if (z[x])
@@ -176,17 +196,17 @@ static void body(const struct view *v, const struct body *b)
             vv = (int32_t)(((i64)ny * cr - (i64)nx * sr) >> 14);
             w = (int32_t)((i64)vv * ist >> 14);
             rr = (i64)u * u + (i64)w * w;
-            if (b->ring_out && rr >= (i64)rin * rin && rr < (i64)rout * rout && (w < 0 || d2 >= 1 << 28)) {
+            if (o->ring && rr >= (i64)rin * rin && rr < (i64)rout * rout && (w < 0 || d2 >= 1 << 28)) {
                 /* Bands by radius, brighter on the side towards the light. */
                 int32_t k = (int32_t)((rr - (i64)rin * rin) * 8 / ((i64)rout * rout - (i64)rin * rin));
-                l = 120 + (int32_t)(fx_hash((uint32_t)k, b->yaw) & 63) - (k == 5 ? 90 : 0)
+                l = 120 + (int32_t)(fx_hash((uint32_t)k, o->yaw) & 63) - (k == 5 ? 90 : 0)
                   + (int32_t)(((i64)u * lx + (i64)w * ly) * 70 >> 28);
                 g[x] = FR_WORD(RP_RING, clamp(l), RP_SKY, 0);
             } else if (d2 < 1 << 28) {
                 int32_t nz = root((uint32_t)((1 << 28) - d2));
                 l = (int32_t)(((i64)nx * lx + (i64)ny * ly + (i64)nz * lz) >> 14);
-                if (b->bands)
-                    l += fx_sin((uint32_t)(vv * b->bands)) >> 9;
+                if (o->bands)
+                    l += fx_sin((uint32_t)(vv * o->bands)) >> 9;
                 g[x] = FR_WORD(RP_BODY, clamp(16 + (i64)l * 300 / 16384), RP_SKY, 0);
             }
         }
@@ -245,8 +265,9 @@ static inline int ring_side(i64 q, i64 lo, i64 hi, i64 room)
 
 #define RING_STEP 8                     /* the samples' spacing, across and down: a power of 2 */
 #define RING_SH   3                     /* its log */
-#define RING_GW   (FR_W / RING_STEP + 1)
-#define RING_GH   (FR_H / RING_STEP + 1)
+/* the samples across and down: a tile's far corners too where the picture ends inside one */
+#define RING_GW   ((FR_W + RING_STEP - 1) / RING_STEP + 1)
+#define RING_GH   ((FR_H + RING_STEP - 1) / RING_STEP + 1)
 
 /* What arch draws a pixel of the ring with, made once a frame. */
 struct band {
@@ -343,17 +364,21 @@ static inline uint32_t band_word(struct band *b, const struct hit *h, int x, int
     return b->at[e < b->n ? e : b->n];
 }
 
-static void arch(const struct view *v, const struct arch *a)
+/* The ring as this frame sees it (arch_at), drawn a row at a time
+   (arch_rows): the rays, the ring's planes, what draws it, and the
+   samples' hits and which side of the band each plane's is. */
+static struct vw_rays ring_w;
+static struct ring ring_o;
+static struct band ring_b;
+static struct hit ring_gh[(FR_MAX_H + RING_STEP - 1) / RING_STEP + 1][(FR_MAX_W + RING_STEP - 1) / RING_STEP + 1];
+static int8_t ring_side_of[(FR_MAX_H + RING_STEP - 1) / RING_STEP + 1][(FR_MAX_W + RING_STEP - 1) / RING_STEP + 1];
+
+static int arch_at(const struct view *v, const struct arch *a)
 {
-    struct vw_rays w;
     struct ring o;
     struct band b;
-    struct hit hh;
     int32_t cl = fx_cos((uint32_t)(int32_t)a->lat & 0xffff), x, y, e, deep = a->deep * 64;
     i64 r = (i64)a->far * 64, h = (i64)a->wide * 64, lo = (r - h) * (r - h), hi = (r + h) * (r + h), span = hi - lo, room = span / 2;
-    /* the samples' hits, and which side of the band each plane's is */
-    static struct hit gh[FR_MAX_H / RING_STEP + 1][FR_MAX_W / RING_STEP + 1];
-    static int8_t side[FR_MAX_H / RING_STEP + 1][FR_MAX_W / RING_STEP + 1];
 
     o.ex = fx_sin(a->yaw), o.ez = fx_cos(a->yaw);
     o.nx = (int32_t)((i64)cl * o.ez >> 14);
@@ -362,7 +387,7 @@ static void arch(const struct view *v, const struct arch *a)
     o.k = -o.ny;
     b.n = place->look.ramp[a->ramp].n - 1;
     if (!a->far || !a->wide || r <= h || !o.k || b.n < 1)
-        return;
+        return 0;
     if (deep > (o.k < 0 ? -o.k : o.k) / 2)
         deep = (o.k < 0 ? -o.k : o.k) / 2;   /* the near face stays well beyond the eye */
     o.kn = o.k < 0 ? o.k + deep : o.k - deep;
@@ -374,7 +399,7 @@ static void arch(const struct view *v, const struct arch *a)
     b.dither = a->dither, b.ramp = a->ramp;
     for (e = 0; e <= b.n && e < 9; e++)
         b.at[e] = FR_WORD(a->ramp, (e * 255 + b.n / 2) / b.n, RP_SKY, 0);
-    vw_rays(v, &w);
+    vw_rays(v, &ring_w);
     /* Samples on a grid every RING_STEP pixels. A tile whose four corners
        meet both planes well on one side of the band, by half its width,
        is passed whole; one whose four corners all meet the planes takes
@@ -384,19 +409,33 @@ static void arch(const struct view *v, const struct arch *a)
         for (x = 0; x < RING_GW; x++) {
             i64 ys = y * RING_STEP, xs = x * RING_STEP;
             int s0, s1;
-            ring_at(&o, w.o[0] + w.y[0] * ys + w.x[0] * xs, w.o[1] + w.y[1] * ys + w.x[1] * xs,
-                    w.o[2] + w.y[2] * ys + w.x[2] * xs, &gh[y][x]);
-            s0 = ring_side(gh[y][x].q0, lo, hi, room);
-            s1 = ring_side(gh[y][x].qn, lo, hi, room);
-            side[y][x] = (int8_t)(s0 == s1 ? s0 : 0);
+            const struct vw_rays *w = &ring_w;
+            ring_at(&o, w->o[0] + w->y[0] * ys + w->x[0] * xs, w->o[1] + w->y[1] * ys + w->x[1] * xs,
+                    w->o[2] + w->y[2] * ys + w->x[2] * xs, &ring_gh[y][x]);
+            s0 = ring_side(ring_gh[y][x].q0, lo, hi, room);
+            s1 = ring_side(ring_gh[y][x].qn, lo, hi, room);
+            ring_side_of[y][x] = (int8_t)(s0 == s1 ? s0 : 0);
         }
-    for (y = 0; y < FR_H; y++) {
+    ring_o = o, ring_b = b;
+    return 1;
+}
+
+/* the ring's rows from y0 to y1 - 1, on what the geometry left */
+static void arch_rows(int y0, int y1)
+{
+    const struct vw_rays *w = &ring_w;
+    const struct ring *o = &ring_o;
+    struct band b = ring_b;            /* its own: it keeps the last panel worked out */
+    struct hit hh;
+    int32_t x, y;
+
+    for (y = y0; y < y1; y++) {
         uint32_t *g = fr_g + y * FR_W;
         const int32_t *z = fr_z + y * FR_W;
         int32_t ty = y >> RING_SH, fy = y & (RING_STEP - 1);
-        const int8_t *s0 = side[ty], *s1 = side[ty + 1];
-        const struct hit *h0 = gh[ty], *h1 = gh[ty + 1];
-        i64 b0 = w.o[0] + w.y[0] * y, b1 = w.o[1] + w.y[1] * y, b2 = w.o[2] + w.y[2] * y;
+        const int8_t *s0 = ring_side_of[ty], *s1 = ring_side_of[ty + 1];
+        const struct hit *h0 = ring_gh[ty], *h1 = ring_gh[ty + 1];
+        i64 b0 = w->o[0] + w->y[0] * y, b1 = w->o[1] + w->y[1] * y, b2 = w->o[2] + w->y[2] * y;
         for (int x0 = 0, t = 0; x0 < FR_W; x0 += RING_STEP, t++) {
             int32_t xe = x0 + RING_STEP;
             uint32_t word;
@@ -426,7 +465,7 @@ static void arch(const struct view *v, const struct arch *a)
             for (x = x0; x < xe && x < FR_W; x++) {
                 if (z[x])
                     continue;
-                ring_at(&o, b0 + w.x[0] * x, b1 + w.x[1] * x, b2 + w.x[2] * x, &hh);
+                ring_at(o, b0 + w->x[0] * x, b1 + w->x[1] * x, b2 + w->x[2] * x, &hh);
                 if ((word = band_word(&b, &hh, x, y)) != RING_NONE)
                     g[x] = word;
             }
@@ -434,7 +473,52 @@ static void arch(const struct view *v, const struct arch *a)
     }
 }
 
-#endif
+/* What hangs in the sky this frame, worked out where it lands (on the
+   game's thread, at sky_draw), and drawn a row at a time over the sky
+   the geometry left: whole, or a sized picture's band by band. Stars: a
+   heading, and a sine of the elevation spread evenly from 0.1 up, which
+   spreads them evenly over the sky. */
+static uint16_t star_x[255 * 8], star_y[255 * 8];
+static uint32_t star_word[255 * 8];
+static int nstar, ndisc, ring_on;
+static struct disc disc[2];
+
+static void hung(const struct view *v, const struct sky *k)
+{
+    nstar = 0;
+    for (int i = 0; i < (RD_NO_STARS() ? 0 : k->stars * 8); i++) {   /* none while the game says so (game.h) */
+        uint32_t hs = fx_hash((uint32_t)i, place->seed ^ 0x5eed);
+        int32_t s = 1638 + (int32_t)((hs >> 16) * 14746 >> 16), c = root((uint32_t)((1 << 28) - s * s)), sx, sy;
+        if (!at(v, fx_sin(hs) * c >> 14, s, fx_cos(hs) * c >> 14, &sx, &sy)
+            || sx < 0 || sy < 0 || sx >= FR_W * 16 || sy >= FR_H * 16)
+            continue;
+        hs = fx_hash(hs, 7);
+        star_x[nstar] = (uint16_t)(sx >> 4), star_y[nstar] = (uint16_t)(sy >> 4);
+        star_word[nstar++] = FR_WORD(RP_STAR, (hs & 3) == 0 ? 255 : (hs & 3) == 1 ? 0 : 128, RP_SKY, 0);
+    }
+    ndisc = 0;
+    for (int i = 0; i < 2; i++)
+        ndisc += disc_at(v, &k->body[i], &disc[ndisc]);
+    ring_on = arch_at(v, &k->arch);
+}
+
+/* the stars, the bodies and the ring on rows y0 to y1 - 1, in that order:
+   a star only where the sky is dark enough and no cloud covers it */
+static void hung_rows(const struct sky *k, int y0, int y1)
+{
+    for (int i = 0; i < nstar; i++) {
+        int x = star_x[i], y = star_y[i];
+        uint32_t *p = fr_g + y * FR_W + x;
+        if (y < y0 || y >= y1 || fr_z[p - fr_g] || (*p & 15) != RP_SKY || (*p >> 8 & 255) >= k->dark
+            || cover(k->clouds, x, y))
+            continue;
+        *p = star_word[i];
+    }
+    for (int i = 0; i < ndisc; i++)
+        disc_rows(&disc[i], y0, y1);
+    if (ring_on)
+        arch_rows(y0, y1);
+}
 
 #if RD_BANDS
 struct sky_rows {
@@ -541,9 +625,11 @@ void sky_draw(const struct view *v)
     for (i = 0; i < 256; i++)
         fogw[i] = RP_SKY << 4 | (lut[i] & 0xff00) << 16;
     int dith = k->arch.dither && n > 0;
+    if (RD_HUNG)
+        hung(v, k);
 #if RD_BANDS
-    /* a sized picture's sky, a band at a time (frame.h); no stars, bodies
-       or ring on it: each is drawn on what the sky left */
+    /* a sized picture's sky, a band at a time (frame.h), and what hangs in
+       it on each band's rows */
     {
         struct sky_rows *r = fr_defer(sky_job, fr_wy0, fr_wy1, sizeof *r);   /* the window's rows (frame.h) */
         if (r)
@@ -594,25 +680,10 @@ static void sky_job(const void *arg, uint32_t *px, int y0, int y1)
         }
     }
 
-#if !RD_BANDS
-    /* Stars: a heading, and a sine of the elevation spread evenly from 0.1
-       up, which spreads them evenly over the sky. */
-    for (i = 0; i < (RD_NO_STARS() ? 0 : k->stars * 8); i++) {   /* none while the game says so (game.h) */
-        uint32_t hs = fx_hash((uint32_t)i, place->seed ^ 0x5eed);
-        int32_t s = 1638 + (int32_t)((hs >> 16) * 14746 >> 16), c = root((uint32_t)((1 << 28) - s * s)), sx, sy;
-        uint32_t *p;
-        if (!at(v, fx_sin(hs) * c >> 14, s, fx_cos(hs) * c >> 14, &sx, &sy)
-            || sx < 0 || sy < 0 || sx >= FR_W * 16 || sy >= FR_H * 16)
-            continue;
-        p = fr_g + (sy >> 4) * FR_W + (sx >> 4);
-        if (fr_z[p - fr_g] || (*p & 15) != RP_SKY || (*p >> 8 & 255) >= k->dark
-            || cover(k->clouds, sx >> 4, sy >> 4))
-            continue;
-        hs = fx_hash(hs, 7);
-        *p = FR_WORD(RP_STAR, (hs & 3) == 0 ? 255 : (hs & 3) == 1 ? 0 : 128, RP_SKY, 0);
-    }
-    for (i = 0; i < 2; i++)
-        body(v, &k->body[i]);
-    arch(v, &k->arch);
+    if (RD_HUNG)
+#if RD_BANDS
+        hung_rows(k, y0, y1);
+#else
+        hung_rows(k, 0, FR_H);
 #endif
 }

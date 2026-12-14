@@ -1,0 +1,29 @@
+#!/bin/sh
+# tests/sky: the sky and what hangs in it (render/sky.c), by tests/sky.c,
+# built by gcc and by clang: the same words (frame.h's fr_g) in a picture fixed at each
+# size (RD_W, RD_H), in a sized one drawn whole (RD_WHOLE 1) and in a
+# sized one drawn a band at a time (RD_WHOLE 0: frame.h's bands), and
+# alike from both. Even sizes, one not a multiple of the ring's samples'
+# 8: at an odd size a sized picture's bands draw the geometry's levels a
+# little otherwise, whatever the sky does. Run from the repository's root;
+# into build/sky/.
+set -eu
+out=build/sky
+mkdir -p "$out"
+files="render/sky.c render/draw.c render/frame.c render/view.c render/tex.c base/fix.c"
+for cc in gcc clang; do
+    : > "$out/$cc.txt.new"
+    for whole in 1 0; do
+        $cc -O2 -Wall -Wextra -Werror -DRD_WHOLE=$whole -include tests/whole.h -I tests -I . -o "$out/sized-$whole-$cc" tests/sky.c $files -lm
+    done
+    for size in 640x360 634x358 360x640; do
+        w=${size%x*} h=${size#*x}
+        $cc -O2 -Wall -Wextra -Werror -DRD_W=$w -DRD_H=$h -include tests/whole.h -I tests -I . -o "$out/fixed-$cc" tests/sky.c $files -lm
+        a=$("$out/fixed-$cc" "$w" "$h") b=$("$out/sized-1-$cc" "$w" "$h") c=$("$out/sized-0-$cc" "$w" "$h")
+        [ "$a" = "$b" ] && [ "$a" = "$c" ] || { printf 'tests/sky: %s: fixed %s\n  whole %s\n  bands %s\n' "$cc" "$a" "$b" "$c" >&2; exit 1; }
+        echo "$a" | tee -a "$out/$cc.txt.new"
+    done
+    mv "$out/$cc.txt.new" "$out/$cc.txt"
+done
+cmp -s "$out/gcc.txt" "$out/clang.txt" || { echo "tests/sky: gcc's and clang's pictures differ" >&2; exit 1; }
+echo "sky: what hangs in it drawn the same fixed, whole and in bands, at three sizes, gcc and clang alike"

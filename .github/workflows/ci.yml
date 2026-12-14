@@ -62,6 +62,8 @@ jobs:
         run: tests/bands
       - name: A kit's parts, in colours of their own and seamless
         run: tests/parts
+      - name: The sky and what hangs in it, whole and in bands
+        run: tests/sky
       - name: A sized picture drawn whole
         run: tests/whole
       - name: The view that rolls
