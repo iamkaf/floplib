@@ -386,6 +386,9 @@ _Static_assert(sizeof(struct flop_trigger) == 12 && __builtin_offsetof(struct fl
      its jobs read what is kept with them, the picture's own buffers and
      what never changes. A shell does so only when it is behind its
      clock, so a game that keeps up shows each picture as soon as ever.
+   - The web page, behind its clock, does the ticks it is behind by with
+     no bands but the last's, the one it shows; so flop_band changes
+     nothing flop_tick reads, and a game plays the same drawn or not.
    - The picture is the same however its bands are shared out: the same
      tick at the same size draws the same pixels on one thread or many.
      A harness draws at FLOP_W by FLOP_H, so that its pictures compare.

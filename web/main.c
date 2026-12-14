@@ -28,9 +28,11 @@
      web_start(data, n, save, m, most)
                           flop_load, flop_keep (m 0: no save), flop_screen and
                           flop_init: flop_load's result
-     web_tick(w, h)       a tick: flop_tick, and for a sized game first
+     web_tick(w, h, skip) a tick: flop_tick, and for a sized game first
                           flop_size(w, h) and after it every band of every
-                          stage on this one thread; flop_tick's result */
+                          stage on this one thread, but none where skip is
+                          1 (a tick the page will not show); flop_tick's
+                          result */
 
 #include "../floplib.h"
 
@@ -113,19 +115,21 @@ WEB int web_start(const void *data, uint32_t n, const void *save, uint32_t m, ui
     return bad;
 }
 
-WEB int web_tick(uint32_t w, uint32_t h)
+WEB int web_tick(uint32_t w, uint32_t h, uint32_t skip)
 {
 #if FLOP_SIZED
     w = w < 16 ? 16 : w > FLOP_MAX_W ? FLOP_MAX_W : w;
     h = h < 16 ? 16 : h > FLOP_MAX_H ? FLOP_MAX_H : h;
     flop_size(w, h);
     int quit = flop_tick(&input, pixels, audio);
+    if (skip)
+        return quit;
     for (uint32_t stage = 0; stage < FLOP_STAGES; stage++)
         for (uint32_t band = 0; band < FLOP_BANDS(h); band++)
             flop_band(pixels, band, stage);
     return quit;
 #else
-    (void)w, (void)h;
+    (void)w, (void)h, (void)skip;
     return flop_tick(&input, pixels, audio);
 #endif
 }

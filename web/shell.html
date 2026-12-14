@@ -30,6 +30,9 @@
      - The save is kept in localStorage, under the game's id and its save's
        name, both slots, in base64.
      - The page ticks only while it is shown; hidden, the game waits, silent.
+       FLOP_HZ ticks a second by its clock: behind it (a slow phone), up to
+       four in a frame, a sized game's drawn only for the last, the one
+       shown.
      - ?stats shows each tick's time and the frames a second. -->
 <html lang="en">
 <head>
@@ -416,10 +419,10 @@ function input() {
 
 let ended = false;
 const times = [];
-function tick() {
+function tick(skip) {
   const bits = input();
   const t0 = performance.now();
-  const quit = X.web_tick(picW, picH);
+  const quit = X.web_tick(picW, picH, skip ? 1 : 0);
   times.push(performance.now() - t0);
   if (times.length > 120) times.shift();
   sound();
@@ -466,8 +469,10 @@ function frame(now) {
   if (ended || document.hidden || away) return;
   acc += Math.min(now - last, 250);
   last = now;
+  /* behind, the ticks before the last are the game's alone: only the last, which is shown, is drawn */
+  const due = Math.min(4, Math.floor(acc / step));
   let n = 0;
-  while (acc >= step && n < 4) { tick(); acc -= step; n++; if (ended) break; }
+  while (n < due) { tick(n < due - 1); acc -= step; n++; if (ended) break; }
   if (n === 4) acc = 0;                          /* far behind: let it go, as the game waits */
   if (n) { draw(); cursor(); frames++; }
   if (now - second >= 1000) {
