@@ -14,8 +14,9 @@
    mixed in full colour, and the overlay mixed over it by its amount.
 
    The rules:
-   - The picture is FR_W x FR_H, row 0 at the top, rows packed: 640 x 360,
-     or for a sized picture, as large as the window (the bands, below).
+   - The picture is FR_W x FR_H, row 0 at the top, rows packed: the
+     manifest's GAME_W x GAME_H (640 x 360 without one), or for a sized
+     picture, as large as the window (the bands, below).
    - fr_g and fr_z are the whole frame: one word and one depth per pixel.
      Make words with FR_WORD; bits 24 to 31 are the overlay's level, which
      FR_WORD leaves 0 and the sky fills in (scene.h).
@@ -58,6 +59,12 @@
 extern int fr_w, fr_h;
 #define FR_W      fr_w
 #define FR_H      fr_h
+#elif defined GAME_W
+/* the manifest's size: 640 x 360 as a rule; another shape (a phone's
+   upright picture) is drawn as a sized picture's of that size is */
+#define RD_BANDS  0
+#define FR_W      GAME_W
+#define FR_H      GAME_H
 #else
 #define RD_BANDS  0
 #define FR_W      640

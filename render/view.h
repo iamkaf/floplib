@@ -70,7 +70,9 @@
 extern int vw_f;                       /* a sized picture's: frame.h's fr_size sets it */
 #define VW_F    vw_f
 #else
-#define VW_F    320                    /* focal length, pixels: FR_W / 2 */
+/* focal length, pixels: as fr_size's, 90 degrees across at 16 by 9 and
+   never less either way: 320 at 640 x 360 */
+#define VW_F    (FR_W / 2 < FR_H * 8 / 9 ? FR_W / 2 : FR_H * 8 / 9)
 #endif
 #define VW_NEAR (FX_M / 10)            /* 10 cm */
 
