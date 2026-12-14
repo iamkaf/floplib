@@ -33,7 +33,12 @@
        FLOP_HZ ticks a second by its clock: behind it (a slow phone), up to
        four in a frame, a sized game's drawn only for the last, the one
        shown.
-     - ?stats shows each tick's time and the frames a second. -->
+     - Alt+Enter takes the page full screen and back, as the Linux shell's
+       window; F11 stays the browser's.
+     - ?stats shows each tick's time and the frames a second. ?sound=buffers
+       and ?sound=script take the sound's other two paths where the
+       worklet would play it; ?hold starts the game held, ticked only by
+       window.flop.tick (web/check.mjs, which plays a page to check it). -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -74,7 +79,7 @@ const NAME = cstr(info(16)), ID = cstr(info(17)), SAVE = cstr(info(18));
 const SAMPLES = RATE / HZ;
 const INPUT = X.web_input(), TOUCH = X.web_touch();
 const canvas = document.getElementById("screen"), g = canvas.getContext("2d", { alpha: false });
-const stats = new URLSearchParams(location.search).has("stats");
+const query = new URLSearchParams(location.search), stats = query.has("stats"), soundPath = query.get("sound");
 const statsEl = document.getElementById("stats"), endedEl = document.getElementById("ended");
 if (stats) statsEl.style.display = "block";
 
@@ -151,7 +156,7 @@ function draw() {
 const picX = cx => Math.floor((cx - left) / scale), picY = cy => Math.floor((cy - topPx) / scale);
 
 /* ---- the sound ---- */
-let audio = null, node = null;
+let audio = null, node = null, out = null;
 const worklet = `registerProcessor("flop", class extends AudioWorkletProcessor {
   constructor(o) { super(); const p = o.processorOptions; this.q = []; this.at = 0; this.ch = p.ch; this.step = p.rate / sampleRate;
     this.most = p.most; this.block = p.block; this.want = 3 * p.block; this.held = 0; this.playing = false; this.g = 0; this.l = 0; this.r = 0;
@@ -200,12 +205,15 @@ async function startSound() {
   try { audio = new AudioContext({ sampleRate: RATE, latencyHint: "interactive" }); }
   catch (e) { audio = new AudioContext({ latencyHint: "interactive" }); }
   if (audio.state !== "running") audio.resume();
+  out = audio.createGain();                      /* every path plays into it: one place a check can listen */
+  out.connect(audio.destination);
   const opts = { ch: CH, rate: RATE, block: SAMPLES, most: Math.ceil(HZ / 4) };   /* a quarter of a second queued at most */
   try {
+    if (soundPath) throw new Error("the sound's path asked for: " + soundPath);
     await audio.audioWorklet.addModule(URL.createObjectURL(new Blob([worklet], { type: "text/javascript" })));
     node = new AudioWorkletNode(audio, "flop", { numberOfInputs: 0, outputChannelCount: [2], processorOptions: opts });
   } catch (e) {
-    if (audio.sampleRate === RATE) {
+    if (audio.sampleRate === RATE && soundPath !== "script") {
       let at = 0, lead = 3 / HZ;
       node = { connect: () => {}, port: { postMessage: m => {
         if (m === 0) { at = 0; return; }
@@ -215,7 +223,7 @@ async function startSound() {
         if (at < now + 0.002) { if (at && lead < 8 / HZ) lead += 0.5 / HZ; at = now + lead; }   /* behind: the cushion again, larger */
         else if (at > now + 2 * lead + 4 / HZ) return;                                  /* far ahead (the clocks drift): let a tick go */
         const src = audio.createBufferSource();
-        src.buffer = b, src.connect(audio.destination), src.start(at);
+        src.buffer = b, src.connect(out), src.start(at);
         at += n / RATE;
       } } };
       return;
@@ -226,7 +234,7 @@ async function startSound() {
     sp.onaudioprocess = e => p.process(null, [[e.outputBuffer.getChannelData(0), e.outputBuffer.getChannelData(1)]]);
     node = { port: { postMessage: m => p.port.onmessage({ data: m }) }, connect: d => sp.connect(d) };
   }
-  node.connect(audio.destination);
+  node.connect(out);
 }
 function sound() {
   if (!node || audio.state !== "running") return;
@@ -251,6 +259,12 @@ const down = new Uint8Array(32), pressed = new Uint8Array(32);   /* held now; pr
 let typed = [];
 addEventListener("keydown", e => {
   startSound();
+  if (e.code === "Enter" && e.altKey && !e.repeat && document.fullscreenEnabled) {   /* the page full screen, or back */
+    const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: "hide" });
+    if (p) p.catch(() => {});
+    e.preventDefault();
+    return;
+  }
   const k = HID[e.code];
   if (k !== undefined) { down[k >> 3] |= 1 << (k & 7); pressed[k >> 3] |= 1 << (k & 7); }
   const t = e.key === "Backspace" ? 8 : e.key === "Enter" ? 10 : e.key === "Escape" ? 27
@@ -452,7 +466,7 @@ const data = bytes("data"), dataAt = place(data);
 const saveAt = saved ? place(saved) : 0;
 layout();
 const vw = window.innerWidth * (window.devicePixelRatio || 1), vh = window.innerHeight * (window.devicePixelRatio || 1);
-X.web_start(dataAt, data.length, saveAt, saved ? saved.length : 0, Math.max(1, Math.min(8, Math.floor(Math.min(vw / W, vh / H)))));
+const bad = X.web_start(dataAt, data.length, saveAt, saved ? saved.length : 0, Math.max(1, Math.min(8, Math.floor(Math.min(vw / W, vh / H)))));
 want = X.flop_want();
 addEventListener("resize", layout);
 document.addEventListener("visibilitychange", () => {
@@ -464,9 +478,10 @@ addEventListener("pagehide", () => poll(1));
 /* FLOP_HZ ticks a second by the page's clock; a frame draws the latest picture */
 let last = performance.now(), acc = 0, frames = 0, fps = 0, second = last;
 const step = 1000 / HZ;
+let hold = query.has("hold");
 function frame(now) {
   requestAnimationFrame(frame);
-  if (ended || document.hidden || away) return;
+  if (ended || document.hidden || away || hold) { last = now; acc = 0; return; }
   acc += Math.min(now - last, 250);
   last = now;
   /* behind, the ticks before the last are the game's alone: only the last, which is shown, is drawn */
@@ -483,7 +498,14 @@ function frame(now) {
     }
   }
 }
-window.flop = { exports: X, times, get fps() { return fps; }, name: NAME };
+/* for a check (web/check.mjs) and a harness: the module, the ticks' times,
+   what flop_load and flop_keep said, the sound's last node, a tick by hand
+   while held, and where a pixel of the picture is on the page */
+window.flop = { exports: X, times, get fps() { return fps; }, name: NAME, id: ID, save: saveKey, bad, kept: X.web_kept(),
+  get audio() { return audio; }, get out() { return out; }, get node() { return node; },
+  get hold() { return hold; }, set hold(v) { hold = !!v; },
+  tick: n => { for (let i = 0; i < (n || 1) && !ended; i++) tick(false); draw(); cursor(); },
+  at: (x, y) => [left + (x + 0.5) * scale, topPx + (y + 0.5) * scale], get size() { return [picW, picH]; } };
 requestAnimationFrame(frame);
 })();
 </script>

@@ -31,13 +31,14 @@
 //   --install   at the end, what Chrome says of installing the page as
 //               an app: "install": {manifest, errors} (served, not a file)
 //
+// web/chrome.mjs starts the browser.
+//
 // It prints, as JSON: the ticks' times in ms (median, 95th percentile,
 // most), the frames a second, the page's errors, and the picture's size.
-import { spawn } from "node:child_process";
-import { mkdirSync, writeFileSync, readFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { chrome } from "./chrome.mjs";
 
 const args = process.argv.slice(2);
 const opt = { size: "390x844", dpr: 3, seconds: 5, shots: [] };
@@ -60,46 +61,14 @@ if (!page) { console.error("usage: node web/page.mjs PAGE [--size WxH] [--dpr N]
 const url = /^[a-z]+:/.test(page) ? page : pathToFileURL(resolve(page)).href;
 const [vw, vh] = opt.size.split("x").map(Number);
 
-function which(names) {
-  for (const n of names) for (const d of (process.env.PATH || "").split(":")) if (d && existsSync(join(d, n))) return join(d, n);
-  return null;
-}
-const chrome = process.env.CHROME || which(["google-chrome", "chromium", "chromium-browser", "google-chrome-stable"]);
-if (!chrome) { console.log(JSON.stringify({ skipped: "no Chrome or Chromium on this machine" })); process.exit(0); }
-
-const profile = mkdtempSync(join(tmpdir(), "flop-page-"));
-const proc = spawn(chrome, ["--headless=new", "--remote-debugging-pipe", "--mute-audio", "--no-first-run",
-  "--no-default-browser-check", "--disable-extensions", "--disable-background-timer-throttling",
-  "--disable-renderer-backgrounding", "--autoplay-policy=no-user-gesture-required",
-  `--user-data-dir=${profile}`, `--window-size=${vw},${vh}`, "about:blank"],
-  { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
-const toChrome = proc.stdio[3], fromChrome = proc.stdio[4];
-let nextId = 1, buf = "";
-const waiting = new Map(), handlers = [];
-fromChrome.on("data", d => {
-  buf += d.toString();
-  let z;
-  while ((z = buf.indexOf("\0")) >= 0) {
-    const msg = JSON.parse(buf.slice(0, z));
-    buf = buf.slice(z + 1);
-    if (msg.id && waiting.has(msg.id)) { const [ok, no] = waiting.get(msg.id); waiting.delete(msg.id); msg.error ? no(new Error(msg.error.message)) : ok(msg.result); }
-    else for (const h of handlers) h(msg);
-  }
-});
-function send(method, params = {}, sessionId) {
-  const id = nextId++;
-  toChrome.write(JSON.stringify({ id, method, params, sessionId }) + "\0");
-  return new Promise((ok, no) => waiting.set(id, [ok, no]));
-}
+const browser = await chrome({ size: [vw, vh] });
+if (!browser) { console.log(JSON.stringify({ skipped: "no Chrome or Chromium on this machine" })); process.exit(0); }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const errors = [];
 let code = 0;
 try {
-  const { targetId } = await send("Target.createTarget", { url: "about:blank" });
-  const { sessionId: s } = await send("Target.attachToTarget", { targetId, flatten: true });
-  const S = (m, p) => send(m, p, s);
-  handlers.push(m => {
-    if (m.sessionId !== s) return;
+  const S = await browser.page();
+  S.on(m => {
     if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
     if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") errors.push(m.params.args.map(a => a.value ?? a.description).join(" "));
   });
@@ -111,8 +80,8 @@ try {
   let t0 = 0;
   if (opt.clip) {
     mkdirSync(opt.clip, { recursive: true });
-    handlers.push(m => {
-      if (m.sessionId !== s || m.method !== "Page.screencastFrame") return;
+    S.on(m => {
+      if (m.method !== "Page.screencastFrame") return;
       S("Page.screencastFrameAck", { sessionId: m.params.sessionId });
       if (!t0) return;
       const n = frames.length;
@@ -194,7 +163,6 @@ try {
   console.error("web/page.mjs: " + e.message);
   code = 1;
 } finally {
-  proc.kill("SIGKILL");
-  rmSync(profile, { recursive: true, force: true });
+  browser.close();
 }
 process.exit(code);

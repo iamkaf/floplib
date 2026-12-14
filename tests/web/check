@@ -10,8 +10,10 @@
 # and offline (tests/web/offline.mjs). Then,
 # where a Chrome or Chromium is on the machine, the page itself, headless
 # at a phone's size (web/page.mjs): it starts with no error, ticks, is
-# drawn whole within the view, and an arrow held moves the square. Run
-# from floplib's root, after example/build.
+# drawn whole within the view, and an arrow held moves the square; and
+# web/check.mjs, a game's check of its web build, on the example, on
+# tests/web/probe.c built by web/build --game, and on two probes broken on
+# purpose, which it fails. Run from floplib's root, after example/build.
 set -eu
 o=build/web
 rm -rf "$o"
@@ -115,8 +117,48 @@ node tests/web/offline.mjs "$o/offline/web"
 printf '[{"at": 1200, "key": "ArrowRight"}, {"at": 2200, "key": "ArrowRight", "down": false}]\n' > "$o/steps.json"
 r=$(node web/page.mjs "$o/web/index.html" --size 390x844 --dpr 3 --touch --seconds 3 --steps "$o/steps.json" \
     --shot "1000:$o/before.png" --shot "2800:$o/after.png")
-case $r in *skipped*) echo "skip web page: $r"; exit 0 ;; esac
+case $r in *skipped*) echo "skip web page and web check: $r"; exit 0 ;; esac
 echo "$r" | grep -q '"errors":\[\]' || { echo "FAIL web page: $r"; exit 1; }
 echo "$r" | grep -q '"picture":\[320,180\],"shown_css":\[320,180\]' || { echo "FAIL web page: not drawn 320 by 180 in a phone's view: $r"; exit 1; }
 cmp -s "$o/before.png" "$o/after.png" && { echo "FAIL web page: an arrow held moved nothing"; exit 1; }
 echo "ok web page: $r"
+
+# web/check.mjs, a game's check of its web build: on the example (its keys
+# and its sound); on tests/web/probe.c, which every part of it can see,
+# built by web/build --game through a core's build of its own, made for
+# x86-64 as a game's is (web/cc makes it for wasm32), with a web manifest
+# that turns a view by the mouse (the page captures it); and on two
+# probes broken on purpose, which it must fail.
+chk() { nice -n 19 node web/check.mjs "$@" > "$o/check.txt" 2>&1; }
+chk "$o/web" --needs keys,sound || { cat "$o/check.txt"; echo "FAIL web check: the example"; exit 1; }
+p=$o/probe
+fl=$(pwd)
+mkdir -p "$p/game"
+printf probe > "$p/game/PROBE.DAT"
+printf '#include "%s/tests/web/probe.h"\n#define GAME_CORE "./core-build"\n' "$fl" > "$p/game/manifest.h"
+printf '#include "manifest.h"\n#define LOOK 1\n' > "$p/game/web.h"
+{
+    echo '#!/bin/sh'
+    echo '# a core'"'"'s build as a game'"'"'s: x86-64'"'"'s flags, its objects for a harness'
+    echo '[ "$1" = --objects ] || exit 2'
+    echo "FLAGS=\"-std=c11 -Os -ffreestanding -fno-stack-protector -fPIE -mno-red-zone -Wall -Wextra -Werror -Wa,-mx86-used-note=no -march=x86-64-v2 -I$fl -include manifest.h\""
+    echo "\${CC:-gcc} \$FLAGS -c $fl/tests/web/probe.c -o \"\$2/probe.o\" && \${CC:-gcc} \$FLAGS -c $fl/base/rt.c -o \"\$2/rt.o\""
+} > "$p/game/core-build"
+chmod +x "$p/game/core-build"
+(cd "$p/game" && "$fl/web/build" --game --data PROBE.DAT --icons "$fl/$o/offline/in" manifest.h out >/dev/null &&
+    "$fl/web/build" --game --data PROBE.DAT --icons "$fl/$o/offline/in" web.h look >/dev/null) ||
+    { echo "FAIL web check: web/build --game did not build the probe"; exit 1; }
+printf '[{"tick": 10, "key": "Space"}, {"tick": 20, "click": [80, 45]}]\n' > "$p/steps.json"
+all=keys,mouse,touch,pad,sound,save,offline,install,full
+chk "$p/game/out/web" --needs "$all" --steps "$p/steps.json" || { cat "$o/check.txt"; echo "FAIL web check: the probe"; exit 1; }
+chk "$p/game/look/web" --needs keys,mouse --steps "$p/steps.json" && grep -q 'mouse: taken, captured' "$o/check.txt" ||
+    { cat "$o/check.txt"; echo "FAIL web check: the probe by web.h, its view turned by the mouse, captured"; exit 1; }
+for broken in FORGET:save DEAF:sound; do
+    # shellcheck disable=SC2046
+    clang $(web/build --flags) -std=c11 -O2 -D"${broken%:*}"=1 -include tests/web/probe.h -c tests/web/probe.c -o "$p/broken.o"
+    web/build --core "$p/broken.o $p/game/out/web/core/rt.o" --data "$p/game/PROBE.DAT" --icons "$o/offline/in" \
+        tests/web/probe.h "$p/broken" >/dev/null
+    chk "$p/broken/web" --needs "$all" --steps "$p/steps.json" && { cat "$o/check.txt"; echo "FAIL web check: passed a probe made with ${broken%:*}"; exit 1; }
+    grep -q "^FAIL ${broken#*:}:" "$o/check.txt" || { cat "$o/check.txt"; echo "FAIL web check: ${broken%:*} not failed as ${broken#*:}"; exit 1; }
+done
+echo "ok web check: the example; the probe built by --game, every part; its view turned by the mouse, captured; a save not taken and no sound, failed"

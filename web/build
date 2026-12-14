@@ -3,14 +3,19 @@
 # from, with the core in WebAssembly and the data file inside it. Run from
 # the game's root.
 #
+#   floplib/web/build --game [--data FILE] [--icons DIR] [--credits TEXT] [MANIFEST [OUT]]
 #   floplib/web/build --core "OBJECTS" [--data FILE] [--icons DIR] [--credits TEXT] [MANIFEST [OUT]]
 #   floplib/web/build --flags
 #
-# OBJECTS are the core's, compiled for wasm32 by clang with the flags
-# --flags prints (the game's own optimisation and warnings after them),
-# its base/rt.c among them. MANIFEST is the game's manifest.h
-# (./manifest.h), OUT the directory it builds into (build). FILE is the
-# data file (OUT/GAME_DATA). It makes:
+# --game compiles the core itself, with the game's own build of it: the
+# manifest's GAME_CORE, run as "GAME_CORE --objects OUT/web/core" with CC
+# set to web/cc, which makes each object for wasm32 (and MANIFEST the one
+# each includes, where it is not the game's manifest.h); every object it
+# leaves there is the core. Else OBJECTS are the core's, compiled for
+# wasm32 by clang with the flags --flags prints (the game's own
+# optimisation and warnings after them), its base/rt.c among them.
+# MANIFEST is the game's manifest.h (./manifest.h), OUT the directory it
+# builds into (build). FILE is the data file (OUT/GAME_DATA). It makes:
 #
 #   OUT/web/index.html      what ships: the page (shell.html), the module
 #                           and the data file, all in one file, which a
@@ -50,10 +55,11 @@ set -eu
 fl=$(cd "$(dirname "$0")/.." && pwd)
 FLAGS="--target=wasm32 -msimd128 -mbulk-memory -mnontrapping-fptoint -ffreestanding -nostdlib
        -fno-stack-protector -ffunction-sections -fdata-sections"
-core= data= icons= credits=
+core= data= icons= credits= game=
 while :; do
     case ${1-} in
     --flags) echo $FLAGS; exit 0 ;;
+    --game) game=1; shift ;;
     --core) core=$2; shift 2 ;;
     --data) data=$2; shift 2 ;;
     --icons) icons=$2; shift 2 ;;
@@ -61,7 +67,7 @@ while :; do
     *) break ;;
     esac
 done
-[ -n "$core" ] || { sed -n '2,9s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+[ -n "$core$game" ] || { sed -n '2,8s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 [ -z "$icons" ] || [ -d "$icons" ] || { echo "web/build: no icons at $icons" >&2; exit 2; }
 [ -z "$credits" ] || [ -f "$credits" ] || { echo "web/build: no credits at $credits" >&2; exit 2; }
 # An HTML comment ends at its first -->, so the credits may not hold one.
@@ -86,6 +92,14 @@ esac
 [ -f "$data" ] || { echo "web/build: no data file at $data" >&2; exit 2; }
 o=$out/web
 mkdir -p "$o"
+if [ -n "$game" ]; then
+    build=$(field GAME_CORE)
+    [ -n "$build" ] || { echo "web/build: --game, and $manifest names no GAME_CORE" >&2; exit 2; }
+    rm -rf "$o/core"
+    mkdir -p "$o/core"
+    CC=$fl/web/cc FLOPLIB_WEB_MANIFEST=$(cd "$(dirname "$manifest")" && pwd)/$(basename "$manifest") "$build" --objects "$o/core"
+    core=$(ls "$o/core"/*.o)
+fi
 rm -f "$o/main.o" "$o/$id.wasm" "$o/index.html" "$o/manifest.webmanifest" "$o/sw.js" "$o/credits.txt" "$o/apple-touch-180.png" \
       "$o/icon-192.png" "$o/icon-512.png" "$o/maskable-512.png"
 
@@ -100,7 +114,7 @@ fi
 # core has them. 8 MB of stack, below the module's own memory; the
 # memory grows as the page puts the data file after it.
 EXPORTS=
-for f in web_info web_input web_touch web_pixels web_rgba web_audio web_feel web_slot web_pointer web_pointer_px \
+for f in web_info web_input web_touch web_pixels web_rgba web_audio web_feel web_slot web_pointer web_pointer_px web_kept \
          web_start web_tick flop_init flop_save flop_saved flop_want flop_hash; do
     EXPORTS="$EXPORTS --export=$f"
 done

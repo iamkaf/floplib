@@ -28,6 +28,8 @@
      web_start(data, n, save, m, most)
                           flop_load, flop_keep (m 0: no save), flop_screen and
                           flop_init: flop_load's result
+     web_kept()           what flop_keep said of the save web_start gave it
+                          (0 when it gave none): 1 taken, -1 refused
      web_tick(w, h, skip) a tick: flop_tick, and for a sized game first
                           flop_size(w, h) and after it every band of every
                           stage on this one thread, but none where skip is
@@ -105,11 +107,14 @@ WEB uint32_t web_info(uint32_t k)
     return 0;
 }
 
+static int kept;
+WEB int web_kept(void) { return kept; }
+
 WEB int web_start(const void *data, uint32_t n, const void *save, uint32_t m, uint32_t most)
 {
     int bad = flop_load(data, n);
     if (m)
-        flop_keep(save, m);
+        kept = flop_keep(save, m);
     flop_screen(most);
     flop_init();
     return bad;

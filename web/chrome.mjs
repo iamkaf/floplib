@@ -1,0 +1,70 @@
+// web/chrome.mjs: a Chrome or Chromium already on the machine, headless and
+// muted, driven over the DevTools protocol on a pipe: no port, no window,
+// nothing downloaded. web/page.mjs and web/check.mjs use it. Node 22 or
+// later.
+//
+//   const c = await chrome({ size: [w, h] })   null: no Chrome here
+//   const s = await c.page()                   a new tab: s(method, params)
+//   s.on(f)                                    f(message) for each of its events
+//   c.close()
+//
+// CHROME names the browser; else google-chrome, chromium or
+// chromium-browser on PATH.
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+function which(names) {
+  for (const n of names) for (const d of (process.env.PATH || "").split(":")) if (d && existsSync(join(d, n))) return join(d, n);
+  return null;
+}
+
+export async function chrome({ size = [390, 844] } = {}) {
+  const exe = process.env.CHROME || which(["google-chrome", "chromium", "chromium-browser", "google-chrome-stable"]);
+  if (!exe) return null;
+  const profile = mkdtempSync(join(tmpdir(), "flop-page-"));
+  const proc = spawn(exe, ["--headless=new", "--remote-debugging-pipe", "--mute-audio", "--no-first-run",
+    "--no-default-browser-check", "--disable-extensions", "--disable-background-timer-throttling",
+    "--disable-renderer-backgrounding", "--autoplay-policy=no-user-gesture-required",
+    `--user-data-dir=${profile}`, `--window-size=${size[0]},${size[1]}`, "about:blank"],
+    { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
+  const toChrome = proc.stdio[3], fromChrome = proc.stdio[4];
+  let nextId = 1, buf = "";
+  const waiting = new Map(), handlers = [];
+  fromChrome.on("data", d => {
+    buf += d.toString();
+    let z;
+    while ((z = buf.indexOf("\0")) >= 0) {
+      const msg = JSON.parse(buf.slice(0, z));
+      buf = buf.slice(z + 1);
+      if (msg.id && waiting.has(msg.id)) {
+        const [ok, no] = waiting.get(msg.id);
+        waiting.delete(msg.id);
+        msg.error ? no(new Error(msg.error.message)) : ok(msg.result);
+      } else for (const h of handlers) h(msg);
+    }
+  });
+  const gone = new Promise(r => proc.on("exit", r));
+  gone.then(() => { for (const [, [, no]] of waiting) no(new Error("Chrome went away")); waiting.clear(); });
+  function send(method, params = {}, sessionId) {
+    const id = nextId++;
+    toChrome.write(JSON.stringify({ id, method, params, sessionId }) + "\0");
+    return new Promise((ok, no) => waiting.set(id, [ok, no]));
+  }
+  return {
+    send,
+    async page() {
+      const { targetId } = await send("Target.createTarget", { url: "about:blank" });
+      const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+      const s = (m, p) => send(m, p, sessionId);
+      s.id = sessionId;
+      s.on = f => handlers.push(m => { if (m.sessionId === sessionId) f(m); });
+      return s;
+    },
+    close() {
+      proc.kill("SIGKILL");
+      rmSync(profile, { recursive: true, force: true });
+    },
+  };
+}

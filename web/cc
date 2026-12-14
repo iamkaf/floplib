@@ -1,0 +1,41 @@
+#!/bin/sh
+# web/cc: a compiler for a game's core build that makes its objects for the
+# web shell instead: clang for wasm32 with the flags web/build --flags
+# prints, given the command the core's build would give its own compiler
+# (gcc's or clang's for x86-64). web/build --game runs the game's GAME_CORE
+# --objects with CC set to this, so the core's sources are listed once,
+# in its own build.
+#
+#   CC=floplib/web/cc GAME_CORE --objects DIR
+#
+# It drops what only x86-64 or a native link takes (-fPIE and the like,
+# -mno-red-zone, -Wa, options, -march and -m flags for the processor's
+# extensions), and passes the rest to clang after the web's flags, so the
+# core's own optimisation and warnings hold. FLOPLIB_WEB_MANIFEST, if set,
+# replaces "-include manifest.h", the game's manifest, so a web build may
+# include another (a picture of the page's own shape). --version says
+# clang's, and this file's checksum, so a store that keeps objects by the
+# compiler's words (check/memo/cc) keeps these apart from the native's.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+if [ "${1-}" = --version ]; then
+    clang --version
+    echo "floplib web/cc $(cksum < "$0")"
+    exit 0
+fi
+include=
+for a do
+    shift
+    case $a in
+    -fPIE | -fpie | -fPIC | -fpic | -fno-pic | -fno-pie | -mno-red-zone | -Wa,* | -march=* | -mtune=* | -m64 | -m32 | \
+    -msse* | -mavx* | -mfma | -mbmi* | -mpopcnt | -mlzcnt | -mf16c | -fcf-protection* | -fno-plt | -pie | -no-pie) continue ;;
+    esac
+    if [ -n "$include" ]; then
+        include=
+        case $a in manifest.h | ./manifest.h) a=${FLOPLIB_WEB_MANIFEST:-$a} ;; esac
+    fi
+    [ "$a" != -include ] || include=1
+    set -- "$@" "$a"
+done
+# shellcheck disable=SC2046
+exec clang $("$here/build" --flags) "$@"

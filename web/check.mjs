@@ -1,0 +1,389 @@
+// web/check.mjs: a game's web build played headless, to hold it to working
+// in a browser: it boots, draws, takes input, makes sound, keeps its save
+// across a reload, plays offline and goes full screen. A game's check runs
+// it on what web/build made (its OUT/web); Chrome or Chromium, through
+// web/chrome.mjs, plays it muted, with no window. Node 22 or later.
+//
+//   node floplib/web/check.mjs DIR [--needs LIST] [--steps FILE] [--size WxH]
+//        [--shot FILE] [--keep]
+//
+// DIR is served on localhost, a secure context, as a site would serve it,
+// and the page is opened held (?hold): it ticks only when the check ticks
+// it (window.flop.tick), so what it does is the same each time.
+//
+//   boot      the page starts with no error, the data file whole, and
+//             after 120 ticks the picture holds more than one colour
+//   input     from that tick, each device is tried on a copy of the
+//             module's memory, its state put back after each try: 60 ticks
+//             with the device doing nothing, against 60 with it pressed
+//             (keys: Enter, Space, the arrows, WASD, ...; the mouse: moved
+//             to the middle and pressed, captured where the core turns a
+//             view by it; a finger: down in the middle and moved; a pad
+//             with the standard mapping: A, Start, the pad's arrows, the
+//             left stick). A device whose 60 ticks end otherwise, in
+//             flop_hash or the picture, is taken.
+//   sound     the core's samples in those ticks are not all zero; then the
+//             loudest try's samples, played through each of the page's
+//             three paths (the AudioWorklet, buffers on the sound's clock,
+//             a ScriptProcessor: ?sound=), come out of its last node
+//             (flop.out), rendered, not heard
+//   save      on a fresh site, held: FILE's steps played (below), then the
+//             page reloaded, which saves as the page goes (pagehide):
+//             the save is in the browser's storage and the core takes it
+//             (flop_keep says 1) as the page starts again
+//   offline   where the page has its service worker (web/build --icons):
+//             the server gone, the page still opens, and takes the save
+//   install   where it has a manifest: Chrome finds nothing in the way of
+//             installing it, and its icons come
+//   full      Alt+Enter takes the page full screen, and again back
+//
+// --needs lists what must pass (boot always): any of keys, mouse, touch,
+// pad, sound, save, offline, install, full; "keys,sound" when not given.
+// What is not needed is said, not failed. --steps FILE is what the player
+// does before the save, a JSON list, each {"tick": N, ...} with one of
+//   "key": CODE, "down": B      a key (KeyboardEvent.code); without "down",
+//                               pressed and let go a tick later
+//   "click": [x, y]             the mouse pressed and let go a tick later,
+//                               at that pixel of the picture
+//   "touch": [[x, y], ...]      the fingers down at those pixels; [] lifts them
+//   "pad": [BUTTONS, [AXES]]    a pad: BUTTONS a mask of the standard
+//                               mapping's buttons, AXES its sticks (-1 to 1)
+// and the ticks run to 60 past the last. --shot FILE keeps a PNG of the
+// page after the boot's 120 ticks. --keep: a page whose files, steps and
+// needs all passed before (kept in $XDG_CACHE_HOME/floplib/web) passes
+// again without playing.
+//
+// The last line is "ok web: ..." or "FAIL web: ...", and the exit 0 or 1.
+// No Chrome on the machine: "skip web: ..." and 0.
+import { createServer } from "node:http";
+import { readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync, statSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { chrome } from "./chrome.mjs";
+
+const args = process.argv.slice(2);
+let dir = null, needs = "keys,sound", stepsFile = null, size = "1280x720", shot = null, keep = false;
+for (let i = 0; i < args.length; i++) {
+  const a = args[i];
+  if (a === "--needs") needs = args[++i];
+  else if (a === "--steps") stepsFile = args[++i];
+  else if (a === "--size") size = args[++i];
+  else if (a === "--shot") shot = args[++i];
+  else if (a === "--keep") keep = true;
+  else dir = a;
+}
+if (!dir || !existsSync(join(dir, "index.html"))) {
+  console.error("usage: node web/check.mjs DIR [--needs LIST] [--steps FILE] [--size WxH] [--shot FILE] [--keep]\n" +
+                "(DIR holds web/build's index.html)");
+  process.exit(2);
+}
+const need = new Set(needs.split(",").filter(Boolean));
+const PARTS = ["keys", "mouse", "touch", "pad", "sound", "save", "offline", "install", "full"];
+for (const n of need) if (!PARTS.includes(n)) { console.error(`web/check.mjs: --needs ${n}? (${PARTS.join(", ")})`); process.exit(2); }
+const steps = stepsFile ? JSON.parse(readFileSync(stepsFile, "utf8")) : [];
+const [vw, vh] = size.split("x").map(Number);
+
+// --keep: the page's files, the steps, the needs and this check's own code, by their hash
+const here = dirname(fileURLToPath(import.meta.url));
+const sum = (() => {
+  const h = createHash("sha256");
+  for (const f of readdirSync(dir).sort()) if (statSync(join(dir, f)).isFile()) h.update(f + "\0").update(readFileSync(join(dir, f)));
+  for (const f of ["check.mjs", "chrome.mjs"]) h.update(readFileSync(join(here, f)));
+  h.update(JSON.stringify([[...need].sort(), steps, size]));
+  return h.digest("hex");
+})();
+const kept = join(process.env.XDG_CACHE_HOME || join(process.env.HOME || "/tmp", ".cache"), "floplib", "web", sum);
+if (keep && existsSync(kept)) {
+  console.log(readFileSync(kept, "utf8").trim().replace(/^ok web: /, "ok web: kept, as it passed before: "));
+  process.exit(0);
+}
+
+// The server: DIR on localhost; /__gone closes every connection after.
+const types = { html: "text/html", js: "text/javascript", webmanifest: "application/manifest+json", png: "image/png", txt: "text/plain" };
+function serve() {
+  let gone = false;
+  const server = createServer((q, s) => {
+    const p = new URL(q.url, "http://x").pathname;
+    if (gone || p === "/__gone") { gone = true; q.socket.destroy(); return; }
+    const name = p === "/" ? "index.html" : p.slice(1);
+    let body;
+    try { body = readFileSync(join(dir, name)); } catch { s.writeHead(404).end(); return; }
+    s.writeHead(200, { "content-type": types[name.split(".").pop()] || "application/octet-stream", "cache-control": "no-cache" });
+    s.end(body);
+  });
+  return new Promise(r => server.listen(0, "127.0.0.1", () => r({ url: `http://localhost:${server.address().port}/`, server })));
+}
+
+const browser = await chrome({ size: [vw, vh] });
+if (!browser) { console.log("skip web: no Chrome or Chromium on this machine"); process.exit(0); }
+const servers = [];
+const said = {}, fails = [];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function result(part, ok, words) {
+  said[part] = (ok ? "" : "NOT ") + words;
+  if (!ok && (part === "boot" || need.has(part))) fails.push(`${part}: ${words}`);
+  console.log(`${ok ? "ok  " : need.has(part) || part === "boot" ? "FAIL" : "--  "} ${part}: ${words}`);
+}
+
+// A pad of the standard mapping the page reads through getGamepads, there
+// only while the check holds it so; and a still of the page.
+const PAD = `(() => {
+  const pad = { id: "web/check.mjs", index: 0, connected: true, mapping: "standard", timestamp: 1, vibrationActuator: null,
+    buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })), axes: [0, 0, 0, 0] };
+  let on = false;
+  window.__pad = (b, a) => { on = b !== null; pad.buttons.forEach((x, i) => { x.pressed = x.touched = !!(b & 1 << i); x.value = x.pressed ? 1 : 0; });
+    pad.axes = a || [0, 0, 0, 0]; pad.timestamp++; };
+  Object.defineProperty(Navigator.prototype, "getGamepads", { configurable: true, value: () => [on ? pad : null, null, null, null] });
+})()`;
+// The check's half in the page: a copy of the module's memory, ticks with
+// their sound, and the state the ticks end in.
+const HELP = `window.__c = (() => {
+  const X = flop.exports, N = X.web_info(3) / X.web_info(2) * X.web_info(4);
+  let snap = null;
+  return {
+    snap() { snap = new Uint8Array(X.memory.buffer).slice(); return snap.length; },
+    put() { const m = X.memory; if (m.buffer.byteLength < snap.length) m.grow((snap.length - m.buffer.byteLength) / 65536);
+            new Uint8Array(m.buffer).set(snap); },
+    run(n, keep) { let e = 0; const got = keep ? [] : null;
+      for (let i = 0; i < n; i++) { flop.tick(1); const a = new Int16Array(X.memory.buffer, X.web_audio(), N);
+        for (let k = 0; k < N; k++) e += Math.abs(a[k]);
+        if (got) got.push(Array.from(a)); }
+      return { e, got }; },
+    state() { const [w, h] = flop.size, px = new Uint32Array(X.memory.buffer, X.web_pixels(), w * h); let p = 2166136261;
+      for (let i = 0; i < px.length; i++) p = Math.imul(p ^ px[i], 16777619) >>> 0;
+      return (X.flop_hash() >>> 0).toString(16) + "/" + p.toString(16); },
+    colours() { const [w, h] = flop.size, px = new Uint32Array(X.memory.buffer, X.web_pixels(), w * h), s = new Set();
+      for (let i = 0; i < px.length && s.size < 8; i += 7) s.add(px[i] & 0xffffff); return s.size; },
+    want() { return X.flop_want(); },
+  };
+})(), 0`;
+
+async function open(url) {
+  const S = await browser.page();
+  const errors = [];
+  S.on(m => {
+    if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+    if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") errors.push(m.params.args.map(a => a.value ?? a.description).join(" "));
+  });
+  await S("Runtime.enable");
+  await S("Page.enable");
+  await S("Emulation.setDeviceMetricsOverride", { width: vw, height: vh, deviceScaleFactor: 1, mobile: false });
+  await S("Page.addScriptToEvaluateOnNewDocument", { source: PAD });
+  const ev = async (expression, awaitPromise = false) => {
+    const r = await S("Runtime.evaluate", { expression, returnByValue: true, awaitPromise });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  };
+  const page = { S, ev, errors };
+  page.go = async u => {
+    await S("Page.navigate", { url: u });
+    for (let i = 0; i < 300; i++) {
+      if (await ev("!!window.flop").catch(() => false)) { await ev(HELP); return true; }
+      if (errors.length) return false;
+      await sleep(50);
+    }
+    return false;
+  };
+  page.ok = await page.go(url);
+  return page;
+}
+
+// what a device does, by the check's own events: real ones through
+// DevTools, so the page's own handlers take them
+const KEYS = { Enter: "Enter", Space: " ", ArrowUp: "ArrowUp", ArrowDown: "ArrowDown", ArrowLeft: "ArrowLeft", ArrowRight: "ArrowRight",
+  KeyW: "w", KeyA: "a", KeyS: "s", KeyD: "d", KeyZ: "z", KeyX: "x", KeyE: "e", KeyF: "f", ShiftLeft: "Shift", Tab: "Tab", Digit1: "1" };
+const key = (S, code, down, mods = 0) => S("Input.dispatchKeyEvent", { type: down ? "rawKeyDown" : "keyUp", code, key: KEYS[code] || code, modifiers: mods });
+const mouse = (S, type, x, y, buttons = 0) => S("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" ? "none" : "left",
+  buttons, clickCount: type === "mouseMoved" ? 0 : 1 });
+const touch = (S, type, pts) => S("Input.dispatchTouchEvent", { type, touchPoints: pts.map(([x, y], i) => ({ x, y, id: i + 1, radiusX: 4, radiusY: 4, force: 1 })) });
+
+let code = 0;
+try {
+  const { url, server } = await serve();
+  servers.push(server);
+  const P = await open(url + "?hold");
+  const { S, ev } = P;
+
+  // boot
+  if (!P.ok) throw new Error("the page did not start: " + (P.errors[0] || "no window.flop in 15 s"));
+  const bad = await ev("flop.bad");
+  await ev("__c.run(120)");
+  const colours = await ev("__c.colours()");
+  result("boot", !bad && colours > 1 && !P.errors.length,
+    bad ? "the data file is damaged (flop_load)" : P.errors.length ? P.errors[0] : colours > 1 ? `120 ticks, the picture ${await ev("flop.size.join(' by ')")}` : "the picture is one colour after 120 ticks");
+  if (shot) writeFileSync(shot, Buffer.from((await S("Page.captureScreenshot", { format: "png" })).data, "base64"));
+  if (fails.length) throw new Error("");
+
+  // input, on copies of the memory at tick 120
+  await ev("__c.snap()");
+  const [mx, my] = await ev("flop.at(flop.size[0] >> 1, flop.size[1] >> 1)");
+  const want = await ev("__c.want()");
+  let loud = { e: 0, got: null, what: "" };
+  async function fork(setup, act, undo) {
+    await ev("__c.put()");
+    if (setup) await setup();
+    const quiet = await ev("__c.run(60).e, __c.state()");
+    await ev("__c.put()");
+    if (setup) await setup();
+    if (act) await act();
+    const a = await ev("__c.run(10, true)");
+    if (undo) await undo();
+    const b = await ev("__c.run(50, true)");
+    const moved = await ev("__c.state()");
+    const e = a.e + b.e;
+    if (e > loud.e) loud = { e, got: [...a.got, ...b.got] };
+    return quiet !== moved;
+  }
+  async function tryAll(part, tries) {
+    for (const [what, setup, act, undo] of tries) {
+      if (await fork(setup, act, undo)) { result(part, true, what); return true; }
+    }
+    return false;
+  }
+  // keys
+  if (!await tryAll("keys", Object.keys(KEYS).map(c => [`taken (${c})`, null, () => key(S, c, true), () => key(S, c, false)])))
+    result("keys", false, "no key changed the game in 60 ticks");
+  // the mouse: captured where the core turns a view by it
+  const looks = !!(want & 4);
+  const mouseTries = [[looks ? "taken, captured (FLOP_WANT_MOUSE)" : "taken (pressed in the middle)", null, async () => {
+    await mouse(S, "mouseMoved", mx, my);
+    await mouse(S, "mousePressed", mx, my, 1);
+    if (looks) {                       /* the first press captures it: then a press and a turn */
+      await mouse(S, "mouseReleased", mx, my);
+      await sleep(50);
+      await mouse(S, "mousePressed", mx, my, 1);
+    }
+    await mouse(S, "mouseMoved", mx + 40, my + 10, 1);
+  }, async () => {
+    await mouse(S, "mouseReleased", mx + 40, my + 10);
+    await mouse(S, "mouseMoved", mx + 80, my + 20);
+    if (looks) await ev("document.exitPointerLock && document.exitPointerLock(), 0");
+  }]];
+  if (!await tryAll("mouse", mouseTries)) result("mouse", false, looks ? "the game wants the mouse captured, and nothing changed: is Pointer Lock refused?" : "a press in the middle changed nothing in 60 ticks");
+  if (looks) said.mouse += `; captured: ${await ev("document.pointerLockElement ? 'yes' : 'no'")}`;
+  // a finger
+  const fingerOn = async () => { await S("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }); };
+  const touched = await tryAll("touch", [["taken (a finger in the middle)", fingerOn, async () => {
+    await touch(S, "touchStart", [[mx, my]]); await touch(S, "touchMove", [[mx + 30, my]]);
+  }, async () => { await touch(S, "touchMove", [[mx + 60, my]]); await touch(S, "touchEnd", []); }]]);
+  await S("Emulation.setTouchEmulationEnabled", { enabled: false });
+  if (!touched) result("touch", false, "a finger in the middle changed nothing in 60 ticks");
+  // a pad
+  const padOn = async () => ev("__pad(0), 0");
+  const padTries = [[0, "A"], [9, "Start"], [12, "up"], [15, "right"], [1, "B"], [-1, "the left stick"]].map(([b, name]) =>
+    [`taken (${name})`, padOn, () => ev(b < 0 ? "__pad(0, [0.9, 0, 0, 0]), 0" : `__pad(${1 << b}), 0`), padOn]);
+  const padded = await tryAll("pad", padTries);
+  await ev("__pad(null), 0");
+  if (!padded) result("pad", false, "no button or stick of a standard pad changed the game in 60 ticks");
+
+  // full screen: Alt+Enter, and again
+  await key(S, "Enter", true, 1); await key(S, "Enter", false, 1);
+  await sleep(200);
+  const full = await ev("!!document.fullscreenElement");
+  await key(S, "Enter", true, 1); await key(S, "Enter", false, 1);
+  await sleep(200);
+  const back = !await ev("!!document.fullscreenElement");
+  result("full", full && back, full ? back ? "Alt+Enter, and back" : "Alt+Enter, and it stayed full screen" : "Alt+Enter took nothing full screen");
+  await ev("__c.put(); 0");
+
+  // the sound: the core's, then each path's
+  if (!loud.e) result("sound", false, "the core's samples were all zero in every try");
+  else {
+    const heard = [];
+    for (const path of ["worklet", "buffers", "script"]) {
+      const Q = path === "worklet" ? P : await open(url + "?hold&sound=" + path);
+      if (!Q.ok) { heard.push(`${path}: the page did not start`); continue; }
+      await key(Q.S, "F13", true); await key(Q.S, "F13", false);   /* a key that is no game's: the page's sound starts */
+      const peak = await Q.ev(`(async () => {
+        for (let i = 0; i < 100 && !(flop.node && flop.out && flop.audio.state === "running"); i++) await new Promise(r => setTimeout(r, 20));
+        if (!flop.out) return -1;
+        const a = flop.audio.createAnalyser(), buf = new Float32Array(2048), got = ${JSON.stringify(loud.got)};
+        a.fftSize = 2048; flop.out.connect(a);
+        let peak = 0, n = 0;
+        const look = setInterval(() => { a.getFloatTimeDomainData(buf); for (const v of buf) peak = Math.max(peak, Math.abs(v)); }, 10);
+        await new Promise(done => { const t = setInterval(() => {
+          if (n < got.length) { const s = got[n++], f = new Float32Array(s.length); for (let i = 0; i < s.length; i++) f[i] = s[i] / 32768;
+                                flop.node.port.postMessage(f); }
+          else { clearInterval(t); setTimeout(done, 400); } }, 1000 / 60); });
+        clearInterval(look);
+        return peak; })()`, true);
+      heard.push(peak > 1e-4 ? `${path} ${peak.toFixed(3)}` : `${path}: ${peak < 0 ? "no sound started" : "silent"}`);
+      if (Q !== P) await Q.S("Page.close").catch(() => {});
+    }
+    const all = heard.every(h => /^\w+ [\d.]+$/.test(h));
+    result("sound", all, `the core's, played through each path, peak: ${heard.join(", ")}`);
+  }
+
+  // the save, on a site of its own (an empty storage)
+  const site = await serve();
+  servers.push(site.server);
+  const V = await open(site.url + "?hold");
+  if (!V.ok) result("save", false, "the page did not start on a second site");
+  else {
+    const last = steps.reduce((m, s) => Math.max(m, s.tick), 0);
+    const at = await V.ev("flop.at(0, 0).concat(flop.at(1, 1))");
+    const px = (x, y) => [at[0] + (x * (at[2] - at[0])), at[1] + (y * (at[3] - at[1]))];
+    for (let t = 0; t <= last + 60; t++) {
+      for (const st of steps.filter(s => s.tick === t)) {
+        if (st.key) {
+          if (st.down !== false) await key(V.S, st.key, true);
+          if (st.down === undefined) { await V.ev("__c.run(1), 0"); await key(V.S, st.key, false); }
+          else if (st.down === false) await key(V.S, st.key, false);
+        } else if (st.click) {
+          const [x, y] = px(...st.click);
+          await mouse(V.S, "mouseMoved", x, y); await mouse(V.S, "mousePressed", x, y, 1);
+          await V.ev("__c.run(1), 0"); await mouse(V.S, "mouseReleased", x, y);
+        } else if (st.touch) {
+          await V.S("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+          await touch(V.S, st.touch.length ? "touchStart" : "touchEnd", st.touch.map(p => px(...p)));
+        } else if (st.pad) await V.ev(`__pad(${st.pad[0]}, ${JSON.stringify(st.pad[1] || [0, 0, 0, 0])}), 0`);
+      }
+      await V.ev("__c.run(1), 0");
+    }
+    const before = await V.ev("localStorage.getItem(flop.save) || ''");
+    const again = await V.go(site.url + "?hold");
+    const after = await V.ev("localStorage.getItem(flop.save) || ''").catch(() => "");
+    const took = again ? await V.ev("flop.kept") : 0;
+    result("save", !!after && took === 1, !after ? "no save written by the steps or as the page went" :
+      took === 1 ? `${Buffer.from(after, "base64").length} bytes kept in localStorage${before ? "" : " as the page went"}, taken again on reload` :
+      `kept in localStorage, but flop_keep said ${took} on reload`);
+
+    // offline: the service worker's, the server gone
+    if (!existsSync(join(dir, "sw.js"))) result("offline", false, "no sw.js (web/build --icons makes it)");
+    else {
+      const ready = await V.ev(`(async () => { await navigator.serviceWorker.ready;
+        if (!navigator.serviceWorker.controller) await new Promise(r => navigator.serviceWorker.addEventListener("controllerchange", r));
+        return true; })()`, true).catch(() => false);
+      await V.ev(`fetch("__gone").catch(() => 0), 0`);
+      const off = ready && await V.go(site.url + "?hold");
+      const offKept = off ? await V.ev("flop.kept") : 0;
+      result("offline", off, off ? `opens with the server gone${after ? offKept === 1 ? ", and takes its save" : ", but its save not" : ""}` :
+        "the page did not open with the server gone");
+    }
+    // install: what Chrome says, on the first site (still up)
+    if (!existsSync(join(dir, "manifest.webmanifest"))) result("install", false, "no manifest.webmanifest (web/build --icons makes it)");
+    else {
+      const m = await S("Page.getAppManifest"), ie = await S("Page.getInstallabilityErrors");
+      const errs = [...m.errors.map(e => e.message), ...ie.installabilityErrors.map(e => e.errorId)];
+      const icons = JSON.parse(readFileSync(join(dir, "manifest.webmanifest"), "utf8")).icons || [];
+      const missing = [];
+      for (const i of icons) if (!await ev(`fetch(${JSON.stringify(i.src)}).then(r => r.ok, () => false)`, true)) missing.push(i.src);
+      result("install", !errs.length && !missing.length, errs.length ? errs.join("; ") : missing.length ? `its icons not served: ${missing.join(", ")}` :
+        `installable, ${icons.length} icons`);
+    }
+  }
+  if (P.errors.length) fails.push(`the page's errors: ${P.errors.join("; ")}`);
+} catch (e) {
+  if (e.message) fails.push(e.message);
+} finally {
+  browser.close();
+  for (const s of servers) { s.close(); s.closeAllConnections(); }
+}
+if (fails.length) { console.log(`FAIL web: ${fails.join("; ")}`); code = 1; }
+else {
+  const line = `ok web: ${dir}: ${Object.entries(said).filter(([, v]) => !v.startsWith("NOT")).map(([k]) => k).join(", ")}`;
+  console.log(line);
+  if (keep) { mkdirSync(dirname(kept), { recursive: true }); writeFileSync(kept, line + "\n"); }
+}
+process.exit(code);
