@@ -7,6 +7,7 @@
 //
 //   node web/page.mjs PAGE [--size WxH] [--dpr N] [--touch] [--seconds S]
 //        [--steps FILE] [--shot MS:FILE ...] [--clip DIR] [--fingers]
+//        [--cpu N]
 //
 //   PAGE        the page: web/build's index.html, or a URL
 //   --size      the view, in CSS pixels (390x844, a phone held upright)
@@ -35,11 +36,13 @@
 //               printed as "probe"
 //   --install   at the end, what Chrome says of installing the page as
 //               an app: "install": {manifest, errors} (served, not a file)
+//   --cpu N     the processor N times slower, as a slow phone's (1: as it is)
 //
 // web/chrome.mjs starts the browser.
 //
 // It prints, as JSON: the ticks' times in ms (median, 95th percentile,
-// most), the frames a second, the page's errors, and the picture's size.
+// most) over the last two seconds and over the whole run, the frames a
+// second, the page's errors, and the picture's size.
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -60,9 +63,10 @@ for (let i = 0; i < args.length; i++) {
   else if (a === "--fingers") opt.fingers = true;
   else if (a === "--probe") opt.probe = args[++i];
   else if (a === "--install") opt.install = true;
+  else if (a === "--cpu") opt.cpu = Number(args[++i]);
   else page = a;
 }
-if (!page) { console.error("usage: node web/page.mjs PAGE [--size WxH] [--dpr N] [--touch] [--seconds S] [--steps FILE] [--shot MS:FILE] [--clip DIR] [--fingers] [--probe JS] [--install]"); process.exit(2); }
+if (!page) { console.error("usage: node web/page.mjs PAGE [--size WxH] [--dpr N] [--touch] [--seconds S] [--steps FILE] [--shot MS:FILE] [--clip DIR] [--fingers] [--probe JS] [--install] [--cpu N]"); process.exit(2); }
 const url = /^[a-z]+:/.test(page) ? page : pathToFileURL(resolve(page)).href;
 const [vw, vh] = opt.size.split("x").map(Number);
 
@@ -81,6 +85,7 @@ try {
   await S("Page.enable");
   await S("Emulation.setDeviceMetricsOverride", { width: vw, height: vh, deviceScaleFactor: opt.dpr, mobile: !!opt.touch });
   if (opt.touch) await S("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+  if (opt.cpu > 1) await S("Emulation.setCPUThrottlingRate", { rate: opt.cpu });
   const frames = [];
   let t0 = 0;
   if (opt.clip) {
@@ -101,6 +106,9 @@ try {
     if (errors.length) throw new Error(errors[0]);
     await sleep(50);
   }
+  /* every tick's time from here, beside the page's last two seconds of them */
+  await S("Runtime.evaluate", { expression: `(() => { const t = flop.times, push = t.push; flop.all = [];
+    t.push = function (v) { if (flop.all.length < 360000) flop.all.push(v); return push.call(this, v); }; })()` });
   if (opt.fingers) await S("Runtime.evaluate", { expression: `(() => {
     const c = document.createElement("canvas"); c.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:9";
     c.width = innerWidth, c.height = innerHeight; document.body.appendChild(c); const g = c.getContext("2d"); const f = new Map();
@@ -160,9 +168,11 @@ try {
   if (opt.clip) { await S("Page.stopScreencast"); writeFileSync(join(opt.clip, "frames.txt"), frames.join("\n") + "\n"); }
   const r = await S("Runtime.evaluate", { returnByValue: true, expression: `(() => {
     const t = [...flop.times].sort((a, b) => a - b), c = document.getElementById("screen");
+    const a = [...flop.all].sort((a, b) => a - b);
     return { median: t[t.length >> 1], p95: t[Math.floor(t.length * 0.95)], most: t[t.length - 1], fps: flop.fps,
+             all: { ticks: a.length, median: a[a.length >> 1], p95: a[Math.floor(a.length * 0.95)], p99: a[Math.floor(a.length * 0.99)], most: a[a.length - 1] },
              picture: [c.width, c.height], shown: [parseFloat(c.style.width), parseFloat(c.style.height)] }; })()` });
-  const out = { tick_ms: { median: r.result.value.median, p95: r.result.value.p95, most: r.result.value.most },
+  const out = { tick_ms: { median: r.result.value.median, p95: r.result.value.p95, most: r.result.value.most, all: r.result.value.all },
     fps: r.result.value.fps, picture: r.result.value.picture, shown_css: r.result.value.shown, errors };
   if (opt.install) {
     const m = await S("Page.getAppManifest"), ie = await S("Page.getInstallabilityErrors");
