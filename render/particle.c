@@ -358,7 +358,7 @@ static int32_t radius(const struct pt_bit *b, const struct pt_kind *t, int age)
 
 #if RD_BANDS
 struct mist {
-    const uint8_t *mask;
+    const uint8_t *mask, *clear;       /* clear: empties (below), or 0 */
     int x, y, r, dx, dy, alpha, front, back;
     uint32_t rgb;
 };
@@ -377,6 +377,32 @@ static void within(i64 a, i64 d, int n, int *lo, int *hi)
         l = 0, h = a >= 0 && a < end ? n : 0;
     l = l > n ? n : l, h = h > n ? n : h;
     *lo = (int)l, *hi = (int)(h < l ? l : h);
+}
+
+/* A mask's empties: 1 where the texel and those its bilinear sample
+   reads beside it (right, below, and both, within the mask) are all 0, so
+   the sprite is clear there whichever way it is sampled. Kept for the
+   first few masks met, by their bytes (a mask may be changed in place),
+   made in the tick, read by the bands. */
+static struct { int used; uint8_t mask[128 * 128], clear[128 * 128]; } empties[4];
+
+static const uint8_t *mist_clear(const uint8_t *mask)
+{
+    int k;
+
+    for (k = 0; k < 4 && empties[k].used; k++)
+        if (!__builtin_memcmp(empties[k].mask, mask, sizeof empties[k].mask))
+            return empties[k].clear;
+    if (k == 4)
+        return 0;                      /* more masks than kept: sampled as ever */
+    empties[k].used = 1;
+    __builtin_memcpy(empties[k].mask, mask, sizeof empties[k].mask);
+    for (int y = 0; y < 128; y++)
+        for (int x = 0; x < 128; x++) {
+            const uint8_t *p = mask + y * 128 + x;
+            empties[k].clear[y * 128 + x] = !p[0] && (x == 127 || !p[1]) && (y == 127 || !p[128]) && (x == 127 || y == 127 || !p[129]);
+        }
+    return empties[k].clear;
 }
 
 static void mist_job(const void *arg, uint32_t *px, int y0, int y1)
@@ -400,7 +426,7 @@ static void mist_job(const void *arg, uint32_t *px, int y0, int y1)
         u += lo * m->dx, v -= lo * m->dy;
         for (int x = left + lo; x < left + hi; x++, u += m->dx, v -= m->dy) {
             int i = y * FR_W + x;
-            if (fr_z[i] >= m->front)
+            if (fr_z[i] >= m->front || (m->clear && m->clear[(v >> 14) * 128 + (u >> 14)]))
                 continue;
             const uint8_t *p = m->mask + (v >> 14) * 128 + (u >> 14);
             int a = *p;
@@ -423,6 +449,9 @@ static void mist_job(const void *arg, uint32_t *px, int y0, int y1)
 
 static void mist_draw(const struct pt_pool *f, const struct view *v, int32_t far)
 {
+    const uint8_t *clear = 0;
+    int asked = 0;
+
     for (int i = 0; i < f->n; i++) {
         const struct pt_bit *b = f->bit + i;
         if (!b->life)
@@ -458,7 +487,9 @@ static void mist_draw(const struct pt_pool *f, const struct view *v, int32_t far
         m->dx = fx_cos(turn) * 64 / w, m->dy = fx_sin(turn) * 64 / w;
         m->front = (int)(FR_ZK / clampi_pt(c.a - r, VW_NEAR, c.a));
         m->back = (int)(FR_ZK / (c.a + r));
-        m->mask = f->mist, m->alpha = alpha, m->rgb = fr_colour(t->ramp, 255);
+        if (!asked)
+            clear = mist_clear(f->mist), asked = 1;
+        m->mask = f->mist, m->clear = clear, m->alpha = alpha, m->rgb = fr_colour(t->ramp, 255);
     }
 }
 #endif
