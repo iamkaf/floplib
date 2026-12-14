@@ -45,6 +45,17 @@ static int load(const char *path, uint8_t *data, size_t cap, struct flm *m)
     }
     n = fread(data, 1, cap, f);
     fclose(f);
+    if (n > 6 && data[4] == 3) {       /* version 3: unpacked into version 2 first */
+        uint32_t words, size = flm_unpacked(data, (uint32_t)n, &words);
+        uint8_t *v2 = malloc(size + 1);
+        uint32_t *work = malloc(sizeof *work * (words + 1));
+        if (!size || flm_unpack(data, (uint32_t)n, v2, size, work, words)) {
+            printf("unpack failed\n");
+            exit(1);
+        }
+        free(work);
+        data = v2, n = size;
+    }
     if ((r = flm_open(m, data, (uint32_t)n)))
         printf("open %d\n", r);
     return r;

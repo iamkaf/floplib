@@ -35,6 +35,9 @@
 #ifndef MD_POSED_JOINTS
 #define MD_POSED_JOINTS 1024           /* every model's skins' joints */
 #endif
+#ifndef MD_UNPACKED
+#define MD_UNPACKED (1 << 20)          /* bytes: every version 3 model unpacked, and the largest's work (md_load) */
+#endif
 #ifndef MD_MIP_TEXELS
 #define MD_MIP_TEXELS (1 << 18)        /* every image's mips (md_mipmap), a word a texel */
 #endif
@@ -636,8 +639,29 @@ static int bake(struct md_model *o)
     return pieces(o);
 }
 
+/* A file of the blob opened: a version 2 model where it is; a version 3
+   one (glb's) unpacked into version 2 in the room left after *used, with
+   its work just past it, which the next model may then take. */
+static uint32_t unpacked[MD_UNPACKED / 4];
+
+static int open_file(struct flm *m, const uint8_t *p, uint32_t n, uint32_t *used)
+{
+    uint32_t words, size, room = (uint32_t)sizeof unpacked - *used, at;
+    uint8_t *out = (uint8_t *)unpacked + *used;
+
+    if (n < 6 || p[4] != 3)
+        return flm_open(m, p, n);
+    size = flm_unpacked(p, n, &words);
+    at = (size + 3) & ~3u;
+    if (!size || at > room || words > (room - at) / 4 || flm_unpack(p, n, out, size, unpacked + (*used + at) / 4, words))
+        return 1;
+    *used += at;
+    return flm_open(m, out, size);
+}
+
 int md_load(const uint8_t *p, uint32_t size)
 {
+    uint32_t used = 0;
     const uint8_t *q = p, *end = p + size, *body;
     static char names[MD_MODELS + 1][48];
     uint32_t n, k, sizes[MD_MODELS + 1];
@@ -671,13 +695,13 @@ int md_load(const uint8_t *p, uint32_t size)
     }
     body = q;
     /* the textures' file first, then the models */
-    if (!same(names[0], "atlas") || (uint32_t)(end - body) < sizes[0] || flm_open(&shared, body, sizes[0]))
+    if (!same(names[0], "atlas") || (uint32_t)(end - body) < sizes[0] || open_file(&shared, body, sizes[0], &used))
         return 1;
     body += sizes[0];
     for (k = 1; k < n; k++) {
         struct md_model *o = md + md_n;
         copy(o->name, names[k], sizeof o->name);
-        if ((uint32_t)(end - body) < sizes[k] || flm_open(&o->m, body, sizes[k]) || flm_share(&o->m, &shared) || bake(o))
+        if ((uint32_t)(end - body) < sizes[k] || open_file(&o->m, body, sizes[k], &used) || flm_share(&o->m, &shared) || bake(o))
             return 1;
         body += sizes[k];
         md_n++;

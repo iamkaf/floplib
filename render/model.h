@@ -118,9 +118,15 @@
    another is passed over before its texture is read: the same picture,
    to the pixel, and much less of it drawn over. 0 at first: in order.
 
+   A model of version 3, as glb writes it (FORMAT.md), is unpacked at
+   md_load into version 2 in a room of MD_UNPACKED bytes (1 MB at first),
+   which holds every model so unpacked, one after another, and the work of
+   the last (flm.h's flm_unpacked says both); a version 2 model is read
+   where it is. The same pictures either way.
+
    The limits are a game's to raise, by defining them before this header
    is first included (its render-game.h): MD_MODELS, MD_VERTS, MD_TRIS,
-   MD_IMAGES, MD_TEX, MD_TEXELS, MD_PIXELS, MD_PIECES, MD_NODES (one
+   MD_IMAGES, MD_TEX, MD_TEXELS, MD_PIXELS, MD_PIECES, MD_UNPACKED, MD_NODES (one
    model's nodes, 256 at first: a level's colliders and empties count) and,
    posed, MD_POSED_NODES, every model's nodes, and MD_POSED_JOINTS, every
    model's skins' joints (1024 at first; one model's 256 at most). */

@@ -55,6 +55,15 @@ int main(int argc, char **argv)
         return 2;
     n = fread(data, 1, sizeof data, f);
     fclose(f);
+    if (n > 6 && data[4] == 3) {       /* version 3: unpacked into version 2 first */
+        static uint8_t v2[1 << 24];
+        static uint32_t work[1 << 20];
+        uint32_t words, size = flm_unpacked(data, (uint32_t)n, &words);
+        if (!size || flm_unpack(data, (uint32_t)n, v2, sizeof v2, work, sizeof work / 4))
+            return 2;
+        memcpy(data, v2, size);
+        n = size;
+    }
     if (flm_open(&m, data, (uint32_t)n) || m.nodes > MAXN)
         return 2;
     for (i = 0; i < m.animations; i++) {

@@ -29,6 +29,7 @@ are C, and need none.
 """
 import json
 import lzma
+import math
 import os
 import shutil
 import struct
@@ -61,6 +62,7 @@ def build():
         run(cc, "-O2", "-o", f"{OUT}/glb-{cc}", glb, "-lm", cwd=ROOT)
         run(cc, "-O2", "-Wall", "-Wextra", "-Werror", "-o", f"{OUT}/walk-{cc}", walk, cwd=ROOT)
         run(cc, "-O2", "-Wall", "-Wextra", "-Werror", "-o", f"{OUT}/clip-{cc}", "tests/clip.c", cwd=ROOT)
+        run(cc, "-O2", "-Wall", "-Wextra", "-Werror", "-o", f"{OUT}/unpack-{cc}", "tests/unpack.c", cwd=ROOT)
         # the reader alone, freestanding, for both systems: nothing it needs from outside
         for target in ("x86_64-linux-gnu", "x86_64-pc-windows-msvc"):
             if cc == "gcc" and "windows" in target:
@@ -162,6 +164,188 @@ def rested():
     return out
 
 
+def write_glb(path, j, data):
+    js = json.dumps(j, separators=(",", ":")).encode()
+    js += b" " * (-len(js) % 4)
+    data = bytes(data) + b"\0" * (-len(data) % 4)
+    j_len = len(js)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<4sII", b"glTF", 2, 28 + j_len + len(data)))
+        f.write(struct.pack("<I4s", j_len, b"JSON") + js + struct.pack("<I4s", len(data), b"BIN\0") + data)
+
+
+class Maker:
+    """a .glb's JSON and binary being made: accessors of floats or bytes"""
+    def __init__(self):
+        self.j = {"asset": {"version": "2.0"}, "buffers": [{"byteLength": 0}], "bufferViews": [], "accessors": []}
+        self.data = bytearray()
+
+    def acc(self, kind, values, ct=5126):
+        while len(self.data) % 4:
+            self.data.append(0)
+        fmt = {5126: "f", 5121: "B", 5125: "I"}[ct]
+        self.j["bufferViews"].append({"buffer": 0, "byteOffset": len(self.data), "byteLength": struct.calcsize(fmt) * len(values)})
+        self.data.extend(struct.pack("<%d%s" % (len(values), fmt), *values))
+        n = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[kind]
+        a = {"bufferView": len(self.j["bufferViews"]) - 1, "componentType": ct, "count": len(values) // n, "type": kind}
+        if kind == "VEC3" and ct == 5126:
+            a["min"] = [min(values[k::3]) for k in range(3)]
+            a["max"] = [max(values[k::3]) for k in range(3)]
+        if kind == "SCALAR" and ct == 5126:
+            a["min"], a["max"] = [min(values)], [max(values)]
+        self.j["accessors"].append(a)
+        return len(self.j["accessors"]) - 1
+
+    def save(self, name):
+        self.j["buffers"][0]["byteLength"] = len(self.data)
+        out = os.path.join(OUT, name + ".glb")
+        write_glb(out, self.j, self.data)
+        return out
+
+
+def face_normal(a, b, c):
+    e = [b[k] - a[k] for k in range(3)]
+    f = [c[k] - a[k] for k in range(3)]
+    n = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]]
+    ln = sum(v * v for v in n) ** 0.5 or 1.0
+    return [v / ln for v in n]
+
+
+def faceted():
+    """build/tests/faceted.glb: as a kit of faceted actors is made, each face's corners given the face's normal: a
+    lumpy ball in two materials, coloured and skinned to two joints, with texture coordinates; a smooth one beside it;
+    clips keyed at 24 and at 30 frames a second, on no whole frame, linear, stepped and cubic. Version 3 keeps the
+    ball flat, its corners once, and the clips' keys as frames where it can."""
+    import random
+    rnd = random.Random(3)
+    g = Maker()
+    rings, segs = 7, 11
+    pt = {}
+    for i in range(rings + 1):
+        for k in range(segs):
+            th, ph = math.pi * i / rings, 2 * math.pi * k / segs
+            r = 0.4 + 0.05 * rnd.random()
+            pt[i, k] = [r * math.sin(th) * math.cos(ph), 0.5 + r * math.cos(th), r * math.sin(th) * math.sin(ph)]
+    faces = []
+    for i in range(rings):
+        for k in range(segs):
+            a, b, c, d = (i, k), (i + 1, k), (i + 1, (k + 1) % segs), (i, (k + 1) % segs)
+            if i > 0:
+                faces.append((a, c, b))
+            if i < rings - 1:
+                faces.append((a, d, c))
+    prims = []
+    for part in (0, 1):
+        P, N, T, C, J, W, idx = [], [], [], [], [], [], []
+        for fi, f in enumerate(faces):
+            if fi % 2 != part:
+                continue
+            n = face_normal(*[pt[c] for c in f])
+            for c in f:            # each face's corners its own, as an exporter of flat shading writes them
+                idx.append(len(P) // 3)
+                P += pt[c]
+                N += n
+                T += [c[1] / segs, c[0] / rings]
+                C += [0.2 + 0.6 * c[0] / rings, 0.5, 0.8 - 0.3 * c[1] / segs, 1.0]
+                w = c[0] / rings
+                J += [0, 1, 0, 0]
+                W += [1.0 - w, w, 0.0, 0.0]
+        prims.append({"attributes": {"POSITION": g.acc("VEC3", P), "NORMAL": g.acc("VEC3", N), "TEXCOORD_0": g.acc("VEC2", T),
+                                     "COLOR_0": g.acc("VEC4", C), "JOINTS_0": g.acc("VEC4", J, 5121), "WEIGHTS_0": g.acc("VEC4", W)},
+                      "indices": g.acc("SCALAR", idx, 5125), "material": part})
+    # the smooth one: each point once, its normal from the ball's middle
+    P, N, idx, num = [], [], [], {}
+    for key, p in sorted(pt.items()):
+        num[key] = len(P) // 3
+        P += [p[0] + 1.5, p[1], p[2]]
+        out = [p[0], p[1] - 0.5, p[2]]
+        N += [v / (sum(x * x for x in out) ** 0.5 or 1.0) for v in out]
+    for f in faces:
+        idx += [num[c] for c in f]
+    g.j["meshes"] = [{"name": "ball", "primitives": prims},
+                     {"name": "smooth", "primitives": [{"attributes": {"POSITION": g.acc("VEC3", P), "NORMAL": g.acc("VEC3", N)},
+                                                        "indices": g.acc("SCALAR", idx, 5125), "material": 0}]}]
+    g.j["materials"] = [{"name": "warm", "pbrMetallicRoughness": {"baseColorFactor": [0.9, 0.6, 0.4, 1]}},
+                        {"name": "cool", "pbrMetallicRoughness": {"baseColorFactor": [0.4, 0.6, 0.9, 1]}}]
+    g.j["nodes"] = [{"name": "ball", "mesh": 0, "skin": 0, "children": [1]}, {"name": "hip", "children": [2]},
+                    {"name": "head", "translation": [0, 0.5, 0]}, {"name": "smooth", "mesh": 1, "translation": [0, 0, 0.25]}]
+    g.j["scenes"], g.j["scene"] = [{"nodes": [0, 3]}], 0
+    g.j["skins"] = [{"joints": [1, 2]}]
+    anims = []
+    for name, fps, n, extra in (("walk", 24, 25, {}), ("spin", 30, 16, {"loop": True}), ("loose", None, 9, {})):
+        times = [k / fps for k in range(n)] if fps else sorted(rnd.random() * 2 for _ in range(n))
+        tin = g.acc("SCALAR", times)
+        rot = []
+        for k in range(n):
+            a = 0.3 * math.sin(k * 0.7)
+            rot += [math.sin(a / 2), 0.0, 0.0, math.cos(a / 2)]
+        tr = []
+        for k in range(n):
+            tr += [0.01 * k, 0.5 + 0.02 * math.sin(k), -0.003 * k * k]
+        cub = []
+        for k in range(n):
+            cub += [0.1, -0.2, 0.0, 0.0, 0.01 * k, 0.0, -0.1, 0.2, 0.05]
+        samplers = [{"input": tin, "output": g.acc("VEC4", rot)},
+                    {"input": tin, "output": g.acc("VEC3", tr), "interpolation": "STEP" if name == "spin" else "LINEAR"},
+                    {"input": tin, "output": g.acc("VEC3", cub), "interpolation": "CUBICSPLINE"}]
+        chans = [{"sampler": 0, "target": {"node": 1, "path": "rotation"}}, {"sampler": 1, "target": {"node": 2, "path": "translation"}},
+                 {"sampler": 2, "target": {"node": 3, "path": "translation"}}]
+        anims.append({"name": name, "samplers": samplers, "channels": chans, "extras": extra})
+    g.j["animations"] = anims
+    return g.save("faceted")
+
+
+def wide(name, n, shared):
+    """build/tests/NAME.glb: a flat mesh big enough for indices in three planes. shared: a lumpy sheet of n x n
+    points, each face its own normal, so version 2's vertices pass 65536 and version 3's corners do not; not shared:
+    every face's corners its own (their texture coordinates apart), so both pass it."""
+    import random
+    rnd = random.Random(n)
+    g = Maker()
+    P, N, T, idx = [], [], [], []
+    h = [[0.02 * rnd.random() for _ in range(n)] for _ in range(n)]
+    for y in range(n - 1):
+        for x in range(n - 1):
+            for tri in (((x, y), (x + 1, y + 1), (x + 1, y)), ((x, y), (x, y + 1), (x + 1, y + 1))):
+                ps = [[c[0] / 32, h[c[1]][c[0]], c[1] / 32] for c in tri]
+                nn = face_normal(*ps)
+                for k, p in enumerate(ps):
+                    c = len(P) // 3
+                    idx.append(c)
+                    P += p
+                    N += nn
+                    T += [(c % 4000) / 4096, (c // 4000) / 4096] if not shared else [tri[k][0] / n, tri[k][1] / n]
+    g.j["meshes"] = [{"name": "sheet", "primitives": [{"attributes": {"POSITION": g.acc("VEC3", P), "NORMAL": g.acc("VEC3", N),
+                                                                       "TEXCOORD_0": g.acc("VEC2", T)}, "indices": g.acc("SCALAR", idx, 5125)}]}]
+    g.j["nodes"], g.j["scenes"], g.j["scene"] = [{"name": "sheet", "mesh": 0}], [{"nodes": [0]}], 0
+    return g.save(name)
+
+
+def check_v3(name, glb, flags=()):
+    """version 3, as glb writes it, against version 2, as glb -2 writes it: the bytes tests/reference.py's pack3
+    makes of it, from gcc and clang; and back, by the reader built by gcc and by clang, to the version 2 file, byte for
+    byte, or, with the roundings (flags -n 2 -k 10), to the bytes the reference's unpack3 makes. Returns the version 2
+    and version 3 files."""
+    v2p, v3p, ups = f"{OUT}/{name}.v2.flm", f"{OUT}/{name}.v3{''.join(flags)}.flm", {}
+    run(f"{OUT}/glb-gcc", "-q", "-2", glb, v2p, cwd=ROOT)
+    for cc in ("gcc", "clang"):
+        run(f"{OUT}/glb-{cc}", "-q", *flags, glb, v3p + "." + cc, cwd=ROOT)
+    v2 = open(os.path.join(ROOT, v2p), "rb").read()
+    v3 = open(os.path.join(ROOT, v3p + ".gcc"), "rb").read()
+    deg, kb = (2, 10) if flags else (None, None)
+    if v3 != open(os.path.join(ROOT, v3p + ".clang"), "rb").read():
+        fail(f"{name}{' rounded' if flags else ''}: version 3 from clang differs from gcc's")
+    if v3 != reference.pack3(v2, deg, kb):
+        fail(f"{name}{' rounded' if flags else ''}: version 3 is not tests/reference.py's pack3")
+    want = v2 if not flags else reference.unpack3(v3)
+    for cc in ("gcc", "clang"):
+        run(f"{OUT}/unpack-{cc}", v3p + ".gcc", v3p + ".u2", cwd=ROOT)
+        if open(os.path.join(ROOT, v3p + ".u2"), "rb").read() != want:
+            fail(f"{name}{' rounded' if flags else ''}: the reader built by {cc} does not unpack version 3 "
+                 f"to {'version 2' if not flags else 'the reference'}")
+    return v2, v3
+
+
 def check_model(name, winexe, glb=None):
     glb = glb or f"tests/models/{name}.glb"
     flm = f"{OUT}/{name}.flm"
@@ -246,13 +430,20 @@ def check_model(name, winexe, glb=None):
             if (w, h, pal, alpha, px) not in seen:
                 seen.add((w, h, pal, alpha, px))
                 want += 4 * pal + w * h if pal else w * h * (4 if alpha else 3)
-    if section(first, 18) != want:
+    if section(v2_of(first), 18) != want:
         fail(f"{name}: {section(first, 18)} bytes of pixels, not {want}: a texture's are in it twice")
 
-    packed = len(lzma.compress(first, format=lzma.FORMAT_RAW, filters=LZMA))
+    v2, _ = check_v3(name, glb)
+    r2, r3 = check_v3(name, glb, ("-n", "2", "-k", "10"))
+    lz = lambda b: len(lzma.compress(b, format=lzma.FORMAT_RAW, filters=LZMA))
     print(f"  {name}: {len(exact) + len(rest) + len(pose)} lines as the reference's; "
-          f"{os.path.getsize(os.path.join(ROOT, glb))} bytes of .glb, {len(first)} of model, {packed} after LZMA")
+          f"{os.path.getsize(os.path.join(ROOT, glb))} bytes of .glb; after LZMA {lz(v2)} as version 2, {lz(first)} as 3, "
+          f"{lz(r3)} rounded")
     return exact, seen
+
+
+def v2_of(flm):
+    return reference.unpack3(flm) if flm[4] == 3 else flm
 
 
 def section(flm, k):
@@ -276,6 +467,7 @@ def check_shared(walked):
         alone += os.path.getsize(os.path.join(ROOT, f"{OUT}/{name}.flm"))
     every = set().union(*(seen for _, seen in walked.values()))
     data = open(os.path.join(ROOT, lib), "rb").read()
+    data = v2_of(data)
     if section(data, 5) // 24 != len(every):
         fail(f"the shared file holds {section(data, 5) // 24} textures, not the {len(every)} there are")
     print(f"  shared: {len(every)} textures once in {len(data)} bytes, beside {models} of models; {alone} alone")
@@ -336,6 +528,20 @@ def main():
     held = [ln for ln in exact if ln.startswith('animation ') and '"held"' in ln]
     if not held or " channels 1 " not in held[0]:
         fail(f"rested: the clip of held channels is {held}, not one channel kept")
+    # a kit of faceted actors as made: flat meshes, corners once, keys as frames
+    check_model("faceted", winexe, os.path.relpath(faceted(), ROOT))
+    v3 = open(os.path.join(OUT, "faceted.flm"), "rb").read()
+    meshes = reference._sections(v3, 20, 88)[2]
+    fps = [a[13] for a in (reference._sections(v3, 20, 88)[6][16 * i:16 * i + 16] for i in range(3))]
+    if [meshes[56 * i + 54] >> 4 for i in range(len(meshes) // 56)] != [1, 0] or fps != [24, 30, 0]:
+        fail(f"faceted: flat meshes {[meshes[56 * i + 54] >> 4 for i in range(len(meshes) // 56)]}, not the ball alone; "
+             f"frames a second {fps}, not 24, 30 and none")
+    # indices in three planes: in both versions, and in version 2 alone
+    for name, n, shared in (("wide", 129, False), ("wide-2", 120, True)):
+        v2, v3 = check_v3(name, os.path.relpath(wide(name, n, shared), ROOT))
+        if (v2[6], v3[6]) != (1, 0 if shared else 1):
+            fail(f"{name}: indices in three planes {v2[6]} in version 2, {v3[6]} in version 3")
+        print(f"  {name}: {len(v2)} bytes as version 2, {len(v3)} as 3, three planes in {'version 2' if shared else 'both'}")
     check_shared(walked)
     check_maker()
     if fails:
