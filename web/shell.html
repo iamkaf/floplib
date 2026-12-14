@@ -12,8 +12,11 @@
        where even one whole time is too large. A sized game (GAME_MAX_W) is
        drawn at the page's size in CSS pixels, up to its most.
      - The sound plays through Web Audio, an AudioWorklet fed each tick's
-       samples; a page's sound may only start after a tap or a key, so it
-       starts on the first one.
+       samples, which waits for three ticks of them before it plays (a
+       phone's frames come late; a tick more each time it runs dry, fading
+       out and in, up to half of the most it keeps) and drifts faster or
+       slower by up to half a percent to keep that much; a page's sound may
+       only start after a tap or a key, so it starts on the first one.
      - The keyboard by KeyboardEvent.code, as USB HID numbers its keys; what
        was typed by KeyboardEvent.key. The mouse by pointer events, captured
        (Pointer Lock) when the core turns a view by it. Pads by the Gamepad
@@ -143,20 +146,32 @@ const picX = cx => Math.floor((cx - left) / scale), picY = cy => Math.floor((cy 
 /* ---- the sound ---- */
 let audio = null, node = null;
 const worklet = `registerProcessor("flop", class extends AudioWorkletProcessor {
-  constructor(o) { super(); this.q = []; this.at = 0; this.ch = o.processorOptions.ch; this.step = o.processorOptions.rate / sampleRate; this.most = o.processorOptions.most;
-    this.port.onmessage = e => { if (e.data === 0) { this.q = []; this.at = 0; return; } this.q.push(e.data); while (this.q.length > this.most) this.q.shift(), this.at = 0; }; }
+  constructor(o) { super(); const p = o.processorOptions; this.q = []; this.at = 0; this.ch = p.ch; this.step = p.rate / sampleRate;
+    this.most = p.most; this.block = p.block; this.want = 3 * p.block; this.held = 0; this.playing = false; this.g = 0; this.l = 0; this.r = 0;
+    this.port.onmessage = e => { if (e.data === 0) { this.q = []; this.at = 0; this.held = 0; this.playing = false; return; }
+      this.q.push(e.data); this.held += e.data.length / this.ch;
+      while (this.q.length > this.most) this.held -= this.q.shift().length / this.ch - this.at, this.at = 0; }; }
   process(_, out) {
-    const l = out[0][0], r = out[0][1] || l, ch = this.ch;
-    for (let i = 0; i < l.length; i++) {
-      let b = this.q[0];
-      if (!b) { l[i] = r[i] = 0; continue; }
-      const n = b.length / ch, j = Math.floor(this.at), f = this.at - j;
-      const nb = j + 1 < n ? b : this.q[1], kk = j + 1 < n ? j + 1 : 0;   /* the next frame; none queued: hold this one */
-      const l0 = b[j * ch], r0 = ch > 1 ? b[j * ch + 1] : l0;
-      l[i] = nb ? l0 + (nb[kk * ch] - l0) * f : l0;
-      r[i] = nb ? r0 + ((ch > 1 ? nb[kk * ch + 1] : nb[kk * ch]) - r0) * f : r0;
-      this.at += this.step;
-      if (this.at >= n) { this.at -= n; this.q.shift(); }
+    const l = out[0][0], r = out[0][1] || l, ch = this.ch, m = l.length;
+    /* nothing plays until want frames are queued; run dry, it fades out and
+       waits for them again, half a tick more each time */
+    if (!this.playing && this.held >= this.want) this.playing = true;
+    if (this.playing && this.held < m * this.step + 2) { this.playing = false; if (this.want < this.block * this.most / 2) this.want += this.block / 2; }
+    /* the page's clock and the sound's drift apart: a little faster with more queued than wanted, slower with less */
+    const step = this.step * (1 + Math.max(-0.005, Math.min(0.005, (this.held - this.want) / this.want * 0.01)));
+    for (let i = 0; i < m; i++) {
+      const b = this.playing && this.q[0];
+      if (b) {
+        const n = b.length / ch, j = Math.floor(this.at), f = this.at - j;
+        const nb = j + 1 < n ? b : this.q[1], kk = j + 1 < n ? j + 1 : 0;   /* the next frame; none queued: hold this one */
+        const l0 = b[j * ch], r0 = ch > 1 ? b[j * ch + 1] : l0;
+        this.l = nb ? l0 + (nb[kk * ch] - l0) * f : l0;
+        this.r = nb ? r0 + ((ch > 1 ? nb[kk * ch + 1] : nb[kk * ch]) - r0) * f : r0;
+        this.at += step; this.held -= step;
+        if (this.at >= n) { this.at -= n; this.q.shift(); }
+        this.g += (1 - this.g) * 0.01;
+      } else this.g *= 0.99;   /* in and out over a few ms, never a click */
+      l[i] = this.l * this.g; r[i] = this.r * this.g;
     }
     return true;
   }
@@ -172,7 +187,7 @@ async function startSound() {
   try { audio = new AudioContext({ sampleRate: RATE, latencyHint: "interactive" }); }
   catch (e) { audio = new AudioContext({ latencyHint: "interactive" }); }
   if (audio.state !== "running") audio.resume();
-  const opts = { ch: CH, rate: RATE, most: Math.ceil(HZ / 8) };   /* an eighth of a second queued at most */
+  const opts = { ch: CH, rate: RATE, block: SAMPLES, most: Math.ceil(HZ / 4) };   /* a quarter of a second queued at most */
   try {
     await audio.audioWorklet.addModule(URL.createObjectURL(new Blob([worklet], { type: "text/javascript" })));
     node = new AudioWorkletNode(audio, "flop", { numberOfInputs: 0, outputChannelCount: [2], processorOptions: opts });
