@@ -229,8 +229,9 @@ extern int fr_wx0, fr_wy0, fr_wx1, fr_wy1;
 void  fr_window(int x0, int y0, int x1, int y1);
 /* The jobs kept, for the renderer's own reordering (draw.h's
    dr_near_first): fr_kept is how many this frame has kept so far;
-   fr_kept_arg, job i's arg, and its function in *fn; fr_fresh, 1 while
-   nothing but fr_clear's job has been kept since it (every depth 0); and
+   fr_kept_arg, job i's arg, and its function in *fn; fr_cleared, what
+   fr_kept was right after fr_clear's job was kept (every depth 0 then),
+   or ~0u when this frame has none; and
    fr_order puts the jobs from `from` on in the order of key (one each, in
    the order they were kept, 0 .. FR_KEYS - 1), the largest first, those alike in the order
    they were. fr_ord is a pixel's place in that order, for its depth's
@@ -238,7 +239,7 @@ void  fr_window(int x0, int y0, int x1, int y1);
 #define FR_KEYS 4096
 uint32_t fr_kept(void);
 void *fr_kept_arg(uint32_t i, fr_job **fn);
-int   fr_fresh(void);
+uint32_t fr_cleared(void);
 void  fr_order(uint32_t from, const uint16_t *key);
 extern uint16_t fr_ord[FR_MAX_W * FR_MAX_H];
 /* Inside a band job before fr_finish, blend rgb over the pixel at i

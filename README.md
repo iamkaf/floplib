@@ -140,6 +140,14 @@ A Python packer, `pack/pack`, is the reference, for makers written as Python mod
 
 **5. Add a check (optional).** floplib's check runs your game's tests and remembers each result by the files it read, so only what a change touches runs again. A headless harness of the core plays scripted input and hashes every tick, and recorded play sessions can be replayed on new code. `check/README.md` shows how to set it up, and `example/check/` is a working one.
 
+## Drawing less, and counting it
+
+A picture drawn at the window's size spends most of its time in its bands, and most of that reading textures for pixels that something nearer covers later. These change no pixel:
+
+- **Count instructions first, then time.** A build's instructions are the same run after run, even on a busy machine, so they compare two builds exactly, where a clock needs a quiet machine and many runs. `check/harness`'s bench (`-b`) gives each tick's instructions and time, the tick and its bands together, on one thread. For a picture drawn on threads, open `check/harness/kit.h`'s `flop_counter_open` on each thread that calls `flop_band`, read `flop_instructions` before and after each call, and keep each stage's sum and its busiest thread's: the picture waits for the busiest. Instructions miss what costs time without costing instructions, a branch guessed wrong or memory far off, so code with fewer branches gains more on the clock than in instructions. Confirm on the clock what instructions show before you keep it.
+- **Draw the world nearest first.** The depth test throws a hidden pixel away before its texture is read, but only if what hides it was drawn first. A game whose world is one model, drawn first after `fr_clear`, sets `md_near_first` (`render/model.h`). A world of several models (chunks) takes `from = fr_kept()` right after `fr_clear`, draws them all, then calls `dr_near_first(from)` (`render/draw.h`). Draw bodies, decals and particles after the world, in their own order. Ties between faces in one plane still go to the face kept first, so the picture is the same to the pixel.
+- **Leave out what cannot be seen.** `md_far` drops a model too small to matter before any vertex is placed. A world split into chunks, each its own model, skips a chunk whose box is out of view: when `vw_cam` puts all eight of its corners beyond the same side by `dr_out`, `md_draw` is never called for it. A chunk saves the tick's transforms; nearest first saves the bands' pixels. A game whose tick is cheap and whose bands are dear needs only the second.
+
 ## What is in this repository
 
 | Path | What it is |

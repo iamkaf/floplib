@@ -838,7 +838,7 @@ int md_draw(int k, const struct view *v, int32_t x, int32_t y, int32_t z, const 
     o = md + k;
 #if RD_BANDS
     /* drawn first in its frame: kept as ever, then drawn nearest first */
-    uint32_t from = md_near_first && fr_fresh() ? fr_kept() : ~0u;
+    uint32_t from = md_near_first && fr_kept() == fr_cleared() ? fr_kept() : ~0u;
 #endif
     const int32_t (*points)[3] = wp;
     /* A static mesh exported in world coordinates needs no transform. */

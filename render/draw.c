@@ -2217,7 +2217,7 @@ void dr_near_first(uint32_t from)
     static uint16_t key[1 << 16];
     uint32_t n = fr_kept() - from, i;
 
-    if (fr_kept() < from || n < 2 || n > 1u << 16)
+    if (from != fr_cleared() || fr_kept() < from || n < 2 || n > 1u << 16)
         return;
     for (i = 0; i < n; i++) {
         fr_job *fn;

@@ -859,7 +859,7 @@ static struct list {
     uint32_t early[EARLY], nearly;     /* the early jobs (fr_early): where each is kept, in order */
 } lists[2];
 static struct list *kept = lists, *drawn = lists + 1;   /* the list the tick keeps jobs in; the one the bands draw */
-static uint32_t cleared = ~0u;         /* the jobs kept when fr_clear's was (fr_fresh), or none this frame */
+static uint32_t cleared = ~0u;         /* the jobs kept when fr_clear's was (fr_cleared), or none this frame */
 uint16_t fr_ord[FR_MAX_W * FR_MAX_H];
 
 void fr_size(int w, int h)
@@ -993,9 +993,9 @@ void *fr_kept_arg(uint32_t i, fr_job **fn)
     return kept->room + kept->job[i].at + 1;
 }
 
-int fr_fresh(void)
+uint32_t fr_cleared(void)
 {
-    return kept->njob == cleared;
+    return cleared;
 }
 
 /* A counting sort, largest key first, stable: two passes over the keys. */

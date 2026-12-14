@@ -303,8 +303,8 @@ static void near_scene(int w, int h, int order)
     vw_set(&vw, 0, 0, 0, 0x0300, 0x0100);
     fr_clear();
     dr_begin();
-    if (!fr_fresh())
-        fail("nothing but the clear kept, and not fresh", w, h);
+    if (fr_kept() != fr_cleared())
+        fail("nothing but the clear kept, and not where it was cleared", w, h);
     uint32_t from = fr_kept();
     dr_img = &floor_img;
     for (int k = 0; k < 18; k++) {     /* back to front, each smaller; every other in the plane of the last, lower */

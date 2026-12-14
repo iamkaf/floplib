@@ -284,10 +284,12 @@ int  dr_keep(struct dr_kept *k, const struct dv *v, int n, int ramp, int cull, s
    each one's farthest corner):
    for less of the picture drawn over, the same picture. Each keeps its
    place in the order it was kept, and a pixel's depth's tie goes to the
-   one kept first, as drawn in order. For what is drawn first in its frame
-   (frame.h's fr_fresh, which says every depth is 0 but what these draw),
+   one kept first, as drawn in order. Only for what is drawn first in its
+   frame, from frame.h's fr_cleared (every depth 0 but what these draw),
    all images on faces (draw.h's dr_img), none a decal, soft or laid, at
-   most 65536 of them; else left in order. */
+   most 65536 of them; else left in order. A world of many models, its
+   chunks, takes from = fr_kept() right after fr_clear, draws them all,
+   then calls this. */
 void dr_near_first(uint32_t from);
 #endif
 extern int dr_none;                    /* a dev build's (FLOP_DEV): set, nothing rasterized, the geometry worked
