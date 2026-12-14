@@ -9,5 +9,6 @@ waveOutUnprepareHeader
 waveOutClose
 waveOutGetNumDevs
 waveOutMessage
+waveOutGetPosition
 joyGetPosEx
 joyGetDevCapsA

@@ -31,6 +31,9 @@
    its data's and its save's, and its picture's and sound's sizes. */
 #include "../floplib.h"
 #include "../base/keys.h"
+#if FLOP_TIMED
+#include "../base/clock.h"
+#endif
 
 #define API __declspec(dllimport)
 typedef void *HANDLE;
@@ -145,6 +148,10 @@ API UINT     waveOutClose(HANDLE);
 API UINT     waveOutWrite(HANDLE, WAVEHDR *, UINT);
 API UINT     waveOutGetNumDevs(void);
 API UINT     waveOutMessage(HANDLE, UINT, uintptr_t, uintptr_t);
+#if FLOP_TIMED
+typedef struct { UINT type; uint32_t u[2]; } MMTIME;
+API UINT     waveOutGetPosition(HANDLE, MMTIME *, UINT);
+#endif
 
 #include "pad.c"               /* the gamepads, by XInput, winmm and HID */
 
@@ -165,6 +172,32 @@ static uint8_t  keys[32];      /* bit k: the key of usage k is down */
 static uint8_t  tapped[32];    /* the same, pressed since the last tick: a tap
                                   inside one drain still reaches the core */
 static uint32_t button, btapped; /* FLOP_MOUSE_LEFT, _RIGHT and _MIDDLE: down; pressed since the last tick */
+#if FLOP_TIMED
+/* The song clock (../base/clock.h), for a timed game (GAME_TIME): on
+   QueryPerformanceCounter's clock, in ns from qbase. Each press is
+   stamped as its message is handled, which is within a millisecond of
+   it, as the loop waits for the tick in MsgWaitForMultipleObjects: never
+   by the message's own time, GetTickCount's, which moves in 15.6 ms
+   steps. The device's place is waveOutGetPosition's, smooth, but short
+   of the system's mixer and the device (FLOP_KNOWN_QUEUE). */
+static struct flop_clock ck;
+static int64_t qbase;
+static double qns;               /* ns a count */
+static uint64_t made, sent;      /* the core's frames made (the next tick's first); frames queued to the device, silence too */
+static uint32_t heardpos;        /* waveOutGetPosition's last, to unwrap it */
+static uint64_t played;          /* frames the device has played, unwrapped */
+static int core_sound;           /* the tick's buffer holds the core's sound */
+static const struct flop_time *ft;   /* the next tick's, from prepare */
+static int64_t clock_ns(void)
+{
+    int64_t q;
+    QueryPerformanceCounter(&q);
+    return (int64_t)((double)(q - qbase) * qns);
+}
+#define STAMP(kind, code, down) (ck.rate ? fc_stamp(&ck, kind, (int)(code), down, clock_ns()) : (void)0)
+#else
+#define STAMP(kind, code, down) ((void)0)
+#endif
 static int      captured;
 static HANDLE   win, dc;      /* the window and its device context */
 static int      scale = 1;     /* the whole scale, 1 to 8, at or above the picture's in the window */
@@ -203,7 +236,9 @@ __asm__(".text\n.globl __chkstk\n__chkstk:\n"
         "push %rcx\npush %rax\ncmp $0x1000, %rax\nlea 24(%rsp), %rcx\njb 1f\n"
         "2:\nsub $0x1000, %rcx\ntest %rcx, (%rcx)\nsub $0x1000, %rax\ncmp $0x1000, %rax\nja 2b\n"
         "1:\nsub %rax, %rcx\ntest %rcx, (%rcx)\npop %rax\npop %rcx\nret\n");
-int _fltused;
+#endif
+#if !defined FLOP_IMAGE || FLOP_TIMED
+int _fltused;                  /* and the song clock's (../base/clock.h) */
 #endif
 
 #ifdef FLOP_DEV
@@ -942,10 +977,14 @@ static LRESULT proc(HANDLE h, UINT m, WPARAM w, LPARAM l)
     }
     case 0x0100: case 0x0101: case 0x0104: case 0x0105: {   /* WM_(SYS)KEYDOWN/UP */
         uint32_t sc = (uint32_t)(l >> 16) & 0xff, k = flop_hid[l >> 24 & 1 ? flop_ext(sc) : sc < 0x59 ? sc : 0];
-        if (k && m & 1)
+        int was = k && keys[k >> 3] >> (k & 7) & 1;
+        if (k && m & 1) {
+            if (was) STAMP(FLOP_STAMP_KEY, k, 0);
             keys[k >> 3] &= (uint8_t)~(1u << (k & 7));
-        else if (k)
+        } else if (k) {
+            if (!was) STAMP(FLOP_STAMP_KEY, k, 1);    /* not autorepeat's */
             keys[k >> 3] |= (uint8_t)(1u << (k & 7)), tapped[k >> 3] |= (uint8_t)(1u << (k & 7));
+        }
         if (m & 4 && w != 0x73)                     /* Alt alone opens no menu; Alt+F4 still closes */
             return 0;
         break;
@@ -961,15 +1000,19 @@ static LRESULT proc(HANDLE h, UINT m, WPARAM w, LPARAM l)
     }
     case 0x0201: case 0x0204: case 0x0207: {        /* WM_LBUTTONDOWN, R, M */
         uint32_t b = m == 0x0201 ? FLOP_MOUSE_LEFT : m == 0x0204 ? FLOP_MOUSE_RIGHT : FLOP_MOUSE_MIDDLE;
-        if (captured || want & FLOP_WANT_POINTER)
+        if (captured || want & FLOP_WANT_POINTER) {
             button |= b, btapped |= b;
-        else if (m == 0x0201)
+            STAMP(FLOP_STAMP_MOUSE, b, 1);
+        } else if (m == 0x0201)
             arm = 1;
         return 0;
     }
-    case 0x0202: case 0x0205: case 0x0208:          /* WM_LBUTTONUP, R, M */
-        button &= ~(m == 0x0202 ? FLOP_MOUSE_LEFT : m == 0x0205 ? FLOP_MOUSE_RIGHT : FLOP_MOUSE_MIDDLE);
+    case 0x0202: case 0x0205: case 0x0208: {        /* WM_LBUTTONUP, R, M */
+        uint32_t b = m == 0x0202 ? FLOP_MOUSE_LEFT : m == 0x0205 ? FLOP_MOUSE_RIGHT : FLOP_MOUSE_MIDDLE;
+        if (button & b) STAMP(FLOP_STAMP_MOUSE, b, 0);
+        button &= ~b;
         return 0;
+    }
     case 0x020A:                                    /* WM_MOUSEWHEEL: 120 a notch, away from the player above 0 */
         wheel += (short)(w >> 16);
         return 0;
@@ -1176,9 +1219,32 @@ static int16_t *prepare(void)
                 sound[(NBUF - 2) * TICK + i] = 0;   /* the last two buffers */
             refused = waveOutWrite(wo, &hdr[NBUF - 2], sizeof *h)
                    || waveOutWrite(wo, &hdr[NBUF - 1], sizeof *h);
+#if FLOP_TIMED
+            sent += 2 * FLOP_SAMPLES;
+#endif
         }
         if (h)
             out = h->data;
+#if FLOP_TIMED
+        /* Where the device is, and the tick steered by the queue's fill
+           before this tick's buffer, as Linux's is: a device whose
+           crystal is off QueryPerformanceCounter's would else run the
+           queue dry (a gap) or full (a tick dropped), a few times an
+           hour. Not on a tick that refilled it. */
+        MMTIME mt = { 2, { 0, 0 } };                /* TIME_SAMPLES */
+        int64_t a = clock_ns();
+        if (!waveOutGetPosition(wo, &mt, sizeof mt) && mt.type == 2) {
+            int64_t b = clock_ns();
+            played += (uint32_t)(mt.u[0] - heardpos), heardpos = mt.u[0];
+            if (played > 0) fc_see(&ck, a + (b - a) / 2, (double)played, FLOP_KNOWN_QUEUE);
+            int64_t e = (int64_t)(sent - played) - 3 * FLOP_SAMPLES / 2;   /* frames over the fill aimed at */
+            e = e > 2048 ? 2048 : e < -2048 ? -2048 : e;
+            static double steer;
+            if (idle != NBUF) steer += (double)e * 64e-9 * (double)freq;   /* 64 ns a tick for each frame over, Linux's 16 a byte */
+            int64_t k = (int64_t)steer;
+            t0 += k, steer -= (double)k;
+        }
+#endif
     }
 
     for (i = 0; i < 32; i++)
@@ -1221,8 +1287,30 @@ static int16_t *prepare(void)
     in.wheel = (int8_t)(wheel / 120 < -127 ? -127 : wheel / 120 > 127 ? 127 : wheel / 120);   /* whole notches */
     wheel -= in.wheel * 120;
     pad_poll(&in);
+#if FLOP_TIMED
+    static uint16_t padwas[FLOP_PADS];              /* a pad's presses as they are read: XInput's have no time */
+    for (i = 0; i < FLOP_PADS; i++) {
+        uint32_t b = in.pads >> i & 1 ? in.pad[i].buttons : 0;
+        for (uint32_t c = padwas[i] ^ b, bit; c; c &= c - 1)
+            bit = c & -c, STAMP(FLOP_STAMP_PAD + i, bit, !!(b & bit));
+        padwas[i] = (uint16_t)b;
+    }
+    ft = fc_tick(&ck, clock_ns(), (int64_t)made);
+    core_sound = 0;
+#endif
     th = h, trefused = refused, tinside = inside;
     return out;
+}
+
+/* The tick prepared for: a timed core's flop_time, then flop_tick. */
+static int tick_core(int16_t *out)
+{
+#if FLOP_TIMED
+    flop_time(ft);
+    made += FLOP_SAMPLES;
+    core_sound = 1;
+#endif
+    return flop_tick(&in, pixels, out);
 }
 
 /* After a tick: the save, the sound queued, and what the core asks for. */
@@ -1236,7 +1324,18 @@ static void ticked(void)
     if (refused || (h && waveOutWrite(wo, h, sizeof *h))) {
         retired = wo;
         __atomic_store_n(&device, 0, __ATOMIC_RELEASE);
+#if FLOP_TIMED
+        sent = played = heardpos = 0;               /* a new device: its frames from 0, and no line yet */
+        ck.have = 0, ck.nseg = 0;
+#endif
     }
+#if FLOP_TIMED
+    else if (h) {                                   /* where the core's frames are on the device */
+        if (core_sound) fc_made(&ck, (double)sent, (double)(made - FLOP_SAMPLES) - (double)sent);
+        sent += FLOP_SAMPLES;
+    }
+    core_sound = 0;
+#endif
     /* What the core asks for: the screen, the grab. */
     uint32_t was = want;
     want = flop_want();
@@ -1377,6 +1476,10 @@ void start(void)
 #endif
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&t0);
+#if FLOP_TIMED
+    qbase = t0, qns = 1e9 / (double)freq;
+    fc_init(&ck, FLOP_RATE);                        /* and stamps from here on */
+#endif
     shown = opened & 0xff01;                        /* the settings', if not as it opened */
 #if FLOP_SIZED && !defined FLOP_DEV
     for (int ahead = 0, done = 0;;) {
@@ -1384,7 +1487,7 @@ void start(void)
             if (waiting()) continue;
             int16_t *out = prepare();
             layout();                               /* the window's size, for this tick's picture */
-            done = flop_tick(&in, pixels, out);
+            done = tick_core(out);
         }
         ahead = 0;
         stages(FLOP_STAGES - 1);                    /* the picture the tick kept, but its last stage, on every thread */
@@ -1404,7 +1507,7 @@ void start(void)
             fit(&fw, &fh);
             if ((!win || (front && !mini)) && fw == pw && fh == ph) {
                 int16_t *out = prepare();
-                done = flop_tick(&in, pixels, out), ahead = 1;
+                done = tick_core(out), ahead = 1;
             }
         }
         last_end();
@@ -1417,6 +1520,9 @@ void start(void)
         if (waiting()) continue;
         int16_t *out = prepare();
 #ifdef FLOP_DEV
+#if FLOP_TIMED
+        flop_dev_time(ft);                          /* what the tick's flop_time will be, for the session */
+#endif
 #if FLOP_SIZED
         int hold = flop_dev_before_sized(&in, pixels, (uint32_t)pw, (uint32_t)ph, ns, fps);   /* before the clock starts */
         if (!hold) layout();                        /* held, the bands draw the last tick's picture again */
@@ -1424,7 +1530,7 @@ void start(void)
         int hold = flop_dev_before(&in, pixels, ns, fps);   /* before the clock starts */
 #endif
         QueryPerformanceCounter(&d0);
-        int done = hold ? 0 : flop_tick(&in, pixels, out);
+        int done = hold ? 0 : tick_core(out);
         if (hold) __builtin_memset(out, 0, TICK * sizeof *out);   /* held by the tools: silence */
 #if FLOP_SIZED
         stages(FLOP_STAGES);                        /* the picture the tick kept, on every thread */
@@ -1436,7 +1542,7 @@ void start(void)
         if (done)
             quit(0);
 #else
-        if (flop_tick(&in, pixels, out))
+        if (tick_core(out))
             quit(0);
 #endif
         ticked();

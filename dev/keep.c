@@ -8,6 +8,8 @@
    none:
 
        flop_keep_begin(dir)   a new session in dir (made as needed)
+       flop_keep_time(t)      a timed game's (GAME_TIME), before its
+                              tick's flop_keep_tick: what flop_time was given
        flop_keep_tick(in, picture, sound, state)
                               each tick: the input it was given, and the
                               hashes after it (fnv.h's; 0 for one not known)
@@ -22,6 +24,11 @@
        <tick> <the input, struct flop_input as 456 hex digits, byte by byte>
        ...                    (a line only where the input differs from the
                                tick before's: it holds until the next line)
+       t <tick> <struct flop_time's first 8 + 8 n bytes, as hex>
+                              (a timed game's: a line where the tick has
+                               stamps or a heard or known not the last
+                               line's; a tick without one was given the last
+                               line's heard and known, and no stamps)
        end <ticks>            (once the session has ended whole)
 
    dir/hashes.bin: each tick's picture, sound and state, 12 bytes,
@@ -38,10 +45,13 @@
 #define KEEP_EVERY 60          /* ticks between writes */
 
 static char where[512];
-static unsigned char text[KEEP_EVERY * (2 * sizeof(struct flop_input) + 16) + 64];
+static unsigned char text[KEEP_EVERY * (2 * sizeof(struct flop_input) + 2 * sizeof(struct flop_time) + 32) + 64];
 static unsigned char hashes[KEEP_EVERY * 12];
 static uint32_t ntext, nhashes, ticks, keeping;
 static struct flop_input last;
+static struct flop_time time;  /* the tick's, from flop_keep_time */
+static int32_t heard;           /* the last t line's */
+static uint8_t known, timed;
 
 static uint32_t len(const char *s)
 {
@@ -102,7 +112,14 @@ void flop_keep_begin(const char *dir)
         ((unsigned char *)&last)[i] = 0xff;      /* so tick 0 always has its line */
     /* Kept only where it can be written: else flop_keep_dir says none. */
     keeping = !flop_dev_write(path("session.txt"), "", 0, 0) && !flop_dev_write(path("hashes.bin"), "", 0, 0);
+    heard = known = timed = 0;
     put("flop-session 1\ngame " GAME_ID "\n");
+}
+
+void flop_keep_time(const struct flop_time *t)
+{
+    time = *t;
+    timed = 1;
 }
 
 void flop_keep_tick(const struct flop_input *in, uint32_t picture, uint32_t sound, uint32_t state)
@@ -115,6 +132,20 @@ void flop_keep_tick(const struct flop_input *in, uint32_t picture, uint32_t soun
         return;
     for (i = 0; i < sizeof *in; i++)
         same &= a[i] == b[i];
+    if (timed && (time.n || time.lost || time.heard != heard || time.known != known || !ticks)) {
+        const unsigned char *t = (const unsigned char *)&time;
+        uint32_t n = 8 + 8 * (time.n < FLOP_STAMPS ? time.n : FLOP_STAMPS);
+        put("t ");
+        put_number(ticks);
+        put(" ");
+        for (i = 0; i < n; i++) {
+            text[ntext++] = (unsigned char)hex[t[i] >> 4];
+            text[ntext++] = (unsigned char)hex[t[i] & 15];
+        }
+        put("\n");
+        heard = time.heard, known = time.known;
+    }
+    timed = 0;
     if (!same) {
         put_number(ticks);
         put(" ");

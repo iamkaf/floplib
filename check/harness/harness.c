@@ -15,7 +15,8 @@
    -n ticks    how many ticks to run (60; with -p, the session's own)
    -s script   the input, a change a line (below); none: no input
    -p session  the input of a kept session (dev/keep.c's
-               session.txt), each tick as it was played
+               session.txt), each tick as it was played, and a timed
+               game's flop_time with it (GAME_TIME)
    -f list     ticks whose picture to write, as <dir>/frame-NNNNN.png
    -o dir      where they go (.)
    -w file     the whole run's sound as a 16-bit WAV
@@ -49,7 +50,12 @@
    each an 8-digit hex FNV-1a (kit.h): the picture over its pixels, 4
    little-endian bytes each; the sound over its samples, 2 each; the state
    flop_hash gives. Each is the same on every machine and from every
-   compiler the core is held to. "# quit <tick>" when the core asked to. */
+   compiler the core is held to. "# quit <tick>" when the core asked to.
+
+   A timed game (GAME_TIME) is given flop_time before each tick: a
+   session's, as it was kept; else, as a shell with no sound gives it,
+   heard 0 and each change of the input since the last tick stamped at 0
+   (a key, a mouse button, a pad's button), as a script has no times. */
 
 #define _DEFAULT_SOURCE
 #include <errno.h>
@@ -67,6 +73,9 @@ static uint32_t pixels[FLOP_W * FLOP_H];
 static int16_t audio[FLOP_SAMPLES * FLOP_CHANNELS];
 
 struct line { uint32_t tick; struct flop_input in; int typed_once; };
+struct tline { uint32_t tick; struct flop_time t; };   /* a session's flop_time, its "t" lines */
+static struct tline *tlines;
+static size_t ntlines;
 
 static void die(const char *what, const char *arg)
 {
@@ -207,13 +216,34 @@ static struct line *read_session(const char *path, size_t *count, uint32_t *tick
         die("not a session of floplib's", path);
     while (fgets(buf, sizeof buf, f)) {
         unsigned long tick;
-        char hex[2 * sizeof(struct flop_input) + 3];
+        char hex[1000];          /* the longer of an input's hex and a time's */
+        _Static_assert(2 * sizeof(struct flop_input) < 990 && 2 * sizeof(struct flop_time) < 990, "a line's hex fits");
         struct line l;
         if (sscanf(buf, "end %lu", &tick) == 1) {
             *ticks = (uint32_t)tick;
             continue;
         }
-        if (sscanf(buf, "%lu %458s", &tick, hex) != 2 || strlen(hex) != 2 * sizeof(struct flop_input))
+        if (sscanf(buf, "t %lu %990s", &tick, hex) == 2) {   /* a timed game's flop_time */
+            struct tline tl;
+            size_t nb = strlen(hex) / 2;
+            memset(&tl, 0, sizeof tl);
+            tl.tick = (uint32_t)tick;
+            if (strlen(hex) % 2 || nb < 8 || nb > sizeof tl.t)
+                die("a damaged time in the session", path);
+            for (size_t i = 0; i < nb; i++) {
+                unsigned b;
+                if (sscanf(hex + 2 * i, "%2x", &b) != 1)
+                    die("a damaged time in the session", path);
+                ((unsigned char *)&tl.t)[i] = (unsigned char)b;
+            }
+            if (nb != 8 + 8 * (size_t)(tl.t.n < FLOP_STAMPS ? tl.t.n : FLOP_STAMPS))
+                die("a damaged time in the session", path);
+            if (!(ntlines & (ntlines + 1)) && !(tlines = realloc(tlines, (2 * ntlines + 1) * sizeof *tlines)))
+                die("out of memory", 0);
+            tlines[ntlines++] = tl;
+            continue;
+        }
+        if (sscanf(buf, "%lu %990s", &tick, hex) != 2 || strlen(hex) != 2 * sizeof(struct flop_input))
             continue;          /* a header line: game, from, made */
         memset(&l, 0, sizeof l);
         l.tick = (uint32_t)tick;
@@ -249,6 +279,47 @@ static struct flop_input input_at(const struct line *lines, size_t nlines, size_
     }
     return in;
 }
+
+#if FLOP_TIMED
+/* Tick t's flop_time: the session's, kept; else each change from last
+   (the tick before's input) to in, stamped at 0. *at walks along the
+   session's lines. */
+static void stamp(struct flop_time *tm, unsigned kind, unsigned code, unsigned down)
+{
+    if (tm->n < FLOP_STAMPS)
+        tm->s[tm->n++] = (struct flop_stamp){ (uint8_t)kind, (uint8_t)down, (uint16_t)code, 0 };
+    else if (tm->lost < 255)
+        tm->lost++;
+}
+
+static struct flop_time time_at(size_t *at, uint32_t t, const struct flop_input *last, const struct flop_input *in)
+{
+    struct flop_time tm;
+    memset(&tm, 0, sizeof tm);
+    if (ntlines) {
+        while (*at + 1 < ntlines && tlines[*at + 1].tick <= t)
+            (*at)++;
+        if (tlines[*at].tick == t)
+            return tlines[*at].t;
+        if (tlines[*at].tick < t)
+            tm.heard = tlines[*at].t.heard, tm.known = tlines[*at].t.known;
+        return tm;
+    }
+    for (unsigned k = 0; k < 256; k++)
+        if ((last->keys[k >> 3] ^ in->keys[k >> 3]) >> (k & 7) & 1)
+            stamp(&tm, FLOP_STAMP_KEY, k, in->keys[k >> 3] >> (k & 7) & 1);
+    for (unsigned b = 1; b <= FLOP_MOUSE_MIDDLE; b <<= 1)
+        if ((last->mouse ^ in->mouse) & b)
+            stamp(&tm, FLOP_STAMP_MOUSE, b, !!(in->mouse & b));
+    for (unsigned p = 0; p < FLOP_PADS; p++) {
+        unsigned was = last->pads >> p & 1 ? last->pad[p].buttons : 0, now = in->pads >> p & 1 ? in->pad[p].buttons : 0;
+        for (unsigned b = 1; b < 0x10000; b <<= 1)
+            if ((was ^ now) & b)
+                stamp(&tm, FLOP_STAMP_PAD + p, b, !!(now & b));
+    }
+    return tm;
+}
+#endif
 
 /* ---- what a dev build's shell gives the game's dev tools (floplib.h's
    end), so a session keeper linked in keeps here as it keeps there */
@@ -329,6 +400,7 @@ void flop_keep_begin(const char *dir) __attribute__((weak));
 void flop_keep_tick(const struct flop_input *in, uint32_t picture, uint32_t sound, uint32_t state)
     __attribute__((weak));
 void flop_keep_end(void) __attribute__((weak));
+void flop_keep_time(const struct flop_time *t) __attribute__((weak));
 
 /* ---- a run */
 
@@ -338,8 +410,13 @@ static uint32_t picture_hash(void) { return flop_fnv_picture(pixels); }
    GAME_H, its bands one after another on this thread, so its pictures hash
    as any game's do: the bands of one tick draw the same pixels in any order,
    on any thread. */
-static int tick(const struct flop_input *in)
+static int tick(const struct flop_input *in, const struct flop_time *tm)
 {
+#if FLOP_TIMED
+    flop_time(tm);
+#else
+    (void)tm;
+#endif
 #if FLOP_SIZED
     flop_size(FLOP_W, FLOP_H);
     int quit = flop_tick(in, pixels, audio);
@@ -390,12 +467,21 @@ static void bench(const struct line *lines, size_t nlines, long ticks, long reps
     for (long t = 0; t < ticks; t++)
         ins[t] = ns[t] = ~(uint64_t)0;
     for (long r = 0; r < reps; r++) {
-        size_t at = 0;
+        size_t at = 0, tat = 0;
+        struct flop_input last;
+        struct flop_time tm;
+        memset(&last, 0, sizeof last);
+        memset(&tm, 0, sizeof tm);
+        (void)tat;
         flop_init();
         for (long t = 0; t < ticks; t++) {
             struct flop_input in = input_at(lines, nlines, &at, (uint32_t)t);
+#if FLOP_TIMED
+            tm = time_at(&tat, (uint32_t)t, &last, &in);
+#endif
+            last = in;
             uint64_t i0 = flop_instructions(fd), n0 = flop_nanos();
-            tick(&in);
+            tick(&in, &tm);
             uint64_t n1 = flop_nanos(), i1 = flop_instructions(fd);
             if (i1 - i0 < ins[t]) ins[t] = i1 - i0;
             if (n1 - n0 < ns[t]) ns[t] = n1 - n0;
@@ -414,7 +500,9 @@ int main(int argc, char **argv)
     long ticks = -1, reps = 0;
     int quiet = 0, opt;
     struct line *lines = 0;
-    size_t nlines = 0, at = 0;
+    size_t nlines = 0, at = 0, tat = 0;
+    struct flop_input last;
+    struct flop_time tm;
     uint32_t kept_ticks = 0;
     FILE *w = 0;
 
@@ -458,10 +546,19 @@ int main(int argc, char **argv)
     flop_init();
     if (keep)
         flop_keep_begin(keep);
+    memset(&last, 0, sizeof last);
+    memset(&tm, 0, sizeof tm);
+    (void)tat;
     for (long t = 0; t < ticks; t++) {
         struct flop_input in = input_at(lines, nlines, &at, (uint32_t)t);
-        int quit = tick(&in);
+#if FLOP_TIMED
+        tm = time_at(&tat, (uint32_t)t, &last, &in);
+#endif
+        last = in;
+        int quit = tick(&in, &tm);
         uint32_t ph = picture_hash(), sh = sound_hash(), st = flop_hash();
+        if (keep && flop_keep_time && FLOP_TIMED)
+            flop_keep_time(&tm);
         if (keep)
             flop_keep_tick(&in, ph, sh, st);
         if (!quiet)

@@ -148,3 +148,6 @@ void flop_feel(uint32_t pad, struct flop_feel *f) { F(11, void, (uint32_t, struc
 void flop_size(uint32_t w, uint32_t h) { F(12, void, (uint32_t, uint32_t))(w, h); }
 void flop_band(uint32_t *pixels, uint32_t band, uint32_t stage) { F(13, void, (uint32_t *, uint32_t, uint32_t))(pixels, band, stage); }
 #endif
+#if FLOP_TIMED
+void flop_time(const struct flop_time *t) { F(12 + 2 * FLOP_SIZED, void, (const struct flop_time *))(t); }
+#endif

@@ -56,6 +56,9 @@
    its data's and its save's, and its picture's and sound's sizes. */
 #include "../floplib.h"
 #include "../base/keys.h"
+#if FLOP_TIMED
+#include "../base/clock.h"
+#endif
 
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -105,6 +108,10 @@ static i64 io(i64 n, i64 fd, const void *p, i64 len, i64 flags)
    bytes; measured. */
 #define NOINLINE __attribute__((noinline))
 
+#if FLOP_TIMED
+static void pad_stamp(int pad, unsigned bit, int down, i64 t);   /* the song clock's, below */
+static u64 now(void);
+#endif
 #include "pad.c"                  /* the gamepads, by evdev */
 
 static int savefailed;
@@ -266,6 +273,22 @@ NOINLINE static u64 now(void)
 }
 
 static u32 be(u32 x) { return __builtin_bswap32(x); }
+
+/* ---- the song clock (../base/clock.h), for a timed game (GAME_TIME) ---- */
+
+#if FLOP_TIMED
+static struct flop_clock ck;
+static u64 made;                  /* the core's frames made: the next tick's first */
+static int core_sound;            /* au.s holds a tick the core made, not yet sent */
+static const struct flop_time *ft;   /* the next tick's, from gather */
+static void pad_stamp(int pad, unsigned bit, int down, i64 t)
+{
+    fc_stamp(&ck, FLOP_STAMP_PAD + pad, (int)bit, down, t);
+}
+#define STAMP(kind, code, down, t) fc_stamp(&ck, kind, code, down, t)
+#else
+#define STAMP(kind, code, down, t) ((void)0)
+#endif
 
 /* A big-endian word at any address: protocol bytes are not aligned. */
 static u32 ld(const u8 *p)
@@ -863,6 +886,22 @@ static void seen_at(const u8 *e)
     seen_xy(*(short *)(e + 24), *(short *)(e + 26));
 }
 
+/* When an input event happened, by its own time: the X server's
+   milliseconds, which on Linux are CLOCK_MONOTONIC's (Xorg, Xwayland and
+   Xvfb alike), so the shell's clock to within one; taken as the middle of
+   the two before them, as the server reads the coarse clock, which is up
+   to a millisecond behind (measured: Xvfb's put a press 0.9 ms early by
+   the half). A server whose clock is not (another machine's) gives the
+   time it is read. */
+#if FLOP_TIMED
+static i64 xtime(const u8 *e)
+{
+    u64 t = now();
+    int d = (int)((u32)(t / 1000000) - *(const u32 *)(e + 4));
+    return d >= 0 && d < 2000 ? (i64)(t - (u64)d * 1000000 - t % 1000000) + 1000000 : (i64)t;
+}
+#endif
+
 static void events(void)
 {
     i64 r = io(SYS_recvfrom, xfd, rb + xhave, sizeof rb - xhave, DONTWAIT);
@@ -884,21 +923,25 @@ static void events(void)
             if (e[1]) grabbed = 1, ungrab();
             break;
         case 3:                   /* KeyRelease: never autorepeat's, with XKB's flag */
-            if (k) held[k >> 3] &= ~bit;
+            if (k) held[k >> 3] &= ~bit, STAMP(FLOP_STAMP_KEY, (int)k, 0, xtime(e));
             break;
         case 2:                   /* KeyPress, autorepeat's too */
             type(e[1], *(u16 *)(e + 28));
+            if (k && !(held[k >> 3] & bit)) STAMP(FLOP_STAMP_KEY, (int)k, 1, xtime(e));
             if (k) held[k >> 3] |= bit, tapped[k >> 3] |= bit;
             break;
         case 4:
             seen_at(e);
             wheel += (e[1] == 4) - (e[1] == 5);
-            if (grabbed || want & FLOP_WANT_POINTER)
+            if (grabbed || want & FLOP_WANT_POINTER) {
                 buttons |= m, btapped |= m;
+                if (m) STAMP(FLOP_STAMP_MOUSE, (int)m, 1, xtime(e));
+            }
             else if (e[1] == 1)
                 arm = 1;
             break;
         case 5:
+            if (buttons & m) STAMP(FLOP_STAMP_MOUSE, (int)m, 0, xtime(e));
             buttons &= ~m;
             break;
         case 6:
@@ -969,6 +1012,11 @@ static void events(void)
 static int pfd = -1;
 static u32 chan = ~0u;
 static int fill;                  /* bytes in the server's buffer, last we heard */
+#if FLOP_TIMED
+static u64 sent;                  /* frames written to the stream, its silence too */
+static u64 queried[4];            /* when each latency query still unanswered went, in order */
+static int nqueried;
+#endif
 static u8 pb[4096];
 static u8 flush[44];              /* FLUSH_PLAYBACK_STREAM: the latency query, edited */
 static int phave;
@@ -1044,6 +1092,10 @@ static void disconnect_sound(void)
     pfd = -1;
     chan = ~0u;
     phave = fill = 0;
+#if FLOP_TIMED
+    sent = 0, nqueried = 0;       /* a new stream: its frames from 0, and no line yet */
+    ck.have = 0, ck.nseg = 0, ck.raw = ck.step = 0;
+#endif
 }
 
 /* Read what the sound server sent; parse whole packets. */
@@ -1070,8 +1122,18 @@ static void pump(void)
             if (cmd == 0) {                    /* ERROR */
                 disconnect_sound();
                 return;
-            } else if (cmd == 2 && n >= 65 && tag == 4)  /* the latency: write - read index */
+            } else if (cmd == 2 && n >= 65 && tag == 4) {   /* the latency: write - read index */
                 fill = ld(m + 52) - ld(m + 61);
+#if FLOP_TIMED
+                /* and what is heard: the read index less the sink's
+                   latency, as the query found them, about when it went */
+                u64 sink = (u64)ld(m + 11) << 32 | ld(m + 15), rd = (u64)ld(m + 57) << 32 | ld(m + 61);
+                u64 at = nqueried ? queried[0] : now();
+                if (nqueried) for (int i = 1; i < nqueried--; i++) queried[i - 1] = queried[i];
+                double heard = fc_step(&ck, (double)(rd / (2 * FLOP_CHANNELS))) - (double)sink * FLOP_RATE / 1e6;
+                if (m[28] == '1' && heard > 0) fc_see(&ck, (i64)at, heard, FLOP_KNOWN_DEVICE);   /* playing */
+#endif
+            }
             else if (cmd == 2 && n >= 15 && tag == 2)  /* the stream: its channel */
                 chan = ld(m + 11);
         }
@@ -1083,10 +1145,27 @@ static void pump(void)
 
 /* Send to the sound server without ever waiting: a packet that does not fit
    is dropped whole, and any other failure closes the stream for a fresh start. */
-static void psend(const void *p, int n)
+static int psend(const void *p, int n)
 {
     i64 r = io(SYS_sendto, pfd, p, n, NOSIGNAL | DONTWAIT);
     if (r != n && r != -11) disconnect_sound();
+    return r == n;
+}
+
+/* A tick's sound to the stream (au.s, the core's or silence), with the
+   latency query or not. A timed game's clock is told where the core's
+   frames land, and when each query went. */
+static void psound(int query)
+{
+#if FLOP_TIMED
+    if (core_sound) fc_made(&ck, (double)sent, (double)(made - FLOP_SAMPLES) - (double)sent);
+    core_sound = 0;
+    if (!psend(&au, 20 + sizeof au.s + (query ? sizeof au.q : 0))) return;
+    sent += FLOP_SAMPLES;
+    if (query && nqueried < 4) queried[nqueried++] = now();
+#else
+    psend(&au, 20 + sizeof au.s + (query ? sizeof au.q : 0));
+#endif
 }
 
 static void sound(void)
@@ -1113,8 +1192,8 @@ static void stream_ready(void)
     flush[29] = 5;                /* tag 5 */
     /* PipeWire starts at once, whatever prebuf says: lead with two ticks of
        silence, so the first quantum finds the target fill. */
-    psend(&au, 20 + sizeof au.s);
-    psend(&au, 20 + sizeof au.s);
+    psound(0);
+    psound(0);
 }
 
 #include "hap.c"                  /* a DualSense's haptics over USB, by the sound server */
@@ -1461,6 +1540,21 @@ static void gather(void)
     in.wheel = (int8_t)(wheel < -127 ? -127 : wheel > 127 ? 127 : wheel);
     wheel -= in.wheel;
     pad_poll(&in);
+#if FLOP_TIMED
+    ft = fc_tick(&ck, (i64)now(), (i64)made);   /* the tick gathered for is ticked next */
+    core_sound = 0;
+#endif
+}
+
+/* The tick gathered for: a timed core's flop_time, then flop_tick. */
+static int tick(void)
+{
+#if FLOP_TIMED
+    flop_time(ft);
+    made += FLOP_SAMPLES;
+    core_sound = 1;
+#endif
+    return flop_tick(&in, fr.px, au.s);
 }
 
 /* Ready for a tick: 1, the devices gathered. Not in front: no grab and
@@ -1476,7 +1570,7 @@ static int ready(void)
         }
         if (!waited) __builtin_memset(au.s, 0, sizeof au.s);
         waited = 1;
-        if (chan != ~0u) psend(&au, 20 + sizeof au.s);
+        if (chan != ~0u) psound(0);
         i64 ts[2] = { 0, 1000000000 / FLOP_HZ };
         sc(SYS_clock_nanosleep, 1, 0, (i64)ts);
         return 0;
@@ -1547,6 +1641,9 @@ static void run(void)
     char num[8], *n = num;
     static u8 xa[8192];
     int i;
+#if FLOP_TIMED
+    fc_init(&ck, FLOP_RATE);
+#endif
 
     {   /* asked to end from outside (ask_end); SA_RESTORER | SA_RESTART: a slow call goes on after it */
         static const i64 end[4] = { (i64)ask_end, 0x14000000, (i64)flop_restore, 0 };
@@ -1812,12 +1909,12 @@ static void run(void)
         if (!ahead) {             /* not ticked already, under the last picture's last stage */
             if (!ready()) continue;
             layout();             /* the window's size, for this tick's picture */
-            done = flop_tick(&in, fr.px, au.s);
+            done = tick();
         }
         ahead = 0;
         ticked();
         stages(fr.px, ph, FLOP_STAGES - 1);   /* the picture the tick kept, but its last stage, on every thread */
-        if (chan != ~0u) psend(&au, 20 + sizeof au.s + sizeof au.q);   /* the tick's sound, before the next tick's */
+        if (chan != ~0u) psound(1);   /* the tick's sound, before the next tick's */
         /* Behind the clock: the next tick begins on this thread while the
            others draw the last stage (floplib.h), and the picture shows
            when both are done. Never at a new size, which the last stage
@@ -1826,7 +1923,7 @@ static void run(void)
         fit(&fw, &fh);
         if (!done && workers && fw == pw && fh == ph && (i64)(now() + last_took - next - 1000000000 / FLOP_HZ) >= 0) {
             last_begin(fr.px);
-            if (ready_now()) done = flop_tick(&in, fr.px, au.s), ahead = 1;
+            if (ready_now()) done = tick(), ahead = 1;
             last_end();
         } else
             stages_last(fr.px);
@@ -1836,6 +1933,9 @@ static void run(void)
 #else
         if (!ready()) continue;
 #ifdef FLOP_DEV
+#if FLOP_TIMED
+        flop_dev_time(ft);        /* what the tick's flop_time will be, for the session */
+#endif
 #if FLOP_SIZED
         int hold = flop_dev_before_sized(&in, fr.px, pw, ph, ns, fps);   /* before the clock starts */
         if (!hold) layout();      /* held, the bands draw the last tick's picture again, at its size */
@@ -1843,10 +1943,10 @@ static void run(void)
         int hold = flop_dev_before(&in, fr.px, ns, fps);   /* before the clock starts */
 #endif
         u64 t0 = now();
-        int done = hold ? 0 : flop_tick(&in, fr.px, au.s);
+        int done = hold ? 0 : tick();
         if (hold) __builtin_memset(au.s, 0, sizeof au.s);  /* held by the tools: silence */
 #else
-        int done = flop_tick(&in, fr.px, au.s);
+        int done = tick();
 #endif
 #if FLOP_SIZED
         stages(fr.px, ph, FLOP_STAGES);   /* the picture the tick kept, drawn on every thread */
@@ -1864,7 +1964,7 @@ static void run(void)
 #endif
 #endif
         show();
-        if (chan != ~0u) psend(&au, 20 + sizeof au.s + sizeof au.q);
+        if (chan != ~0u) psound(1);
         if (done) quit(0);
         pace();
 #endif

@@ -206,6 +206,10 @@ static void padfind(void)
         *e = 0;
         __builtin_memcpy(s, "/device/device/driver", 22);
         d->fd = (int)sc(2 /* open */, (i64)path, 2 | 0x800 | 0x80000 /* O_RDWR | O_NONBLOCK | O_CLOEXEC */, 0);
+#if FLOP_TIMED
+        { static const int mono = 1;   /* EVIOCSCLOCKID: events stamped by CLOCK_MONOTONIC, the shell's clock */
+          if (d->fd >= 0) sc(16, d->fd, (i64)((1ul << 30) | (4ul << 16) | ('E' << 8) | 0xa0), (i64)&mono); }
+#endif
         if (d->fd == -13)                     /* EACCES, not to write: no rumble, but read it still */
             d->fd = (int)sc(2, (i64)path, 0x800 | 0x80000, 0);
         if (d->fd < 0) continue;
@@ -315,12 +319,23 @@ static void pad_poll(struct flop_input *in)
             }
             ds5_pad(&d->dsp, &in->pad[k]);
             in->pads |= (u8)(1u << k);
+#if FLOP_TIMED                                /* its presses as they are read: its report's own time is unused */
+            static u16 was[FLOP_PADS];
+            for (u32 c = was[k] ^ in->pad[k].buttons, bit; c; c &= c - 1)
+                bit = c & -c, pad_stamp(k, bit, !!(in->pad[k].buttons & bit), (i64)now());
+            was[k] = in->pad[k].buttons;
+#endif
             continue;
         }
         while ((r = sc(0 /* read */, d->fd, (i64)ev, sizeof ev)) > 0)
             for (unsigned i = 0; i < r / sizeof ev[0]; i++) {
                 int b, c = ev[i].code, v = ev[i].value;
                 if (ev[i].type == 1 && (b = padkey(c)) >= 0) {
+#if FLOP_TIMED                                /* each press by its own time (EVIOCSCLOCKID's) */
+                    unsigned bb = d->xpad && (b == 3 || b == 4) ? 7 - b : b;   /* BTN_NORTH and BTN_WEST back, as padmake */
+                    if (bb < 19 && padbit[bb] && v != 2)
+                        pad_stamp(k, padbit[bb], v != 0, ev[i].t[0] * 1000000000l + ev[i].t[1] * 1000l);
+#endif
                     if (v) d->held |= 1u << b, d->tapped |= 1u << b;
                     else d->held &= ~(1u << b);
                 } else if (ev[i].type == 3 && c < 0x16)

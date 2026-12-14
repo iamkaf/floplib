@@ -1,0 +1,70 @@
+#!/bin/sh
+# tests/clock: base/clock.h, the shells' song clock (floplib.h's flop_time),
+# against made-up sound devices (tests/clock.c), built by gcc and by clang:
+# both must pass and print the same. Then a timed core (tests/timed/core.c,
+# the example's, with GAME_TIME) in the harness: a script's run kept as a session
+# (dev/keep.c) with its flop_time, played again alike; its times changed,
+# played otherwise, and kept and played again as changed. And the timed
+# shells built: Linux's and Windows's with the core loaded from the data
+# file (base/image.c's table) and with it linked in, and Linux's dev build.
+# Run from floplib's root.
+set -eu
+cd "$(dirname "$0")/.."
+o=build/clock
+rm -rf "$o"
+mkdir -p "$o"
+for cc in gcc clang; do
+    $cc -std=c11 -O2 -Wall -Wextra -Werror -o "$o/clock-$cc" tests/clock.c -lm
+    "$o/clock-$cc" > "$o/$cc.txt" || { cat "$o/$cc.txt"; exit 1; }
+done
+if ! cmp -s "$o/gcc.txt" "$o/clang.txt"; then
+    diff "$o/gcc.txt" "$o/clang.txt" | head -5
+    echo "FAIL clock: gcc's and clang's builds differ"
+    exit 1
+fi
+cat "$o/gcc.txt"
+
+# The sessions: kept, played again, changed.
+m=$o/manifest.h                # the example's, timed
+{ cat example/manifest.h; echo '#define GAME_TIME 1'; } > "$m"
+srcs="tests/timed/core.c base/rt.c base/data.c heddle/unpack.c heddle/unsplit.c sound/sfx.c sound/place.c base/fix.c"
+# shellcheck disable=SC2086
+check/harness/build --keep "$m" "$o/harness" $srcs
+h="$o/harness -d build/example/EXAMPLE.DAT"
+$h -s example/check/script -n 240 -k "$o/s1" > "$o/1.txt"
+[ "$(grep -c '^t ' "$o/s1/session.txt")" -gt 5 ] || { echo "FAIL clock: a timed session keeps no times"; exit 1; }
+$h -p "$o/s1/session.txt" -k "$o/s2" > "$o/2.txt"
+cmp -s "$o/1.txt" "$o/2.txt" || { echo "FAIL clock: a timed session plays again otherwise"; exit 1; }
+cmp -s "$o/s1/session.txt" "$o/s2/session.txt" || { echo "FAIL clock: a timed session, played again, is kept otherwise"; exit 1; }
+# every time heard 2400 frames back (50 ms), each stamp 100 more
+mkdir -p "$o/s3"
+awk '$1 == "t" { x = "a0f6ffff" substr($3, 9, 8); for (i = 17; i < length($3); i += 16) x = x substr($3, i, 8) "3cf6ffff"; $3 = x } { print }' \
+    "$o/s1/session.txt" > "$o/s3/session.txt"
+$h -p "$o/s3/session.txt" -k "$o/s4" > "$o/3.txt"
+cmp -s "$o/1.txt" "$o/3.txt" && { echo "FAIL clock: the times a session keeps change nothing"; exit 1; }
+cmp -s "$o/s3/session.txt" "$o/s4/session.txt" || { echo "FAIL clock: a session's times, played again, are kept otherwise"; exit 1; }
+$h -p "$o/s4/session.txt" > "$o/4.txt"
+cmp -s "$o/3.txt" "$o/4.txt" || { echo "FAIL clock: a session's times play again otherwise"; exit 1; }
+echo "ok clock: a timed session keeps its times, and plays again as it was played"
+
+# The timed shells build.
+mkdir -p "$o/core-linux" "$o/core-windows"
+F="-std=c11 -Os -ffreestanding -nostdlib -fno-stack-protector -fno-asynchronous-unwind-tables
+   -ffunction-sections -fdata-sections -Wall -Wextra -Werror -include $m"
+lobjs= wobjs=
+for f in $srcs; do
+    b=${f##*/}
+    case $f in heddle/*) continue ;; esac
+    # shellcheck disable=SC2086
+    gcc $F -fno-pic -c "$f" -o "$o/core-linux/${b%.c}.o"
+    # shellcheck disable=SC2086
+    clang --target=x86_64-pc-windows-msvc $F -c "$f" -o "$o/core-windows/${b%.c}.o"
+    lobjs="$lobjs $o/core-linux/${b%.c}.o" wobjs="$wobjs $o/core-windows/${b%.c}.o"
+done
+r=$(pwd)
+linux/build --core "$lobjs" "$m" "$o/core" > /dev/null
+windows/build --core "$wobjs" "$m" "$o/core" > /dev/null
+linux/build --image "$m" "$o/image" > /dev/null
+windows/build --image "$m" "$o/image" > /dev/null
+linux/build --core "$lobjs" --dev "$m" "$o/dev" > /dev/null
+echo "ok clock: the timed shells build: Linux's and Windows's, the core linked or loaded, and Linux's dev build"

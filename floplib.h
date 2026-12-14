@@ -25,6 +25,9 @@
                          these, drawn a band at a time on the shell's
                          threads (flop_size and flop_band, below); GAME_W
                          and GAME_H are then its least and first size
+     GAME_TIME           1: the core keeps time to its sound, and defines
+                         flop_time (below), which the shells then call;
+                         unset or 0, no shell carries the clock
 
    and, as strings, the names the shells use: GAME_NAME (the window's
    title, the messages, the folder a save falls back to on Windows),
@@ -106,6 +109,11 @@
 #define FLOP_SIZED 0
 #define FLOP_MAX_W FLOP_W
 #define FLOP_MAX_H FLOP_H
+#endif
+#ifdef GAME_TIME
+#define FLOP_TIMED GAME_TIME
+#else
+#define FLOP_TIMED 0
 #endif
 #define FLOP_BAND   16         /* rows in a band of a sized picture (flop_band) */
 #define FLOP_STAGES 3          /* and its stages */
@@ -451,6 +459,66 @@ _Static_assert(sizeof(struct flop_touch) == 4 + 12 * FLOP_TOUCHES, "struct flop_
 
 void        flop_touch(const struct flop_touch *t);
 
+/* ---- time: what the player heard, for a game that keeps time to its sound ---- */
+
+/* A game with GAME_TIME 1 defines flop_time, and the Linux and Windows
+   shells and the harness call it before each tick with the time of this tick and of every press and release since the last,
+   each as a frame of the core's own sound: the frame the player was
+   hearing then. Frames count from this tick's first (0, the first frame
+   of the audio this tick will make), so they are negative: what is heard
+   is behind what is made, by what the shell, the system and the device
+   still hold.
+   - heard: the frame coming out as the tick begins: minus the output
+     latency, as far as the shell can tell (known says how far).
+   - each stamp: a key (code its HID usage), a mouse button (FLOP_MOUSE_*),
+     a finger (its flop_touch id) or a pad's button (kind FLOP_STAMP_PAD +
+     the pad, code its FLOP_PAD_* bit), down or up, at the frame heard
+     when it happened, in the order they happened; it happened before the
+     tick, so at <= heard. More than FLOP_STAMPS in a tick: the rest are
+     counted in lost, and only flop_input has them.
+   A core judges a hit by the frame of its song at stamp's at, not by the
+   tick it came on: to a frame, where the tick is a 60th of a second. It is
+   input like any other, integers kept with a session (dev/keep.c) and
+   replayed: the same stamps give the same judgment on every machine. A
+   harness playing a script, which has no times, stamps each change of
+   the input at 0, heard 0, as a shell with no sound would. The player's own
+   offset (speakers, a television, a wireless headset: what no shell can
+   see) is the core's, measured on its calibration screen and kept in its
+   save. A shell with no sound gives heard as its tick clock says (known
+   FLOP_KNOWN_TICK), and a device whose presses carry no time of their
+   own (a pad read at the tick) is stamped when it is read. */
+#define FLOP_STAMPS 32
+
+#define FLOP_STAMP_KEY   1
+#define FLOP_STAMP_MOUSE 2
+#define FLOP_STAMP_TOUCH 3
+#define FLOP_STAMP_PAD   4     /* + the pad's slot, 0 to FLOP_PADS - 1 */
+
+#define FLOP_KNOWN_TICK   0    /* no sound: heard is the tick's own clock */
+#define FLOP_KNOWN_QUEUE  1    /* the shell's queue and the system's */
+#define FLOP_KNOWN_DEVICE 2    /* and the device's, as the system reports it */
+
+struct flop_stamp {
+    uint8_t  kind;             /* FLOP_STAMP_* */
+    uint8_t  down;             /* 1 pressed, 0 released */
+    uint16_t code;
+    int32_t  at;               /* the frame heard when it happened, from this tick's first */
+};
+
+struct flop_time {
+    int32_t  heard;            /* the frame heard as the tick begins, from this tick's first */
+    uint8_t  n;                /* stamps in s */
+    uint8_t  lost;             /* stamps past FLOP_STAMPS, not in s */
+    uint8_t  known;            /* FLOP_KNOWN_* */
+    uint8_t  spare;            /* 0 */
+    struct flop_stamp s[FLOP_STAMPS];
+};
+
+_Static_assert(sizeof(struct flop_stamp) == 8 && sizeof(struct flop_time) == 8 + 8 * FLOP_STAMPS,
+               "struct flop_time, laid out alike everywhere");
+
+void        flop_time(const struct flop_time *t);
+
 /* ---- a core loaded from the data file (base/image.c) ---- */
 
 /* A shell built with FLOP_IMAGE holds no core: the data file holds it once
@@ -459,7 +527,8 @@ void        flop_touch(const struct flop_touch *t);
    through the table at the image's first byte, in the order declared
    above (flop_load first), the System V convention on both systems (so
    Windows runs the very instructions gcc made for Linux), and then a
-   sized game's flop_size and flop_band. A game may put more entries after
+   sized game's flop_size and flop_band, then a timed game's flop_time
+   (GAME_TIME). A game may put more entries after
    these, for its own harnesses. The shell gives image.c memory and
    the end: */
 void *flop_core_alloc(uint32_t size);              /* size bytes of zeros, read and write, page-aligned; 0 if none */
@@ -468,7 +537,7 @@ __attribute__((noreturn)) void flop_nocore(void);  /* no core to run: say so, an
 /* For a harness: the image from a data file of its own, before flop_load:
    its table, or 0; *n, its entries. */
 void *const *flop_core_image(const void *file, uint32_t size, uint32_t *n);
-#define FLOP_CORE_ENTRIES (12 + 2 * FLOP_SIZED)
+#define FLOP_CORE_ENTRIES (12 + 2 * FLOP_SIZED + FLOP_TIMED)
 
 /* ---- the dev build (FLOP_DEV) ---- */
 
@@ -483,6 +552,8 @@ void *const *flop_core_image(const void *file, uint32_t size, uint32_t *n);
      tick left it, which the tools may put back as the game alone drew it,
      how long the last flop_tick took and how many pictures the last whole
      second showed. 1 holds the game: no flop_tick this time, and silence;
+     a timed game's shell (GAME_TIME) calls flop_dev_time just before it,
+     with what flop_time will be given if the tick runs;
    - flop_dev_after, after each tick, or each time the game is held, before
      the picture is shown: the tools may draw over it (and put it back in
      flop_dev_before);
@@ -492,6 +563,9 @@ void        flop_dev_begin(void);
 int         flop_dev_ahead(void);
 int         flop_dev_before(struct flop_input *in, uint32_t *pixels, uint32_t ns, uint32_t fps);
 void        flop_dev_after(uint32_t *pixels);
+#if FLOP_TIMED
+void        flop_dev_time(const struct flop_time *t);
+#endif
 #if FLOP_SIZED                                     /* a sized game's shell's, at its picture's size (dev/dev.c) */
 int         flop_dev_before_sized(struct flop_input *in, uint32_t *pixels, uint32_t w, uint32_t h, uint32_t ns, uint32_t fps);
 void        flop_dev_after_sized(uint32_t *pixels, uint32_t w, uint32_t h);

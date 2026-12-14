@@ -18,6 +18,11 @@
    picture alone. While a mark takes its words the game is held, and those
    frames are no ticks of the session.
 
+   A timed game's shell (GAME_TIME) calls flop_dev_time before each
+   flop_dev_before, with what the tick's flop_time will be: kept with the
+   tick, if it runs (keep.c), so a replay judges each press as it was
+   judged.
+
    A sized game (floplib.h's GAME_MAX_W) draws at the window's size: its
    shell calls flop_dev_before_sized and flop_dev_after_sized, which give
    the tools the picture shrunk to FLOP_W by FLOP_H (each pixel the
@@ -36,6 +41,7 @@
 
 void flop_keep_begin(const char *dir);
 void flop_keep_tick(const struct flop_input *in, uint32_t picture, uint32_t sound, uint32_t state);
+void flop_keep_time(const struct flop_time *t);
 void flop_keep_end(void);
 int  flop_mark_before(struct flop_input *in, const uint32_t *pixels);
 void flop_mark_after(uint32_t *pixels);
@@ -44,6 +50,14 @@ static struct flop_input before_in;
 static int pending;                       /* before_in's tick has run and is not kept yet */
 static uint32_t clean[FLOP_W * FLOP_H];   /* the picture as the game drew it, under what mark.c drew */
 static int drawn;
+#if FLOP_TIMED
+static struct flop_time next_time, before_time;   /* the tick to come's; before_in's tick's */
+
+void flop_dev_time(const struct flop_time *t)
+{
+    next_time = *t;
+}
+#endif
 
 static char *put(char *p, char *end, const char *s)
 {
@@ -98,12 +112,18 @@ int flop_dev_before(struct flop_input *in, uint32_t *pixels, uint32_t ns, uint32
         drawn = 0;
     }
     if (pending) {
+#if FLOP_TIMED
+        flop_keep_time(&before_time);
+#endif
         flop_keep_tick(&before_in, FLOP_SIZED ? 0 : flop_fnv_picture(pixels), 0, flop_hash());
         pending = 0;
     }
     if (flop_mark_before(in, pixels))
         return 1;                         /* held: no tick */
     before_in = *in;
+#if FLOP_TIMED
+    before_time = next_time;
+#endif
     pending = 1;
     return 0;
 }
@@ -117,8 +137,12 @@ void flop_dev_after(uint32_t *pixels)
 
 void flop_dev_end(void)
 {
-    if (pending && drawn)                 /* the last tick, whose picture was shown */
+    if (pending && drawn) {               /* the last tick, whose picture was shown */
+#if FLOP_TIMED
+        flop_keep_time(&before_time);
+#endif
         flop_keep_tick(&before_in, FLOP_SIZED ? 0 : flop_fnv_picture(clean), 0, flop_hash());
+    }
     flop_keep_end();
 }
 
