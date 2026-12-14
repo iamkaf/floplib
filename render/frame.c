@@ -89,6 +89,7 @@ int fr_iy0 = FR_H, fr_iy1;
 #endif
 static uint32_t img_dark = 96;
 static uint16_t img_k[256];            /* each level's share of the texel, of 256 */
+static int lit_same;                   /* a texel at full light, unfogged, is itself (fr_blend's pixel blended before) */
 
 #if RD_TINT
 static uint16_t tint_k[256][16];       /* by green level and signed difference in steps of eight */
@@ -108,6 +109,7 @@ void fr_img_dark(int dark)
             tint_k[i][j] = img_k[l < 0 ? 0 : l > 255 ? 255 : l];
         }
 #endif
+    lit_same = img_k[255] == 256;      /* always, as the sum gives it; and tint_k[255][0] is it */
 }
 
 /* Colours of its own (fr_own_ramp): each ramp's, its haze as the flat
@@ -838,6 +840,7 @@ void fr_finish(uint32_t *pixels)
 _Static_assert(FR_BAND == FLOP_BAND, "the renderer's bands are floplib's");
 
 int fr_w = GAME_W, fr_h = GAME_H;
+static uint64_t row_k = ((1ull << 40) + GAME_W - 1) / GAME_W;   /* a pixel's row, (i * row_k) >> 40, for i / fr_w */
 int fr_wx0, fr_wy0, fr_wx1 = GAME_W, fr_wy1 = GAME_H;
 uint32_t fr_dropped;
 uint8_t fr_irow[FR_MAX_H];             /* a row holds an image's pixel this frame (draw.c sets it) */
@@ -867,7 +870,7 @@ void fr_size(int w, int h)
     w = w < 16 ? 16 : w > FR_MAX_W ? FR_MAX_W : w;
     h = h < 16 ? 16 : h > FR_MAX_H ? FR_MAX_H : h;
     if (w != fr_w || h != fr_h)        /* written only when it changes: the last stage may be reading them */
-        fr_w = w, fr_h = h;
+        fr_w = w, fr_h = h, row_k = ((1ull << 40) + (uint64_t)w - 1) / (uint64_t)w;
     /* 90 degrees across at 16 by 9 (320 at 640 x 360), and never less
        either way: wider shows more across, taller more down */
     vw_f = w / 2 < h * 8 / 9 ? w / 2 : h * 8 / 9;
@@ -1065,13 +1068,18 @@ static inline uint32_t image_rgb(uint32_t v, uint32_t c)
    so use 1, behind any drawable surface. */
 void fr_blend(int i, uint32_t rgb, unsigned alpha)
 {
-    uint32_t v = fr_g[i];
-    uint32_t c = fr_iz[i] && fr_iz[i] == fr_z[i] ? image_rgb(v, fr_ic[i]) : word_rgb(v);
+    uint32_t v = fr_g[i], c = fr_ic[i];
+    int32_t z = fr_z[i], iz = fr_iz[i];
+
+    /* A pixel blended before (smoke over smoke) is its colour at full
+       light, unfogged: image_rgb gives it back as it is. */
+    if (!(v == FR_WORD(0, 255, 0, 0) && iz && iz == z && lit_same && !(c >> 24)))
+        c = iz && iz == z ? image_rgb(v, c) : word_rgb(v);
     fr_ic[i] = mixc(c, rgb, alpha);
-    if (!fr_z[i])
-        fr_z[i] = 1;
-    fr_iz[i] = fr_z[i];
-    fr_irow[i / fr_w] = 1;
+    if (!z)
+        fr_z[i] = z = 1;
+    fr_iz[i] = z;
+    fr_irow[(uint64_t)(uint32_t)i * row_k >> 40] = 1;   /* i / fr_w, without dividing */
     fr_g[i] = FR_WORD(0, 255, 0, 0);
 }
 
