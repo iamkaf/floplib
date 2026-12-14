@@ -20,11 +20,11 @@
 #define FRAMES (1L << 24)
 
 static const char *const classes[] = { "near", "far", "ui", "bed", "wind", "music", "voice", "gun", "foley", "score" };
-static const char *const keys[] = { "vol", "pri", "near", "vary", "room", "loop", "kbps" };
+static const char *const keys[] = { "vol", "pri", "near", "vary", "room", "loop", "kbps", "piece" };
 static const char *const picks[] = { "kbps", "mulaw", "adpcm" };
-static const long least[] = { 0, 0, 0, 0, 0, 0, 6 }, most[] = { 65535, 255, 65535, 100, 255, 1, 255 },
-                  fallback[] = { 4096, 128, 0, 0, 0, 0, 32 };
-#define KEYS 7
+static const long least[] = { 0, 0, 0, 0, 0, 0, 6, 0 }, most[] = { 65535, 255, 65535, 100, 255, 1, 255, 65535 },
+                  fallback[] = { 4096, 128, 0, 0, 0, 0, 32, 0 };
+#define KEYS 8
 #define LAYERS 16                      /* a piece's layers, at most */
 static const int steps[89] = {
     7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97,
@@ -38,7 +38,7 @@ static const int moves[8] = { -1, -1, -1, -1, 2, 4, 6, 8 };
 typedef struct {
     char *name;
     uint32_t rate, frames, loop;       /* loop: the frame it loops from */
-    int codec, cls, layers;            /* codec 0 mu-law, 1 IMA ADPCM, 2 Opus; layers: of a piece, that follow it */
+    int codec, cls, layers;            /* codec 0 mu-law, 1 IMA ADPCM, 2 Opus, 3 Tine; layers: of a piece, that follow it */
     long o[KEYS];
     mk_buf data;
 } sound;
@@ -284,6 +284,50 @@ static int sheet(const char *path, row *rows)
     return n;
 }
 
+/* sounds.py's tine(): the Tine bank at path, as a u32 of its length and
+   its bytes, in *out; its piece's length from the first plane's values:
+   version 1, templates, pieces, patches, edges, then each piece's length */
+static uint32_t tine(const char *path, long piece, const char *text, int l, mk_buf *out)
+{
+    FILE *f = fopen(path, "rb");
+    mk_buf t = { 0 };
+    char chunk[65536];
+    size_t got, w, count, have;
+    long long v[5], frames;
+    if (!f)
+        mk_die("cannot read %s", path);
+    while ((got = fread(chunk, 1, sizeof chunk, f)) > 0)
+        mk_put(&t, chunk, got);
+    fclose(f);
+    if (t.n < 10 || memcmp(t.b, "TINE\x1a", 5) || (t.b[5] != 1 && t.b[5] != 2 && t.b[5] != 4 && t.b[5] != 8))
+        mk_die("%s is not a Tine bank", path);
+    w = t.b[5], count = le(t.b + 6, 4), have = (t.n - 10) / w;
+    for (size_t i = 0; i < 5 && i < count && i < have; i++) {
+        uint64_t x = 0;
+        for (size_t b = 0; b < w; b++)
+            x |= (uint64_t)t.b[10 + w * i + b] << 8 * b;
+        v[i] = w < 8 && x >> (8 * w - 1) & 1 ? (long long)(x | ~0ull << 8 * w) : (long long)x;
+    }
+    if (count < 5 || have < 5 || v[0] != 1)
+        mk_die("%s is not a Tine bank of version 1", path);
+    if (piece >= v[2] || 5 + (size_t)piece >= count || 10 + w * (6 + (size_t)piece) > t.n)
+        mk_die("%s:%d: %s has no piece %ld", text, l + 1, path, piece);
+    {
+        uint64_t x = 0;
+        for (size_t b = 0; b < w; b++)
+            x |= (uint64_t)t.b[10 + w * (5 + (size_t)piece) + b] << 8 * b;
+        frames = w < 8 && x >> (8 * w - 1) & 1 ? (long long)(x | ~0ull << 8 * w) : (long long)x;
+    }
+    if (frames < 1 || frames > FRAMES)
+        mk_die("%s: piece %ld is %lld frames, not 1 to %ld", path, piece, frames, FRAMES);
+    if (t.n > 0xffffffffu - 4)
+        mk_die("%s: too long", path);
+    mk_le(out, t.n, 4);
+    mk_put(out, t.b, t.n);
+    free(t.b);
+    return (uint32_t)frames;
+}
+
 /* a layer's name: its file's, without folders or .wav */
 static char *stem(const char *file)
 {
@@ -317,9 +361,9 @@ static void read_text(const char *path)
             continue;
         if (n == 64)
             mk_die("%s:%d: too many words", path, l + 1);
-        if (n < 3 || (strcmp(w[2], "mulaw") && strcmp(w[2], "adpcm") && strcmp(w[2], "opus")))
-            mk_die("%s:%d: NAME FILE mulaw|adpcm|opus key=value ...", path, l + 1);
-        codec = !strcmp(w[2], "adpcm") ? 1 : !strcmp(w[2], "opus") ? 2 : 0;
+        if (n < 3 || (strcmp(w[2], "mulaw") && strcmp(w[2], "adpcm") && strcmp(w[2], "opus") && strcmp(w[2], "tine")))
+            mk_die("%s:%d: NAME FILE mulaw|adpcm|opus|tine key=value ...", path, l + 1);
+        codec = !strcmp(w[2], "adpcm") ? 1 : !strcmp(w[2], "opus") ? 2 : !strcmp(w[2], "tine") ? 3 : 0;
         for (int k = 0; k < KEYS; k++)
             o[k] = fallback[k];
         for (int i = 3; i < n; i++) {
@@ -336,7 +380,7 @@ static void read_text(const char *path)
                         k = j;
             }
             if (k < 0 || seen[k]++)
-                mk_die("%s:%d: %s is not one of class= vol= pri= near= vary= room= loop= kbps= pick=, each once", path, l + 1, w[i]);
+                mk_die("%s:%d: %s is not one of class= vol= pri= near= vary= room= loop= kbps= pick= piece=, each once", path, l + 1, w[i]);
             if (k == KEYS + 1) {
                 for (int p = 0; p < 3; p++)
                     if (!strcmp(v, picks[p]))
@@ -361,10 +405,21 @@ static void read_text(const char *path)
         }
         if (kbps && codec != 2)
             mk_die("%s:%d: kbps= is Opus's", path, l + 1);
+        if (pick >= 0 && codec != 2)
+            mk_die("%s:%d: pick= is Opus's", path, l + 1);
+        if (seen[7] && codec != 3)
+            mk_die("%s:%d: piece= is Tine's", path, l + 1);
+        if (codec == 3) {
+            sound *s = add(path, l, w[0]);
+            memcpy(s->o, o, sizeof o);
+            s->cls = cls, s->codec = 3, s->layers = 0, s->rate = 48000, s->loop = 0;
+            s->frames = tine(beside(path, w[1]), o[7], path, l, &s->data);
+            continue;
+        }
         size_t len = strlen(w[1]);
         int is_sheet = len > 4 && !strcmp(w[1] + len - 4, ".txt");
-        if (pick >= 0 && (codec != 2 || is_sheet || (pick && kbps)))
-            mk_die("%s:%d: pick= is Opus's, not a sheet's, and pick=mulaw or adpcm takes no kbps=", path, l + 1);
+        if (pick >= 0 && (is_sheet || (pick && kbps)))
+            mk_die("%s:%d: pick= is not a sheet's, and pick=mulaw or adpcm takes no kbps=", path, l + 1);
         row rows[LAYERS + 1];
         int layers = 1;
         if (is_sheet) {
@@ -449,10 +504,22 @@ int main(int argc, char **argv)
     for (int i = 0; i < nsounds; i++)
         mk_str(&names, sounds[i].name);
     size_t at = 2 + 28 * (size_t)nsounds + names.n;
+    static size_t off[SOUNDS + 1];
+    static int kept[SOUNDS + 1];
     mk_le(&out, (unsigned)nsounds, 2);
     for (int i = 0; i < nsounds; i++) {
         sound *s = &sounds[i];
-        mk_le(&out, at, 4);
+        int j = 0;
+        if (s->codec == 3)             /* a bank's pieces share its one copy */
+            for (; j < i; j++)
+                if (sounds[j].codec == 3 && kept[j] && sounds[j].data.n == s->data.n
+                    && !memcmp(sounds[j].data.b, s->data.b, s->data.n))
+                    break;
+        if (s->codec == 3 && j < i)
+            off[i] = off[j];
+        else
+            off[i] = at, kept[i] = 1, at += s->data.n;
+        mk_le(&out, off[i], 4);
         mk_le(&out, s->frames, 4);
         mk_le(&out, s->rate, 4);
         mk_le(&out, (uint64_t)s->o[0], 2);    /* vol */
@@ -463,13 +530,13 @@ int main(int argc, char **argv)
         mk_le(&out, (uint64_t)s->o[1], 1);    /* pri */
         mk_le(&out, (uint64_t)s->o[3], 1);    /* vary */
         mk_le(&out, (uint64_t)s->o[4], 1);    /* room */
-        mk_le(&out, 0, 2);
+        mk_le(&out, s->codec == 3 ? (uint64_t)s->o[7] : 0, 2);   /* Tine's piece */
         mk_le(&out, s->loop, 4);
-        at += s->data.n;
     }
     mk_put(&out, names.b, names.n);
     for (int i = 0; i < nsounds; i++)
-        mk_put(&out, sounds[i].data.b, sounds[i].data.n);
+        if (kept[i])
+            mk_put(&out, sounds[i].data.b, sounds[i].data.n);
     mk_section("SNDS", &out);
     return 0;
 }

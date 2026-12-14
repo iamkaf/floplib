@@ -2,7 +2,8 @@
 for sound/music.c, from WAVs a text names (--sounds,
 content/sounds/sounds.txt by default). Each is kept mono: in 8-bit mu-law
 (G.711) or 4-bit IMA ADPCM at the rate it was made at, or in Opus at 48 kHz;
-sound/sfx.c's header comment says the section's bytes.
+or a piece of a Tine bank, kept as it is; sound/sfx.c's header comment
+says the section's bytes.
 
 The text, '#' to the end of a line a comment, a sound a line:
 
@@ -12,7 +13,9 @@ The text, '#' to the end of a line a comment, a sound a line:
                    averaged), at the rate it should be kept at: 22,050 Hz
                    keeps a gun's top and a casing's shimmer, at full scale;
                    a path from the text's folder. Or, for Opus, a loop
-                   sheet (a .txt, below): a piece of music, its layers
+                   sheet (a .txt, below): a piece of music, its layers.
+                   Or, for Tine, a bank (FORMAT.md in iamkaf/tine): music
+                   as a score, which sound/tine.c renders as the game runs
         CODEC      opus (pack/opus.h: resampled to 48 kHz and coded by
                    CELT at kbps=), a quarter of mu-law's bytes or less,
                    whose short blocks keep a sharp attack, for most
@@ -20,7 +23,9 @@ The text, '#' to the end of a line a comment, a sound a line:
                    step, kept cleaner than Opus under 96 kbps, where it
                    costs no more on the disk once the section is packed;
                    adpcm (half that) where its noise stays 30 dB under the
-                   sound, though IMA ADPCM's step lags a sudden edge
+                   sound, though IMA ADPCM's step lags a sudden edge;
+                   tine, a piece of a bank (piece=), kept as it is: every
+                   line naming the bank shares one copy of it
         class=C    the sound standard's class (tools/loud/standard.txt):
                    near, far, ui, bed, wind, music, voice, gun, foley, score
                    (default near)
@@ -42,6 +47,8 @@ The text, '#' to the end of a line a comment, a sound a line:
                    refused where no Opus to 128 kbps is as accurate (keep
                    that sound in its codec). Not for a sheet. Each sound
                    is coded some dozens of times, so it packs slower
+        piece=N    Tine's: the bank's piece, from 0 (default 0); its
+                   length is the bank's, and it loops if loop=1 says so
 
 A loop sheet, as a music desk hands a piece over: key=value lines, a
 heading, and a row a layer, every number a frame at 48 kHz:
@@ -75,6 +82,7 @@ CLASSES = ["near", "far", "ui", "bed", "wind", "music", "voice", "gun", "foley",
 MOST = {"vol": 65535, "pri": 255, "near": 65535, "vary": 100, "room": 255, "loop": 1}
 DEFAULT = {"vol": 4096, "pri": 128, "near": 0, "vary": 0, "room": 0, "loop": 0}
 SOUNDS, FRAMES, LAYERS, KBPS = 1024, 1 << 24, 16, 32
+CODECS = ("mulaw", "adpcm", "opus", "tine")
 TOOL = "build/tools/opusenc"
 PACK = os.path.dirname(os.path.abspath(__file__))
 STEPS = [7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88,
@@ -274,6 +282,32 @@ def sheet(path):
     return rows
 
 
+def tine(path, piece, where):
+    """A Tine bank at path: its bytes, and piece's length, from the header's first plane:
+    "TINE", the planes' count (26), then the first plane (u8 width, u32 count, its values),
+    whose values start version 1, templates, pieces, patches, edges, then each piece's length."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        die(f"cannot read {path}")
+    if len(data) < 10 or data[:5] != b"TINE\x1a" or data[5] not in (1, 2, 4, 8):
+        die(f"{path} is not a Tine bank")
+    w, count = data[5], struct.unpack_from("<I", data, 6)[0]
+    v = [int.from_bytes(data[10 + w * i:10 + w * i + w], "little", signed=True)
+         for i in range(min(count, (len(data) - 10) // w, 5))]
+    if len(v) < 5 or v[0] != 1:
+        die(f"{path} is not a Tine bank of version 1")
+    if not 0 <= piece < v[2] or 5 + piece >= count or 10 + w * (6 + piece) > len(data):
+        die(f"{where}: {path} has no piece {piece}")
+    frames = int.from_bytes(data[10 + w * (5 + piece):10 + w * (6 + piece)], "little", signed=True)
+    if not 1 <= frames <= FRAMES:
+        die(f"{path}: piece {piece} is {frames} frames, not 1 to {FRAMES}")
+    if len(data) > 0xffffffff - 4:
+        die(f"{path}: too long")
+    return struct.pack("<I", len(data)) + data, frames
+
+
 def stem(file):
     b = file.replace("\\", "/").split("/")[-1]
     return b[:-4] if len(b) > 4 and b.endswith(".wav") else b
@@ -313,14 +347,14 @@ def read(path):
             w = line.split("#")[0].split()
             if not w:
                 continue
-            if len(w) < 3 or w[2] not in ("mulaw", "adpcm", "opus"):
-                die(f"{where}: NAME FILE mulaw|adpcm|opus key=value ...")
-            codec = ("mulaw", "adpcm", "opus").index(w[2])
-            o, seen, kbps, pick = dict(DEFAULT, cls=0), set(), None, None
+            if len(w) < 3 or w[2] not in CODECS:
+                die(f"{where}: NAME FILE mulaw|adpcm|opus|tine key=value ...")
+            codec = CODECS.index(w[2])
+            o, seen, kbps, pick = dict(DEFAULT, cls=0, piece=0), set(), None, None
             for kv in w[3:]:
                 k, eq, v = kv.partition("=")
-                if not eq or k in seen or (k not in ("class", "kbps", "pick") and k not in MOST):
-                    die(f"{where}: {kv} is not one of class= vol= pri= near= vary= room= loop= kbps= pick=, each once")
+                if not eq or k in seen or (k not in ("class", "kbps", "pick", "piece") and k not in MOST):
+                    die(f"{where}: {kv} is not one of class= vol= pri= near= vary= room= loop= kbps= pick= piece=, each once")
                 seen.add(k)
                 if k == "class":
                     if v not in CLASSES:
@@ -332,13 +366,29 @@ def read(path):
                     if v not in PICKS:
                         die(f"{where}: pick is kbps, mulaw or adpcm")
                     pick = v
+                elif k == "piece":
+                    try:
+                        o["piece"] = int(v)
+                    except ValueError:
+                        o["piece"] = -1
+                    if not 0 <= o["piece"] <= 65535:
+                        die(f"{where}: piece is 0 to 65535")
                 else:
                     o[k] = number(v, k, where)
             if kbps is not None and codec != 2:
                 die(f"{where}: kbps= is Opus's")
+            if pick is not None and codec != 2:
+                die(f"{where}: pick= is Opus's")
+            if "piece" in seen and codec != 3:
+                die(f"{where}: piece= is Tine's")
+            if codec == 3:
+                add(w[0], where)
+                data, frames = tine(beside(path, w[1]), o["piece"], where)
+                sounds.append((w[0], 48000, frames, codec, o, data, 0, 0))
+                continue
             is_sheet = len(w[1]) > 4 and w[1].endswith(".txt")
-            if pick is not None and (codec != 2 or is_sheet or (pick != "kbps" and kbps is not None)):
-                die(f"{where}: pick= is Opus's, not a sheet's, and pick=mulaw or adpcm takes no kbps=")
+            if pick is not None and (is_sheet or (pick != "kbps" and kbps is not None)):
+                die(f"{where}: pick= is not a sheet's, and pick=mulaw or adpcm takes no kbps=")
             if is_sheet:
                 if codec != 2 or "loop" in seen:
                     die(f"{where}: a sheet is Opus, and loops as it says (no loop=)")
@@ -387,14 +437,20 @@ def pack(a):
     sounds = read(a.sounds)
     names = b"".join(s[0].encode() + b"\0" for s in sounds)
     at = 2 + 28 * len(sounds) + len(names)
-    out = struct.pack("<H", len(sounds))
+    out, kept, shared = struct.pack("<H", len(sounds)), [], {}
     for name, rate, frames, codec, o, data, layers, loop in sounds:
-        out += struct.pack("<IIIHHBBBBBBHI", at, frames, rate, o["vol"], o["near"], codec, o["loop"] | layers << 4,
-                           o["cls"], o["pri"], o["vary"], o["room"], 0, loop)
-        at += len(data)
-    return [("SNDS", out + names + b"".join(s[5] for s in sounds))]
+        off = shared.get(data) if codec == 3 else None   # a bank's pieces share its one copy
+        if off is None:
+            off = at
+            kept.append(data)
+            at += len(data)
+            if codec == 3:
+                shared[data] = off
+        out += struct.pack("<IIIHHBBBBBBHI", off, frames, rate, o["vol"], o["near"], codec, o["loop"] | layers << 4,
+                           o["cls"], o["pri"], o["vary"], o["room"], o.get("piece", 0) if codec == 3 else 0, loop)
+    return [("SNDS", out + names + b"".join(kept))]
 
 
 if __name__ == "__main__":                 # a look at a text's sounds: sounds.py TEXT
     for name, rate, frames, codec, o, data, layers, loop in read(sys.argv[1]):
-        print(f"{name}: {frames / rate:.2f} s at {rate} Hz, {('mulaw', 'adpcm', 'opus')[codec]}, {len(data)} bytes")
+        print(f"{name}: {frames / rate:.2f} s at {rate} Hz, {CODECS[codec]}, {len(data)} bytes")

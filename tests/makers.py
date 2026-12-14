@@ -370,6 +370,25 @@ def check_sounds(made):
     count += alike("loop sheets: a piece of layers, a cue and a loop with a lead-in", sounds, made, "sounds", sounds=write(
         os.path.join(OUT, "sounds-sheets.txt"), "piece piece.txt opus class=music vol=900 kbps=24/12\n"
         "cue sub/cue.txt opus kbps=20\nlead trail.txt opus\nshot mono22.wav opus class=gun kbps=64\n"))
+    tine = os.path.join(ROOT, "tests", "music.tine")
+    with open(tine, "rb") as f:
+        bank = f.read()
+    for path in (os.path.join(sub, "music.tine"), os.path.join(OUT, "other.tine")):
+        with open(path, "wb") as f:
+            f.write(bank)
+    count += alike("Tine: a bank's pieces sharing it, another bank alike, and a bank from the text's folder", sounds, made,
+                   "sounds", sounds=write(os.path.join(OUT, "sounds-tine.txt"),
+                                          f"loop {tine} tine piece=0 loop=1 class=music vol=3000\nshot mono22.wav mulaw\n"
+                                          f"once {tine} tine piece=1\nsame other.tine tine\nnear sub/music.tine tine piece=1 pri=9\n"))
+    bad_banks = {"a Tine bank of version 2": bank[:10] + b"\x02" + bank[11:], "a Tine bank cut short": bank[:12],
+                 "a Tine bank of another magic": b"TUNE" + bank[4:], "a Tine bank of 25 planes": bank[:4] + b"\x19" + bank[5:],
+                 "a Tine bank whose header is 3 wide": bank[:5] + b"\x03" + bank[6:],
+                 "a Tine piece of no frames": bank[:30] + bytes(4) + bank[34:]}   # its header's values are 4 wide: piece 0's length the sixth
+    for what, b in bad_banks.items():
+        with open(os.path.join(OUT, "bad.tine"), "wb") as f:
+            f.write(b)
+        count += alike(f"refused: {what}", sounds, made, "sounds", refuse=True,
+                       sounds=write(os.path.join(OUT, "bad-tine.txt"), "a bad.tine tine\n"))
     rnd, made_some = random.Random(2), 0
     for i in range(60):
         path = write(os.path.join(OUT, f"sounds-random-{i % 4}.txt"), sounds_text(rnd, files), rnd.choice(["\n", "\r\n"]))
@@ -397,7 +416,12 @@ def check_sounds(made):
            "a word with no value": "a mono22.wav mulaw loop\n", "a value of two": "a mono22.wav mulaw vol=1=2\n",
            "a decimal value": "a mono22.wav mulaw vol=1.5\n", "a hexadecimal value": "a mono22.wav mulaw vol=0x10\n",
            "1025 sounds": "".join(f"s{i} one.wav mulaw\n" for i in range(1025)),
-           "a text that is not UTF-8": b"a\xff mono22.wav mulaw\n"}
+           "a text that is not UTF-8": b"a\xff mono22.wav mulaw\n",
+           "piece= on mu-law": "a mono22.wav mulaw piece=0\n", "kbps= on Tine": f"a {os.path.join(ROOT, 'tests', 'music.tine')} tine kbps=20\n",
+           "pick= on Tine": f"a {os.path.join(ROOT, 'tests', 'music.tine')} tine pick=kbps\n",
+           "a piece past the bank's": f"a {os.path.join(ROOT, 'tests', 'music.tine')} tine piece=2\n",
+           "a piece past 65535": f"a {os.path.join(ROOT, 'tests', 'music.tine')} tine piece=65536\n",
+           "a bank that is not there": "a gone.tine tine\n"}
     bad.update({what: f"a {f} mulaw\n" for what, f in bad_wavs.items()})
     bad_sheets = {"a sheet at 44,100 Hz": sheet.replace("48000", "44100") + rows,
                   "a sheet whose loop outs are inclusive": sheet.replace("=true", "=false") + rows,

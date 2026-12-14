@@ -7,26 +7,32 @@
      count entries, 28 bytes each:
        u32 offset                       of its data, from the section's start
        u32 frames                       1 to 2^24
-       u32 rate                         Hz, 4,000 to 96,000; Opus 48,000
+       u32 rate                         Hz, 4,000 to 96,000; Opus and Tine 48,000
        u16 vol                          its level, /4096
        u16 near                         m; 0 never placed
-       u8  codec                        0 mu-law, 1 IMA ADPCM, 2 Opus
+       u8  codec                        0 mu-law, 1 IMA ADPCM, 2 Opus, 3 Tine
        u8  flags                        bit 0: it loops; bits 4 to 7: the
                                         layers of its piece that follow it
                                         (sound/music.c)
        u8  class, pri, vary (%), room (/256)
-       u16 0
+       u16 piece                        Tine's: the bank's piece; 0 for
+                                        the rest
        u32 loop                         the frame it loops from: 0 but
                                         for Opus, under frames
      count names, each ending in a NUL, in the entries' order
      the data: mu-law, a byte a frame (G.711); IMA ADPCM, the first frame
        whole (i16), its step's index (0 to 88) and a 0, then a nibble a
        frame, the low nibble first: 4 + frames / 2 bytes; Opus, a stream
-       of sound/opus.h's, mono, op_packets(frames) packets
+       of sound/opus.h's, mono, op_packets(frames) packets; Tine, a u32
+       of the bank's length and the bank (FORMAT.md in iamkaf/tine),
+       which every piece of it shares, a piece that sound/tine.c renders
+       for sound/music.c and that sfx_start does not play
 
    sfx_load checks every entry against the section before it keeps it, and
    every packet of a stream against it and the decoder, so no play reads
-   outside it, whatever the bytes. */
+   outside it, whatever the bytes; a Tine bank only as far as its length
+   (the decoder checks the rest as it renders it, and refuses a damaged
+   one). */
 
 #include "sfx.h"
 #if SFX_OPUS
@@ -207,6 +213,12 @@ void sfx_room(int32_t feedback, int32_t damp, int32_t size, int32_t wet)
 static const uint8_t *entry(uint32_t i) { return sec + 2 + ENTRY * i; }
 static uint32_t stored(uint32_t codec, uint32_t frames) { return codec ? 4 + frames / 2 : frames; }
 static uint32_t loop_of(const uint8_t *e) { return u32(e + 24); }
+/* a Tine entry's bank: within the section, at 48 kHz, its own piece and no layers following */
+static int tine_bad(const uint8_t *p, uint32_t n, const uint8_t *e, uint32_t off)
+{
+    return u32(e + 8) != 48000 || loop_of(e) || (e[17] >> 4) || (uint64_t)off + 4 > n || u32(p + off) < 5
+        || (uint64_t)off + 4 + u32(p + off) > n;
+}
 
 int sfx_load(const uint8_t *p, uint32_t n)
 {
@@ -225,9 +237,12 @@ int sfx_load(const uint8_t *p, uint32_t n)
     for (uint32_t i = 0; i < count; i++) {
         const uint8_t *e = p + 2 + ENTRY * i;
         uint32_t off = u32(e), frames = u32(e + 4), rate = u32(e + 8), codec = e[16], loop = loop_of(e);
-        if (frames < 1 || frames > 1u << 24 || rate < 4000 || rate > 96000 || codec > 2 || (e[17] & 0x0e)
-            || i + (e[17] >> 4) >= count || e[18] >= SFX_CLASSES || off < at || off >= n)
+        if (frames < 1 || frames > 1u << 24 || rate < 4000 || rate > 96000 || codec > 3 || (e[17] & 0x0e)
+            || i + (e[17] >> 4) >= count || e[18] >= SFX_CLASSES || off < at || off >= n
+            || (codec == 3 && tine_bad(p, n, e, off)))
             return 1;
+        if (codec == 3)
+            continue;
 #if SFX_OPUS
         if (codec == 2 ? rate != OP_RATE || loop >= frames || !op_check(p + off, n - off, op_packets(frames), 1)
                        : loop || (uint64_t)off + stored(codec, frames) > n || (codec && p[off + 2] > 88))
@@ -349,6 +364,8 @@ int sfx_start(int n, const int32_t p[3], const int32_t v[3], int32_t pitch, int3
 
     if (n >= SFX_RECORDING && sec && (uint32_t)(n - SFX_RECORDING) < nrec) {
         e = entry((uint32_t)(n - SFX_RECORDING));
+        if (e[16] == 3)
+            return -1;                 /* Tine: music.c's, rendered first */
         cls = e[18], pri = e[19], vary = e[20], room = e[21], near = u16(e + 14);
     } else if (n >= 0 && n < nrecipes) {
         r = recipes + n;
