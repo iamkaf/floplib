@@ -1,0 +1,37 @@
+#!/bin/sh
+# tests/web/check: the web shell (web/). The example's core compiled for
+# wasm32 by clang with web/build's flags, linked with web/main.c into the
+# page by web/build, and played by Node (tests/web/run.mjs) with the input
+# of a session the native harness keeps of example/check/script: every
+# tick's picture, sound and state the same as gcc's harness gives. Then,
+# where a Chrome or Chromium is on the machine, the page itself, headless
+# at a phone's size (web/page.mjs): it starts with no error, ticks, is
+# drawn whole within the view, and an arrow held moves the square. Run
+# from floplib's root, after example/build.
+set -eu
+o=build/web
+rm -rf "$o"
+mkdir -p "$o/core"
+FLAGS="$(web/build --flags) -std=c11 -O2 -Wall -Wextra -Werror -include example/manifest.h"
+objs=
+for f in example/core base/rt base/data sound/sfx sound/place base/fix heddle/unpack heddle/unsplit; do
+    # shellcheck disable=SC2086
+    clang $FLAGS -c "$f.c" -o "$o/core/${f##*/}.o"
+    objs="$objs $o/core/${f##*/}.o"
+done
+web/build --core "$objs" --data build/example/EXAMPLE.DAT example/manifest.h "$o" >/dev/null
+check/harness/build --keep example/manifest.h "$o/harness" example/core.c base/rt.c base/data.c \
+    heddle/unpack.c heddle/unsplit.c sound/sfx.c sound/place.c base/fix.c
+"$o/harness" -d build/example/EXAMPLE.DAT -s example/check/script -n 240 -k "$o/session" > "$o/native.txt"
+node tests/web/run.mjs "$o/web/flexample.wasm" build/example/EXAMPLE.DAT "$o/session/session.txt" 240 > "$o/web.txt"
+cmp -s "$o/native.txt" "$o/web.txt" || { diff "$o/native.txt" "$o/web.txt" | head -5; echo "FAIL web: the module plays the script otherwise than gcc's harness"; exit 1; }
+echo "ok web: the module plays 240 ticks as gcc's harness does"
+
+printf '[{"at": 1200, "key": "ArrowRight"}, {"at": 2200, "key": "ArrowRight", "down": false}]\n' > "$o/steps.json"
+r=$(node web/page.mjs "$o/web/index.html" --size 390x844 --dpr 3 --touch --seconds 3 --steps "$o/steps.json" \
+    --shot "1000:$o/before.png" --shot "2800:$o/after.png")
+case $r in *skipped*) echo "skip web page: $r"; exit 0 ;; esac
+echo "$r" | grep -q '"errors":\[\]' || { echo "FAIL web page: $r"; exit 1; }
+echo "$r" | grep -q '"picture":\[320,180\],"shown_css":\[320,180\]' || { echo "FAIL web page: not drawn 320 by 180 in a phone's view: $r"; exit 1; }
+cmp -s "$o/before.png" "$o/after.png" && { echo "FAIL web page: an arrow held moved nothing"; exit 1; }
+echo "ok web page: $r"

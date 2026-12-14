@@ -1,0 +1,407 @@
+<!doctype html>
+<!-- web/shell.html: the web shell's page, which web/build fills in: the
+     game's name at @TITLE@, and the module and the data file, in base64,
+     where @CORE@ marks them. It is the shell for a browser, as linux/main.c
+     is for Linux: it owns the canvas, the sound, the keyboard, the pointer,
+     the touch screen, the pads, the clock and the save, and calls the core
+     (web/main.c says what the module exports) FLOP_HZ times a second.
+
+     - The picture is drawn on a canvas of its own size, scaled to the page
+       by whole numbers of the screen's own pixels (devicePixelRatio), as
+       large as fits, centred, in portrait and landscape; by a fraction only
+       where even one whole time is too large. A sized game (GAME_MAX_W) is
+       drawn at the page's size in CSS pixels, up to its most.
+     - The sound plays through Web Audio, an AudioWorklet fed each tick's
+       samples; a page's sound may only start after a tap or a key, so it
+       starts on the first one.
+     - The keyboard by KeyboardEvent.code, as USB HID numbers its keys; what
+       was typed by KeyboardEvent.key. The mouse by pointer events, captured
+       (Pointer Lock) when the core turns a view by it. Pads by the Gamepad
+       API, a pad with the standard mapping as XInput's; rumble where the
+       browser has it.
+     - Fingers go to flop_touch where the core has it, else the first is the
+       mouse (floplib.h).
+     - The save is kept in localStorage, under the game's id and its save's
+       name, both slots, in base64.
+     - The page ticks only while it is shown; hidden, the game waits, silent.
+     - ?stats shows each tick's time and the frames a second. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#000000">
+<title>@TITLE@</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+         -webkit-tap-highlight-color: transparent; }
+  canvas { position: absolute; image-rendering: pixelated; image-rendering: crisp-edges; outline: none; }
+  #stats { position: absolute; left: 4px; top: 4px; font: 12px monospace; color: #9f9; background: #0008;
+           padding: 2px 4px; pointer-events: none; white-space: pre; display: none; }
+  #ended { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+           font: 20px sans-serif; color: #ccc; background: #000c; }
+</style>
+</head>
+<body>
+<canvas id="screen" tabindex="0"></canvas>
+<div id="stats"></div>
+<div id="ended">Tap to play again</div>
+<!--@CORE@-->
+<script>
+"use strict";
+(async () => {
+const bytes = id => Uint8Array.from(atob(document.getElementById(id).textContent), c => c.charCodeAt(0));
+const { instance } = await WebAssembly.instantiate(bytes("core"), {});
+const X = instance.exports, mem = X.memory;
+const info = k => X.web_info(k);
+const cstr = p => { const b = new Uint8Array(mem.buffer, p); let n = 0; while (b[n]) n++; return new TextDecoder().decode(b.subarray(0, n)); };
+const W = info(0), H = info(1), HZ = info(2), RATE = info(3), CH = info(4), SLOT = info(5);
+const PW = info(6), PH = info(7), SIZED = info(8), MAXW = info(9), MAXH = info(10);
+const NAME = cstr(info(16)), ID = cstr(info(17)), SAVE = cstr(info(18));
+const SAMPLES = RATE / HZ;
+const INPUT = X.web_input(), TOUCH = X.web_touch();
+const canvas = document.getElementById("screen"), g = canvas.getContext("2d", { alpha: false });
+const stats = new URLSearchParams(location.search).has("stats");
+const statsEl = document.getElementById("stats"), endedEl = document.getElementById("ended");
+if (stats) statsEl.style.display = "block";
+
+/* ---- memory past the module's own: the data file, then a kept save ---- */
+let top = X.__heap_base.value;
+function place(b) {
+  const at = (top + 15) & ~15, need = at + b.length - mem.buffer.byteLength;
+  if (need > 0) mem.grow(Math.ceil(need / 65536));
+  new Uint8Array(mem.buffer, at, b.length).set(b);
+  top = at + b.length;
+  return at;
+}
+
+/* ---- the save, in localStorage ---- */
+const saveKey = "floplib:" + ID + ":" + SAVE;
+function readSave() {
+  try { const s = localStorage.getItem(saveKey); return s ? Uint8Array.from(atob(s), c => c.charCodeAt(0)) : null; }
+  catch (e) { return null; }
+}
+let saved = readSave();
+function writeSlot(k) {
+  const file = new Uint8Array(2 * SLOT);
+  if (saved) file.set(saved.subarray(0, 2 * SLOT));
+  file.set(new Uint8Array(mem.buffer, X.web_slot(), SLOT), (k - 1) * SLOT);
+  try {
+    let s = ""; for (let i = 0; i < file.length; i += 8192) s += String.fromCharCode.apply(null, file.subarray(i, i + 8192));
+    localStorage.setItem(saveKey, btoa(s));
+    saved = file;
+    X.flop_saved(0);
+  } catch (e) { X.flop_saved(-1); }
+}
+function poll(quitting) { const k = X.flop_save(X.web_slot(), quitting); if (k > 0) writeSlot(k); }
+
+/* ---- the picture's place on the page ---- */
+let picW = W, picH = H, scale = 1, left = 0, topPx = 0, cssW = W, cssH = H;
+function layout() {
+  const vw = window.innerWidth, vh = window.innerHeight, dpr = window.devicePixelRatio || 1;
+  if (SIZED) {
+    picW = Math.max(16, Math.min(MAXW, Math.floor(vw))), picH = Math.max(16, Math.min(MAXH, Math.floor(vh)));
+    cssW = vw, cssH = vh;
+  } else {
+    const s = Math.floor(Math.min(vw * dpr / W, vh * dpr / H));
+    const k = s >= 1 ? s / dpr : Math.min(vw / W, vh / H);
+    cssW = W * k, cssH = H * k;
+  }
+  scale = cssW / picW;
+  left = Math.round((vw - cssW) / 2), topPx = Math.round((vh - cssH) / 2);
+  if (canvas.width !== picW || canvas.height !== picH) canvas.width = picW, canvas.height = picH;
+  Object.assign(canvas.style, { left: left + "px", top: topPx + "px", width: cssW + "px", height: cssH + "px" });
+  shape = -1;
+}
+function draw() {
+  const n = picW * picH;
+  g.putImageData(new ImageData(new Uint8ClampedArray(mem.buffer, X.web_rgba(n), 4 * n), picW, picH), 0, 0);
+}
+/* where a point of the page is in the picture's pixels */
+const picX = cx => Math.floor((cx - left) / scale), picY = cy => Math.floor((cy - topPx) / scale);
+
+/* ---- the sound ---- */
+let audio = null, node = null;
+const worklet = `registerProcessor("flop", class extends AudioWorkletProcessor {
+  constructor(o) { super(); this.q = []; this.at = 0; this.ch = o.processorOptions.ch; this.step = o.processorOptions.rate / sampleRate; this.most = o.processorOptions.most;
+    this.port.onmessage = e => { if (e.data === 0) { this.q = []; this.at = 0; return; } this.q.push(e.data); while (this.q.length > this.most) this.q.shift(), this.at = 0; }; }
+  process(_, out) {
+    const l = out[0][0], r = out[0][1] || l, ch = this.ch;
+    for (let i = 0; i < l.length; i++) {
+      let b = this.q[0];
+      if (!b) { l[i] = r[i] = 0; continue; }
+      const n = b.length / ch, j = Math.floor(this.at), f = this.at - j;
+      const k = j + 1 < n ? j + 1 : j, nb = j + 1 < n ? b : (this.q[1] || b), kk = j + 1 < n ? k : 0;
+      l[i] = b[j * ch] + (nb[kk * ch] - b[j * ch]) * f;
+      r[i] = ch > 1 ? b[j * ch + 1] + (nb[kk * ch + 1] - b[j * ch + 1]) * f : l[i];
+      this.at += this.step;
+      if (this.at >= n) { this.at -= n; this.q.shift(); }
+    }
+    return true;
+  }
+});`;
+/* The worklet, from a blob; where the page's origin refuses one (a page
+   opened from disk), a ScriptProcessorNode on this thread with the same
+   queue. */
+let starting = false;
+async function startSound() {
+  if (audio) { if (audio.state !== "running") audio.resume(); return; }
+  if (starting) return;
+  starting = true;
+  try { audio = new AudioContext({ sampleRate: RATE, latencyHint: "interactive" }); }
+  catch (e) { audio = new AudioContext({ latencyHint: "interactive" }); }
+  if (audio.state !== "running") audio.resume();
+  const opts = { ch: CH, rate: RATE, most: Math.ceil(HZ / 8) };   /* an eighth of a second queued at most */
+  try {
+    await audio.audioWorklet.addModule(URL.createObjectURL(new Blob([worklet], { type: "text/javascript" })));
+    node = new AudioWorkletNode(audio, "flop", { numberOfInputs: 0, outputChannelCount: [2], processorOptions: opts });
+  } catch (e) {
+    const P = new Function("sampleRate", "let made; const AudioWorkletProcessor = class { constructor() { this.port = {}; } };" +
+      "const registerProcessor = (n, c) => made = c;" + worklet + "; return made;")(audio.sampleRate);
+    const p = new P({ processorOptions: opts }), sp = audio.createScriptProcessor(1024, 0, 2);
+    sp.onaudioprocess = e => p.process(null, [[e.outputBuffer.getChannelData(0), e.outputBuffer.getChannelData(1)]]);
+    node = { port: { postMessage: m => p.port.onmessage({ data: m }) }, connect: d => sp.connect(d) };
+  }
+  node.connect(audio.destination);
+}
+function sound() {
+  if (!node || audio.state !== "running") return;
+  const s = new Int16Array(mem.buffer, X.web_audio(), SAMPLES * CH), f = new Float32Array(s.length);
+  for (let i = 0; i < s.length; i++) f[i] = s[i] / 32768;
+  node.port.postMessage(f, [f.buffer]);
+}
+
+/* ---- the keyboard ---- */
+const HID = {};
+for (let i = 0; i < 26; i++) HID["Key" + String.fromCharCode(65 + i)] = 4 + i;
+for (let i = 1; i <= 9; i++) HID["Digit" + i] = 29 + i, HID["Numpad" + i] = 88 + i;
+for (let i = 1; i <= 12; i++) HID["F" + i] = 57 + i;
+Object.assign(HID, { Digit0: 39, Enter: 40, Escape: 41, Backspace: 42, Tab: 43, Space: 44, Minus: 45, Equal: 46,
+  BracketLeft: 47, BracketRight: 48, Backslash: 49, Semicolon: 51, Quote: 52, Backquote: 53, Comma: 54, Period: 55,
+  Slash: 56, CapsLock: 57, PrintScreen: 70, ScrollLock: 71, Pause: 72, Insert: 73, Home: 74, PageUp: 75, Delete: 76,
+  End: 77, PageDown: 78, ArrowRight: 79, ArrowLeft: 80, ArrowDown: 81, ArrowUp: 82, NumLock: 83, NumpadDivide: 84,
+  NumpadMultiply: 85, NumpadSubtract: 86, NumpadAdd: 87, NumpadEnter: 88, Numpad0: 98, NumpadDecimal: 99,
+  IntlBackslash: 100, ContextMenu: 101, ControlLeft: 224, ShiftLeft: 225, AltLeft: 226, MetaLeft: 227,
+  ControlRight: 228, ShiftRight: 229, AltRight: 230, MetaRight: 231 });
+const down = new Uint8Array(32), pressed = new Uint8Array(32);   /* held now; pressed since the last tick */
+let typed = [];
+addEventListener("keydown", e => {
+  startSound();
+  const k = HID[e.code];
+  if (k !== undefined) { down[k >> 3] |= 1 << (k & 7); pressed[k >> 3] |= 1 << (k & 7); }
+  const t = e.key === "Backspace" ? 8 : e.key === "Enter" ? 10 : e.key === "Escape" ? 27
+          : e.key.length === 1 && !e.ctrlKey && !e.metaKey && !(e.altKey && !e.getModifierState("AltGraph")) ? e.key.charCodeAt(0) : 0;
+  if (t && t < 256 && typed.length < 15) typed.push(t);
+  if (k !== undefined && !(e.ctrlKey && (e.code === "KeyR" || e.code === "KeyW")) && e.code !== "F5" && e.code !== "F11" && e.code !== "F12") e.preventDefault();
+});
+addEventListener("keyup", e => { const k = HID[e.code]; if (k !== undefined) down[k >> 3] &= ~(1 << (k & 7)); });
+addEventListener("blur", () => down.fill(0));
+
+/* ---- the mouse ---- */
+let buttons = 0, clicked = 0, mx = -1, my = -1, dx = 0, dy = 0, wheel = 0, want = 0, locked = false, shape = -1;
+const BIT = [1, 4, 2];                           /* left, middle, right to floplib's bits */
+function mouseBits(b) { return (b & 1 ? 1 : 0) | (b & 2 ? 2 : 0) | (b & 4 ? 4 : 0); }
+canvas.addEventListener("contextmenu", e => e.preventDefault());
+addEventListener("pointerdown", e => {
+  if (e.pointerType !== "mouse") return;
+  startSound();
+  canvas.focus();
+  if (want & 4 && !locked) { canvas.requestPointerLock(); return; }   /* the click that captures is the shell's */
+  buttons = mouseBits(e.buttons); clicked |= BIT[e.button] || 0;
+  mx = e.clientX, my = e.clientY;
+});
+addEventListener("pointerup", e => { if (e.pointerType === "mouse") buttons = mouseBits(e.buttons); });
+addEventListener("pointermove", e => {
+  if (e.pointerType !== "mouse") return;
+  if (locked) dx += e.movementX, dy += e.movementY;
+  else mx = e.clientX, my = e.clientY;
+  buttons = mouseBits(e.buttons);
+});
+document.addEventListener("pointerleave", () => { mx = my = -1; });
+document.documentElement.addEventListener("mouseleave", () => { mx = my = -1; });
+document.addEventListener("pointerlockchange", () => { locked = document.pointerLockElement === canvas; buttons = 0; });
+addEventListener("wheel", e => { wheel += e.deltaY < 0 ? 1 : e.deltaY > 0 ? -1 : 0; e.preventDefault(); }, { passive: false });
+
+/* the core's pointer, as the page's cursor */
+function cursor() {
+  if (!(want & 2) || locked) { canvas.style.cursor = locked ? "none" : "default"; return; }
+  const n = X.web_pointer();
+  if (n === shape) return;
+  shape = n;
+  const k = Math.max(1, Math.round(scale)), c = document.createElement("canvas");
+  c.width = PW * k, c.height = PH * k;
+  const cg = c.getContext("2d"), img = cg.createImageData(PW, PH), px = new Uint32Array(mem.buffer, X.web_pointer_px(), PW * PH);
+  const d = new Uint32Array(img.data.buffer);
+  for (let i = 0; i < px.length; i++) { const p = px[i]; d[i] = (p & 0xff000000) | (p & 0xff) << 16 | (p & 0xff00) | (p >>> 16 & 0xff); }
+  const t = document.createElement("canvas"); t.width = PW, t.height = PH; t.getContext("2d").putImageData(img, 0, 0);
+  cg.imageSmoothingEnabled = false; cg.drawImage(t, 0, 0, PW * k, PH * k);
+  canvas.style.cursor = "url(" + c.toDataURL() + ") 0 0, default";
+}
+
+/* ---- the touch screen ---- */
+const fingers = new Map();                       /* id: [x, y, down] in page pixels */
+let nextId = 1;
+function finger(e, isDown) {
+  if (e.pointerType === "mouse") return;
+  e.preventDefault();
+  startSound();
+  let f = fingers.get(e.pointerId);
+  if (!f && !isDown) return;
+  if (!f) { f = { id: nextId, x: 0, y: 0, down: 1, sent: false }; nextId = nextId % 65535 + 1; fingers.set(e.pointerId, f); }
+  f.x = e.clientX, f.y = e.clientY;
+  if (e.type === "pointerup" || e.type === "pointercancel") f.down = 0;
+}
+for (const t of ["pointerdown", "pointermove", "pointerup", "pointercancel"])
+  canvas.parentElement.addEventListener(t, e => finger(e, t === "pointerdown"), { passive: false });
+addEventListener("touchend", () => startSound());
+
+/* ---- the pads ---- */
+const padWas = new Uint16Array(4), rumbling = [0, 0, 0, 0];
+function axis(v) { return Math.max(-32768, Math.min(32767, Math.round(v * 32767))); }
+function pads(dv) {
+  let bits = 0;
+  const list = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (let n = 0; n < 4; n++) {
+    const p = list[n], o = INPUT + 68 + 40 * n;
+    for (let i = 0; i < 40; i++) dv.setUint8(o + i, 0);
+    if (!p || !p.connected) continue;
+    bits |= 1 << n;
+    const b = i => p.buttons[i] && p.buttons[i].pressed ? 1 : 0, v = i => p.buttons[i] ? p.buttons[i].value : 0;
+    let w = b(0) << 12 | b(1) << 13 | b(2) << 14 | b(3) << 15 | b(4) << 8 | b(5) << 9 | b(8) << 5 | b(9) << 4 |
+            b(10) << 6 | b(11) << 7 | b(12) | b(13) << 1 | b(14) << 2 | b(15) << 3;
+    dv.setUint16(o, w, true);
+    dv.setUint8(o + 2, Math.round(v(6) * 255)); dv.setUint8(o + 3, Math.round(v(7) * 255));
+    dv.setInt16(o + 4, axis(p.axes[0] || 0), true); dv.setInt16(o + 6, axis(-(p.axes[1] || 0)), true);
+    dv.setInt16(o + 8, axis(p.axes[2] || 0), true); dv.setInt16(o + 10, axis(-(p.axes[3] || 0)), true);
+    dv.setUint8(o + 12, 1);                      /* FLOP_KIND_GENERIC */
+    dv.setUint8(o + 13, b(16));                  /* FLOP_MORE_HOME */
+  }
+  return bits;
+}
+function feel(bits) {
+  const list = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (let n = 0; n < 4; n++) {
+    const p = list[n];
+    if (!(bits >> n & 1) || !p || !p.vibrationActuator) continue;
+    const f = new Uint8Array(mem.buffer, X.web_feel(n), 2), key = f[0] << 8 | f[1];
+    if (key === rumbling[n]) continue;
+    rumbling[n] = key;
+    if (key) p.vibrationActuator.playEffect("dual-rumble", { duration: 5000, strongMagnitude: f[0] / 255, weakMagnitude: f[1] / 255 }).catch(() => {});
+    else if (p.vibrationActuator.reset) p.vibrationActuator.reset().catch(() => {});
+  }
+}
+function still() {
+  const list = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (let n = 0; n < 4; n++) if (rumbling[n] && list[n] && list[n].vibrationActuator && list[n].vibrationActuator.reset) list[n].vibrationActuator.reset().catch(() => {});
+  rumbling.fill(0);
+}
+
+/* ---- a tick ---- */
+const hasTouch = typeof X.flop_touch === "function";
+function input() {
+  const dv = new DataView(mem.buffer);
+  for (let i = 0; i < 32; i++) dv.setUint8(INPUT + i, down[i] | pressed[i]);
+  pressed.fill(0);
+  let m = buttons | clicked, x = -1, y = -1;
+  clicked = 0;
+  /* the fingers: to flop_touch, or the first as the mouse */
+  const list = [...fingers.values()];
+  if (hasTouch) {
+    const n = Math.min(list.length, 5);
+    dv.setUint8(TOUCH, n);
+    for (let i = 0; i < n; i++) {
+      const f = list[i], o = TOUCH + 4 + 12 * i;
+      dv.setUint16(o, f.id, true); dv.setUint8(o + 2, f.down); dv.setUint8(o + 3, 0);
+      dv.setInt32(o + 4, picX(f.x), true); dv.setInt32(o + 8, picY(f.y), true);
+    }
+    X.flop_touch(TOUCH);
+  } else if (list.length) {
+    const f = list[0];
+    mx = f.x, my = f.y;
+    m |= 1;
+  }
+  for (const [k, f] of fingers) if (!f.down) fingers.delete(k);
+  if (want & 2 && !locked && mx >= 0) {
+    m |= 8 | (canvas.style.cursor.startsWith("url") ? 16 : 0);
+    x = Math.max(0, Math.min(picW - 1, picX(mx))), y = Math.max(0, Math.min(picH - 1, picY(my)));
+  }
+  if (!(want & 6) && !list.length) m &= 8 | 16;  /* the buttons are the core's only while it has the mouse */
+  dv.setUint8(INPUT + 32, m);
+  dv.setInt8(INPUT + 33, Math.max(-128, Math.min(127, wheel))); wheel = 0;
+  const bits = pads(dv);
+  dv.setUint8(INPUT + 34, bits);
+  dv.setUint8(INPUT + 35, typed.length);
+  for (let i = 0; i < 15; i++) dv.setUint8(INPUT + 36 + i, typed[i] || 0);
+  typed = [];
+  dv.setInt32(INPUT + 52, x, true); dv.setInt32(INPUT + 56, y, true);
+  dv.setInt32(INPUT + 60, locked ? dx : 0, true); dv.setInt32(INPUT + 64, locked ? dy : 0, true);
+  dx = dy = 0;
+  return bits;
+}
+
+let ended = false;
+const times = [];
+function tick() {
+  const bits = input();
+  const t0 = performance.now();
+  const quit = X.web_tick(picW, picH);
+  times.push(performance.now() - t0);
+  if (times.length > 120) times.shift();
+  sound();
+  poll(0);
+  want = X.flop_want();
+  feel(bits);
+  if (quit) end();
+}
+function end() {
+  poll(1);
+  still();
+  ended = true;
+  if (node) node.port.postMessage(0);
+  endedEl.style.display = "flex";
+}
+endedEl.addEventListener("pointerup", () => { ended = false; endedEl.style.display = "none"; X.flop_init(); last = performance.now(); acc = 0; });
+
+/* ---- the start ---- */
+const data = bytes("data"), dataAt = place(data);
+const saveAt = saved ? place(saved) : 0;
+layout();
+const vw = window.innerWidth * (window.devicePixelRatio || 1), vh = window.innerHeight * (window.devicePixelRatio || 1);
+X.web_start(dataAt, data.length, saveAt, saved ? saved.length : 0, Math.max(1, Math.min(8, Math.floor(Math.min(vw / W, vh / H)))));
+want = X.flop_want();
+addEventListener("resize", layout);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { poll(1); still(); if (audio) audio.suspend(); }
+  else { last = performance.now(); acc = 0; if (audio) audio.resume(); }
+});
+addEventListener("pagehide", () => poll(1));
+
+/* FLOP_HZ ticks a second by the page's clock; a frame draws the latest picture */
+let last = performance.now(), acc = 0, frames = 0, fps = 0, second = last;
+const step = 1000 / HZ;
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (ended || document.hidden) return;
+  acc += Math.min(now - last, 250);
+  last = now;
+  let n = 0;
+  while (acc >= step && n < 4) { tick(); acc -= step; n++; if (ended) break; }
+  if (n === 4) acc = 0;                          /* far behind: let it go, as the game waits */
+  if (n) { draw(); cursor(); frames++; }
+  if (now - second >= 1000) {
+    fps = frames, frames = 0, second = now;
+    if (stats) {
+      const s = [...times].sort((a, b) => a - b);
+      statsEl.textContent = `${fps} fps  tick ${s[s.length >> 1].toFixed(2)} ms median, ${s[Math.floor(s.length * 0.95)].toFixed(2)} p95`;
+    }
+  }
+}
+window.flop = { exports: X, times, get fps() { return fps; }, name: NAME };
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

@@ -403,6 +403,36 @@ uint32_t    flop_pointer(uint32_t *px);
 uint32_t    flop_hash(void);
 void        flop_feel(uint32_t pad, struct flop_feel *f);
 
+/* ---- touch: the screen's fingers (the web shell) ---- */
+
+/* A shell on a touch screen (web/) calls flop_touch before each tick, if
+   the core defines it, with every finger on the picture's screen: each by
+   an id it keeps while it touches (1 to 65535, never two at once alike),
+   where it is in the picture's pixels (off the picture where the screen
+   is larger than it: not held to it), and down while it touches. A finger
+   lifted since the last tick is sent once more with down 0, where it
+   left, so a tap too short to span a tick still comes. A core without
+   flop_touch gets the first finger as the mouse instead: FLOP_MOUSE_AT
+   where it is and FLOP_MOUSE_LEFT while it touches (and for one tick
+   after a tap). Other shells never call it, and a core need not define
+   it. */
+#define FLOP_TOUCHES 5
+
+struct flop_touch {
+    uint8_t n;                 /* fingers in p */
+    uint8_t spare[3];          /* 0 */
+    struct {
+        uint16_t id;
+        uint8_t  down;         /* 1 touching; 0 lifted since the last tick */
+        uint8_t  spare;        /* 0 */
+        int32_t  x, y;         /* in the picture's pixels */
+    } p[FLOP_TOUCHES];
+};
+
+_Static_assert(sizeof(struct flop_touch) == 4 + 12 * FLOP_TOUCHES, "struct flop_touch, laid out alike everywhere");
+
+void        flop_touch(const struct flop_touch *t);
+
 /* ---- a core loaded from the data file (base/image.c) ---- */
 
 /* A shell built with FLOP_IMAGE holds no core: the data file holds it once

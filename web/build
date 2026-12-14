@@ -1,0 +1,90 @@
+#!/bin/sh
+# web/build: a game's web build, one HTML file a browser plays the game
+# from, with the core in WebAssembly and the data file inside it. Run from
+# the game's root.
+#
+#   floplib/web/build --core "OBJECTS" [--data FILE] [MANIFEST [OUT]]
+#   floplib/web/build --flags
+#
+# OBJECTS are the core's, compiled for wasm32 by clang with the flags
+# --flags prints (the game's own optimisation and warnings after them),
+# its base/rt.c among them. MANIFEST is the game's manifest.h
+# (./manifest.h), OUT the directory it builds into (build). FILE is the
+# data file (OUT/GAME_DATA). It makes:
+#
+#   OUT/web/index.html      what ships: the page (shell.html), the module
+#                           and the data file, all in one file, which a
+#                           browser opens from a plain folder or from disk
+#   OUT/web/GAME_ID.wasm    the module alone: the core and main.c, for a
+#                           harness (tests/web)
+#
+# No Emscripten and no C library: clang, wasm-ld, a POSIX shell, sed and
+# base64. The module exports main.c's web_* functions and the core's
+# floplib.h functions the page calls; the page instantiates it with no
+# imports, as the core calls nothing outside itself.
+#
+# FLOPLIB_CC, if set, compiles main.c: "$FLOPLIB_CC --into DIR COMPILER
+# FLAGS -c FILES", as linux/build says.
+set -eu
+fl=$(cd "$(dirname "$0")/.." && pwd)
+FLAGS="--target=wasm32 -msimd128 -mbulk-memory -mnontrapping-fptoint -ffreestanding -nostdlib
+       -fno-stack-protector -ffunction-sections -fdata-sections"
+core= data=
+while :; do
+    case ${1-} in
+    --flags) echo $FLAGS; exit 0 ;;
+    --core) core=$2; shift 2 ;;
+    --data) data=$2; shift 2 ;;
+    *) break ;;
+    esac
+done
+[ -n "$core" ] || { sed -n '2,9s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+manifest=${1:-manifest.h}
+out=${2:-build}
+[ -f "$manifest" ] || { echo "web/build: no manifest at $manifest" >&2; exit 2; }
+field() { sed -n "s/^#define[ \t]*$1[ \t]*\"\([^\"]*\)\".*/\1/p" "$manifest"; }
+name=$(field GAME_NAME) id=$(field GAME_ID)
+[ -n "$id" ] || id=game
+[ -n "$data" ] || data=$out/$(field GAME_DATA)
+[ -f "$data" ] || { echo "web/build: no data file at $data" >&2; exit 2; }
+o=$out/web
+mkdir -p "$o"
+rm -f "$o/main.o" "$o/$id.wasm" "$o/index.html"
+
+# shellcheck disable=SC2086
+if [ -n "${FLOPLIB_CC-}" ]; then
+    $FLOPLIB_CC --into "$o" clang $FLAGS -std=c11 -O2 -Wall -Wextra -Werror -include "$manifest" -c "$fl/web/main.c"
+else
+    clang $FLAGS -std=c11 -O2 -Wall -Wextra -Werror -include "$manifest" -c "$fl/web/main.c" -o "$o/main.o"
+fi
+
+# The exports the page calls; flop_touch, flop_size and flop_band where the
+# core has them. 8 MB of stack, below the module's own memory; the
+# memory grows as the page puts the data file after it.
+EXPORTS=
+for f in web_info web_input web_touch web_pixels web_rgba web_audio web_feel web_slot web_pointer web_pointer_px \
+         web_start web_tick flop_init flop_save flop_saved flop_want flop_hash; do
+    EXPORTS="$EXPORTS --export=$f"
+done
+# shellcheck disable=SC2086
+wasm-ld --no-entry --gc-sections --strip-all -z stack-size=8388608 --stack-first \
+    --max-memory=1073741824 --export=__heap_base $EXPORTS \
+    --export-if-defined=flop_touch --export-if-defined=flop_size --export-if-defined=flop_band \
+    -o "$o/$id.wasm" "$o/main.o" $core
+
+# The page: shell.html, its title the game's name, and the module and the
+# data file in base64 where it marks them. The name is made safe for HTML
+# and for sed.
+title=$(printf '%s' "$name" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/[\\/&|]/\\&/g')
+{
+    sed -n '/<!--@CORE@-->/q; p' "$fl/web/shell.html" | sed "s|@TITLE@|$title|g"
+    printf '<script type="application/wasm" id="core">'
+    base64 -w0 "$o/$id.wasm"
+    printf '</script>\n<script type="application/octet-stream" id="data">'
+    base64 -w0 "$data"
+    printf '</script>\n'
+    sed '1,/<!--@CORE@-->/d' "$fl/web/shell.html"
+} > "$o/index.html.tmp"
+mv "$o/index.html.tmp" "$o/index.html"
+echo "$o/$id.wasm: $(wc -c < "$o/$id.wasm") bytes"
+echo "$o/index.html: $(wc -c < "$o/index.html") bytes"
