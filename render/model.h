@@ -118,8 +118,8 @@
    another is passed over before its texture is read: the same picture,
    to the pixel, and much less of it drawn over. 0 at first: in order.
 
-   A model of version 3, as glb writes it (FORMAT.md), is unpacked at
-   md_load into version 2 in a room of MD_UNPACKED bytes (1 MB at first),
+   A model of version 3 or 4, as glb writes them (FORMAT.md), is unpacked
+   at md_load into version 2 in a room of MD_UNPACKED bytes (1 MB at first),
    which holds every model so unpacked, one after another, and the work of
    the last (flm.h's flm_unpacked says both); a version 2 model is read
    where it is. The same pictures either way.

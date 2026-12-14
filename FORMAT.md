@@ -1,6 +1,6 @@
 # floplib's model format
 
-A model (`.flm`) is what `tools/glb` makes of a glTF 2.0 binary, and what a game's core reads with `model/flm.c`. This is version 2, which the reader reads; the importer writes [version 3](#version-3), version 2 made smaller, which the reader unpacks into version 2 first. It is made to be packed: under the LZMA that packs a game's data, like numbers sit together, in planes of bytes, and the same `.glb` always gives the same bytes.
+A model (`.flm`) is what `tools/glb` makes of a glTF 2.0 binary, and what a game's core reads with `model/flm.c`. This is version 2, which the reader reads; the importer writes [version 4](#version-4), and can write [version 3](#version-3), each version 2 made smaller, which the reader unpacks into version 2 first. It is made to be packed: under the LZMA that packs a game's data, like numbers sit together, in planes of bytes, and the same `.glb` always gives the same bytes.
 
 Everything is little-endian, with no alignment: a reader takes it byte by byte, in place.
 
@@ -29,7 +29,7 @@ A header of 84 bytes, then 19 sections, one after another in this order, each as
 | bytes | |
 |---|---|
 | 0 | `FLMD` |
-| 4 | u16 version: 2 (1 had no animation's loop; 3, below, unpacks to 2) |
+| 4 | u16 version: 2 (1 had no animation's loop; 3 and 4, below, unpack to 2) |
 | 6 | u16 flags: bit 0, indices in three planes, not two (a mesh has more than 65536 vertices) |
 | 8 | u32 × 19: each section's length in bytes |
 
@@ -167,7 +167,7 @@ A mesh's vertices are numbered in the order its triangles first use them, each o
 
 ## Version 3
 
-What `tools/glb` writes: version 2 made smaller, which a reader turns back into version 2 before it reads it (`model/flm.c`'s `flm_unpack`, `render/model.h`'s `md_load`). Lossless at first: it unpacks to the version 2 file `glb -2` writes, byte for byte, so a game's pictures are the same either way. `tests/reference.py`'s `pack3` and `unpack3` are the reference.
+What `glb -3` writes: version 2 made smaller, which a reader turns back into version 2 before it reads it (`model/flm.c`'s `flm_unpack`, `render/model.h`'s `md_load`). Lossless at first: it unpacks to the version 2 file `glb -2` writes, byte for byte, so a game's pictures are the same either way. `tests/reference.py`'s `pack3` and `unpack3` are the reference.
 
 Everything not said here is version 2's.
 
@@ -190,6 +190,26 @@ The reader makes a vertex of each corner and normal the first time a face uses t
 **The roundings**, off unless asked: `glb -n DEG` gives a flat face its own normal only where the one worked out is more than DEG degrees from it, so a face's light may move by a level or two; `glb -k BITS` keeps translations to 1 / 2^BITS metres (the channel's shift: 16 − BITS), so a moving part may move by that much.
 
 **Unpacking** needs the version 2 file's room and, beside it, a word for each corner and each version 2 vertex of the largest flat mesh; `flm_unpacked` says both.
+
+## Version 4
+
+What `tools/glb` writes: version 3 made smaller again, for what a world is built of. A world's corners sit on few values (a wall's share their x, a floor's their y), and a light baked into its colours takes few colours. Lossless: it unpacks to the version 2 file `glb -2` writes, byte for byte, as version 3 does. `tests/reference.py`'s `pack4` and `unpack4` (version 4 to version 3) are the reference; the reader unpacks it into version 2 at once.
+
+Everything not said here is version 3's.
+
+**The header** is 92 bytes: `FLMD`, u16 version 4, u16 flags as version 3's, then the lengths of 21 sections: version 3's 20, then the tables (below).
+
+**Mesh** (56): bytes 4 to 5, 8 to 11 and 20 to 31 are 0, and 16 to 19 too but in a flat mesh: the reader works them out, each a running count, as version 3 has them (the first part, the first vertex in each stream, or none where the mesh has none). Byte 55 says how its streams are kept: bits 0, 1 and 2, its positions' x, y and z each by a table; bit 3, its colours by a palette.
+
+**Part** (16): bytes 4 to 7 and 12 to 15 are 0: its first index is the count of the parts' indices before it, and the corners (or vertices) seen before it the count of codes of 0 in its mesh's parts before it.
+
+**Positions**: for x, then y, then z, a plane over every vertex in the stream, each a byte: the step in its mesh's table for that axis, or the low byte where the mesh keeps that axis as it is; then a plane of the high bytes of the vertices whose mesh keeps that axis as it is. A table holds its mesh's values on that axis, each once, in ascending order; a vertex's step is its value's place in the table less the place of the vertex before (the first from 0), mod 256 as a signed byte, zigzagged (a step d is 2d, or −2d − 1 if d is negative). The importer keeps an axis by a table when its mesh has at most 256 values on it.
+
+**Colours**: a plane over every vertex with colours: its palette's place's low byte, or its red where its mesh keeps its colours as they are; then those vertices' green and their blue, each a plane; then a plane of the place's high byte for the vertices whose palette holds more than 256 colours; then alpha over every vertex. A palette holds its mesh's colours' red, green and blue, each once, in ascending order (by red, then green, then blue); alpha is kept as it is. The importer keeps a mesh's colours by a palette when it holds at most half as many colours as the mesh has vertices.
+
+**The tables**, the last section: a byte for each table, its values less one, in mesh order and x, y, z within a mesh; then every table's values as steps from the one before (the first from 0), u16 in two planes; then each palette's colours less one, u16 in two planes; then every palette's colours as three planes of bytes: red, green, blue.
+
+**Unpacking** needs what version 3's does, and for each flat mesh another 6 bytes a corner and, if it has colours, 4: its corners' positions and colours, made before its vertices are; `flm_unpacked` says it all.
 
 ## What it leaves out
 

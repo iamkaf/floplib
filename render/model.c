@@ -36,7 +36,7 @@
 #define MD_POSED_JOINTS 1024           /* every model's skins' joints */
 #endif
 #ifndef MD_UNPACKED
-#define MD_UNPACKED (1 << 20)          /* bytes: every version 3 model unpacked, and the largest's work (md_load) */
+#define MD_UNPACKED (1 << 20)          /* bytes: every version 3 and 4 model unpacked, and the largest's work (md_load) */
 #endif
 #ifndef MD_MIP_TEXELS
 #define MD_MIP_TEXELS (1 << 18)        /* every image's mips (md_mipmap), a word a texel */
@@ -640,7 +640,7 @@ static int bake(struct md_model *o)
 }
 
 /* A file of the blob opened: a version 2 model where it is; a version 3
-   one (glb's) unpacked into version 2 in the room left after *used, with
+   or 4 one (glb's) unpacked into version 2 in the room left after *used, with
    its work just past it, which the next model may then take. */
 static uint32_t unpacked[MD_UNPACKED / 4];
 
