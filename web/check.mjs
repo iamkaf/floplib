@@ -350,7 +350,7 @@ try {
       if (Q !== P) await Q.S("Page.close").catch(() => {});
     }
     const all = heard.every(h => /^\w+ [\d.]+$/.test(h));
-    result("sound", all, `the core's${fromSteps ? ", in the steps," : ""} played through each path, peak: ${heard.join(", ")}`);
+    result("sound", all, `the core's${fromSteps ? ", in the steps," : ","} played through each path, peak: ${heard.join(", ")}`);
   }
 
   // the save, on the site of the steps
