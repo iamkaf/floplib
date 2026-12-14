@@ -276,7 +276,8 @@ static inline int flop_key(const struct flop_input *in, unsigned k)
    window that fits the screen (1 to 8), once, before flop_init. flop_icon
    gives the game's icon at a side it has (64 or 32), or 0: side by side
    pixels, row by row, each 0xAARRGGBB as four bytes, little-endian, at any
-   alignment. */
+   alignment: base/icon.h finds it in the data file's ICON section, which
+   pack/icon.c makes. */
 #define FLOP_WANT_WINDOW  1u     /* a window, not the whole screen */
 #define FLOP_WANT_POINTER 2u     /* the core draws its pointer */
 #define FLOP_WANT_MOUSE   4u     /* the core turns a view by the mouse */

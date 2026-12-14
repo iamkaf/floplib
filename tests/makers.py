@@ -1,6 +1,6 @@
 """tests/makers.py: floplib's makers in C (pack/tunes.c, pack/words.c,
-pack/sounds.c) held to the Python (pack/tunes.py, pack/words.py,
-pack/sounds.py), the reference, byte for byte. Run from the repository's root:
+pack/sounds.c, pack/icon.c) held to the Python (pack/tunes.py,
+pack/words.py, pack/sounds.py, pack/icon.py), the reference, byte for byte. Run from the repository's root:
 
   python3 tests/makers.py [--game DIR ...]
 
@@ -19,12 +19,18 @@ alike from both and alike with the Python's section:
   full scale, noise), in mu-law and in ADPCM, and of texts made at random
   from every word it knows; and refuses the texts and WAVs the Python
   refuses;
-- nothing of an empty --tunes, --cast or --sounds, as the Python's pack()
+- ICON of masters made at random, of every side's ratio and every PNG
+  filter, their alpha of every kind, alike with Pillow's own reduction
+  where Pillow is installed; and refuses the masters the Python refuses;
+  and base/icon.h, built by gcc and by clang, finds each picture in it,
+  and none in a section cut short;
+- nothing of an empty --tunes, --cast, --sounds or --icon, as the Python's pack()
   makes nothing when it is not asked for.
 
 --game DIR holds them to a game's own: DIR/manifest.h, its music
-(DIR/content/music/tunes.txt), its cast and lines (DIR/content/words/) and
-its recordings (DIR/content/sounds/sounds.txt), whichever it has.
+(DIR/content/music/tunes.txt), its cast and lines (DIR/content/words/),
+its recordings (DIR/content/sounds/sounds.txt) and its icon
+(DIR/content/art/icon.png), whichever it has.
 
 Python here is only the test and its reference: the makers are C, and
 need none."""
@@ -39,10 +45,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "build", "tests", "makers")
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(ROOT, "pack"))
+import icon  # noqa: E402  pack/icon.py
 import sounds  # noqa: E402  pack/sounds.py
 import struct  # noqa: E402
 import tunes  # noqa: E402  pack/tunes.py
 import words  # noqa: E402  pack/words.py
+import zlib  # noqa: E402
 fails = []
 SPACES = [" ", "  ", "\t", "  ", "　", "   "]
 
@@ -60,7 +68,8 @@ def build():
     for cc in ("gcc", "clang"):
         made[cc] = {}
         for name, sources in (("tunes", ["pack/tunes.c"]), ("words", ["pack/words.c", "yapper/yapper.c"]),
-                              ("sounds", ["pack/sounds.c"])):
+                              ("sounds", ["pack/sounds.c"]), ("icon", ["pack/icon.c"]),
+                              ("find", ["tests/icon.c"])):
             exe = os.path.join(OUT, f"{name}-{cc}")
             r = subprocess.run([cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", *sources, "-o", exe, "-lm"],
                                cwd=ROOT, capture_output=True, text=True)
@@ -404,6 +413,94 @@ def check_sounds(made):
           f"{made_some} of 60 at random made and the rest refused by all three")
 
 
+def png(path, side, px, high=None, depth=8, kind=6, laced=0, rnd=None):
+    """A PNG of side * high RGBA pixels px, each row under a filter chosen
+    by rnd (0 when None), its header saying depth, kind and laced."""
+    high = high or side
+    stride, rows, prev = side * 4, bytearray(), bytes(side * 4)
+    for y in range(high):
+        line, f = px[y * stride:(y + 1) * stride], rnd.randrange(5) if rnd else 0
+        out = bytearray([f])
+        for i in range(stride):
+            a, b, c = line[i - 4] if i >= 4 else 0, prev[i], prev[i - 4] if i >= 4 else 0
+            p = a + b - c
+            pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+            guess = (0, a, b, (a + b) // 2, a if pa <= pb and pa <= pc else b if pb <= pc else c)[f]
+            out.append((line[i] - guess) & 255)
+        rows += out
+        prev = line
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", side, high, depth, kind, 0, 0, laced))
+                + chunk(b"IDAT", zlib.compress(bytes(rows))) + chunk(b"IEND", b""))
+    return path
+
+
+def master(rnd, side):
+    """side * side RGBA pixels: a rounded square, its edge's alpha soft,
+    on clear, with noise in its colours, as an icon is."""
+    px = bytearray()
+    for y in range(side):
+        for x in range(side):
+            d = max(abs(x - side / 2 + 0.5), abs(y - side / 2 + 0.5)) - side * 0.4
+            a = 255 if d < 0 else 0 if d > 6 else int(255 * (1 - d / 6))
+            a = rnd.choice([a, a, a, rnd.randrange(256)])
+            px += bytes((rnd.randrange(256), (x * 7) & 255, (y * 5) & 255, a))
+    return px
+
+
+def check_icon(made):
+    rnd, count = random.Random(3), 0
+    try:
+        from PIL import Image
+    except ImportError:
+        Image = None
+    for i, side in enumerate((64, 128, 192, 320, 256)):
+        path = png(os.path.join(OUT, f"icon-{side}.png"), side, master(rnd, side), rnd=rnd)
+        if not alike(f"a master of {side} pixels", icon, made, "icon", icon=path):
+            continue
+        count += 1
+        got = c(made["gcc"]["icon"], "--icon", path).split(b"\n", 1)[1]
+        if Image:
+            want, im = b"", Image.open(path).convert("RGBa")
+            for s in icon.SIDES:
+                p = im.resize((s, s), Image.Resampling.BOX).convert("RGBA").tobytes()
+                want += struct.pack("<I", s) + b"".join(bytes((p[j + 2], p[j + 1], p[j], p[j + 3]))
+                                                        for j in range(0, len(p), 4))
+            check(f"a master of {side} pixels as Pillow reduces it", got == want, "its pixels differ")
+        sec = os.path.join(OUT, "icon.sec")
+        with open(sec, "wb") as f:
+            f.write(got)
+        for cc, progs in made.items():
+            found = c(progs["find"], sec)
+            check(f"base/icon.h finds 64 and 32 pixels and no 16 ({cc})", found == b"4 16392 -1\n", repr(found))
+            with open(sec, "wb") as f:
+                f.write(got[:-1])
+            found = c(progs["find"], sec)
+            check(f"base/icon.h, a section cut short ({cc})", found == b"4 -1 -1\n", repr(found))
+            with open(sec, "wb") as f:
+                f.write(got)
+    bad = {
+        "RGB": dict(kind=2), "16-bit": dict(depth=16), "interlaced": dict(laced=1), "grey": dict(kind=0),
+    }
+    px = master(rnd, 64)
+    for what, how in bad.items():
+        count += alike(f"refused: a master {what}", icon, made, "icon", refuse=True,
+                       icon=png(os.path.join(OUT, "bad-icon.png"), 64, px, **how))
+    count += alike("refused: a master not square", icon, made, "icon", refuse=True,
+                   icon=png(os.path.join(OUT, "bad-icon.png"), 64, px[:64 * 32 * 4], high=32))
+    count += alike("refused: a master of 96 pixels", icon, made, "icon", refuse=True,
+                   icon=png(os.path.join(OUT, "bad-icon.png"), 96, master(rnd, 96)))
+    count += alike("refused: not a PNG", icon, made, "icon", refuse=True,
+                   icon=write(os.path.join(OUT, "bad-icon.png"), "not a picture\n"))
+    count += alike("refused: no file", icon, made, "icon", refuse=True, icon=os.path.join(OUT, "no-icon.png"))
+    count += alike("nothing of no master", icon, made, "icon", icon="")
+    print(f"  ok   ICON: {count} masters alike from the Python, gcc and clang"
+          f"{', and with Pillow' if Image else ' (no Pillow here to hold them to)'}; base/icon.h finds what they make")
+
+
 def check_game(made, root):
     manifest, music = os.path.join(root, "manifest.h"), os.path.join(root, "content/music/tunes.txt")
     cast, lines = os.path.join(root, "content/words/cast.txt"), os.path.join(root, "content/words/lines.txt")
@@ -417,6 +514,10 @@ def check_game(made, root):
     if os.path.isfile(cast):
         if alike(f"{cast} and lines.txt", words, made, "words", cast=cast, lines=lines):
             print(f"  ok   {cast} and lines.txt: WORD alike")
+    art = os.path.join(root, "content/art/icon.png")
+    if os.path.isfile(art):
+        if alike(f"{art}", icon, made, "icon", icon=art):
+            print(f"  ok   {art}: ICON alike")
 
 
 def main():
@@ -430,10 +531,11 @@ def main():
             sys.exit(__doc__)
     os.makedirs(OUT, exist_ok=True)
     made = build()
-    print("  ok   tunes.c, words.c and sounds.c built by gcc and clang")
+    print("  ok   tunes.c, words.c, sounds.c, icon.c and tests/icon.c built by gcc and clang")
     check_tunes(made)
     check_words(made)
     check_sounds(made)
+    check_icon(made)
     for g in games:
         check_game(made, g)
     if fails:

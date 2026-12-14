@@ -171,4 +171,4 @@ The importer names what it drops as it drops it: lines and points, morph targets
 
 ## Beside the models
 
-A model is one kind of what a game's data file holds. Two more are floplib's own, each made by a maker in C held to its Python byte for byte (`tests/makers.py`): TUNE, a game's music, made by `pack/tunes.c` and laid out in `sound/synth.c`'s header comment; and WORD, its cast and lines, made by `pack/words.c` and laid out in `pack/words.py`'s docstring. The data file around them is `pack/datafile.py`'s.
+A model is one kind of what a game's data file holds. Three more are floplib's own, each made by a maker in C held to its Python byte for byte (`tests/makers.py`): TUNE, a game's music, made by `pack/tunes.c` and laid out in `sound/synth.c`'s header comment; WORD, its cast and lines, made by `pack/words.c` and laid out in `pack/words.py`'s docstring; and ICON, its icon at 64 and 32 pixels, made by `pack/icon.c`, laid out in `pack/icon.py`'s docstring and read by `base/icon.h`. The data file around them is `pack/datafile.py`'s.
