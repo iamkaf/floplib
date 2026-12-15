@@ -4,8 +4,8 @@
    RD_WHOLE, and once for each size with RD_W and RD_H; each draws
    W x H, given as its arguments: a textured face across the view, faces
    of many ramps near and far, some of them leaving the picture at each
-   side, and words, at each corner and centred; and prints a hash of
-   the pixels. */
+   side, and words, at each corner and centred, and a pad's buttons
+   among words; and prints a hash of the pixels. */
 #include <stdio.h>
 #include <stdlib.h>
 #include "floplib.h"
@@ -69,6 +69,13 @@ int main(int argc, char **argv)
     tx_text(pixels, 4, 4, "TOP LEFT", 2, 0xfff1de);
     tx_text(pixels, w - 60, h - 20, "END", 2, 0xffca22);
     tx_centre(pixels, w / 2, h / 2, "THE MIDDLE", 3, 0xb8b9ed);
+    /* a pad's buttons in the words: an Xbox-style pad's letters, then a DualSense's shapes */
+    if (tx_glyph(TX_PAD_B[0]) != tx_glyph('B')) { fprintf(stderr, "TX_PAD_B is not B on an Xbox-style pad\n"); return 1; }
+    tx_text(pixels, 4, h - 40, TX_PAD_A " OK " TX_PAD_B " BACK", 2, 0xfff1de);
+    tx_pad = FLOP_KIND_DUALSENSE;
+    if (tx_glyph(TX_PAD_A[0]) == tx_glyph('A') || !tx_glyph(TX_PAD_Y[0])) { fprintf(stderr, "TX_PAD_ not a DualSense's\n"); return 1; }
+    tx_text(pixels, 4, h - 20, TX_PAD_A " OK " TX_PAD_B " BACK " TX_PAD_X TX_PAD_Y, 2, 0xfff1de);
+    tx_pad = 0;
     uint32_t hash = 2166136261u;
     for (int i = 0; i < w * h; i++) hash = (hash ^ pixels[i]) * 16777619u;
     printf("%d x %d: %08x\n", w, h, hash);
