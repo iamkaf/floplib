@@ -3,7 +3,7 @@
 # from, with the core in WebAssembly and the data file inside it. Run from
 # the game's root.
 #
-#   floplib/web/build --game [--data FILE] [--icons DIR] [--credits TEXT] [MANIFEST [OUT]]
+#   floplib/web/build --game [--gpu] [--data FILE] [--icons DIR] [--credits TEXT] [MANIFEST [OUT]]
 #   floplib/web/build --core "OBJECTS" [--data FILE] [--icons DIR] [--credits TEXT] [MANIFEST [OUT]]
 #   floplib/web/build --flags
 #
@@ -22,6 +22,14 @@
 #                           browser opens from a plain folder or from disk
 #   OUT/web/GAME_ID.wasm    the module alone: the core and main.c, for a
 #                           harness (tests/web)
+#
+# --gpu makes a page that draws the game on the GPU (gpu.js, WebGL2), the
+# same picture: the core, compiled by cc-gpu, keeps each frame as a list
+# (render/list.h), which takes a fraction of the time drawing it does. In a
+# browser without WebGL2, or with ?soft, the same page plays as any other,
+# and it does from the first frame that holds what a list cannot. For a game
+# that draws with floplib's renderer, a picture of one size, RD_CLEAN;
+# hold it with check.mjs --needs gpu.
 #
 # TEXT, if given, is the game's credits and notices, a plain text file
 # (pack/credits makes it): copied beside the page as OUT/web/credits.txt,
@@ -57,11 +65,12 @@ set -eu
 fl=$(cd "$(dirname "$0")/.." && pwd)
 FLAGS="--target=wasm32 -msimd128 -mbulk-memory -mnontrapping-fptoint -ffreestanding -nostdlib
        -fno-stack-protector -ffunction-sections -fdata-sections"
-core= data= icons= credits= game=
+core= data= icons= credits= game= gpu=
 while :; do
     case ${1-} in
     --flags) echo $FLAGS; exit 0 ;;
     --game) game=1; shift ;;
+    --gpu) gpu=1; shift ;;
     --core) core=$2; shift 2 ;;
     --data) data=$2; shift 2 ;;
     --icons) icons=$2; shift 2 ;;
@@ -70,6 +79,7 @@ while :; do
     esac
 done
 [ -n "$core$game" ] || { sed -n '2,8s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+[ -z "$gpu" ] || [ -n "$game" ] || { echo "web/build: --gpu compiles the core itself: --game" >&2; exit 2; }
 [ -z "$icons" ] || [ -d "$icons" ] || { echo "web/build: no icons at $icons" >&2; exit 2; }
 [ -z "$credits" ] || [ -f "$credits" ] || { echo "web/build: no credits at $credits" >&2; exit 2; }
 # An HTML comment ends at its first -->, so the credits may not hold one.
@@ -99,12 +109,13 @@ if [ -n "$game" ]; then
     [ -n "$build" ] || { echo "web/build: --game, and $manifest names no GAME_CORE" >&2; exit 2; }
     rm -rf "$o/core"
     mkdir -p "$o/core"
-    CC=$fl/web/cc FLOPLIB_WEB_MANIFEST=$(cd "$(dirname "$manifest")" && pwd)/$(basename "$manifest") "$build" --objects "$o/core"
+    CC=$fl/web/cc${gpu:+-gpu} FLOPLIB_WEB_MANIFEST=$(cd "$(dirname "$manifest")" && pwd)/$(basename "$manifest") "$build" --objects "$o/core"
     core=$(ls "$o/core"/*.o)
 fi
 rm -f "$o/main.o" "$o/$id.wasm" "$o/index.html" "$o/manifest.webmanifest" "$o/sw.js" "$o/credits.txt" "$o/apple-touch-180.png" \
       "$o/icon-192.png" "$o/icon-512.png" "$o/maskable-512.png"
 
+[ -z "$gpu" ] || FLAGS="$FLAGS -DRD_LIST=1"
 # shellcheck disable=SC2086
 if [ -n "${FLOPLIB_CC-}" ]; then
     $FLOPLIB_CC --into "$o" clang $FLAGS -std=c11 -O2 -Wall -Wextra -Werror -include "$manifest" -c "$fl/web/main.c"
@@ -123,6 +134,7 @@ done
 # shellcheck disable=SC2086
 wasm-ld --no-entry --gc-sections --strip-all -z stack-size=8388608 --stack-first \
     --max-memory=1073741824 --export=__heap_base $EXPORTS \
+    --export-if-defined=web_arm --export-if-defined=web_listed --export-if-defined=web_list \
     --export-if-defined=flop_touch --export-if-defined=flop_time --export-if-defined=flop_size --export-if-defined=flop_band \
     -o "$o/$id.wasm" "$o/main.o" $core
 
@@ -187,6 +199,11 @@ fill() { sed "s|@TITLE@|$title|g; s|@COLOR@|$colour|g"; }
     printf '</script>\n<script type="application/octet-stream" id="data">'
     base64 -w0 "$data"
     printf '</script>\n'
+    if [ -n "$gpu" ]; then
+        echo '<script>'
+        cat "$fl/web/gpu.js"
+        echo '</script>'
+    fi
     sed '1,/<!--@CORE@-->/d' "$fl/web/shell.html"
 } > "$o/index.html.tmp"
 mv "$o/index.html.tmp" "$o/index.html"

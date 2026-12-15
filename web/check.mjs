@@ -5,7 +5,7 @@
 // web/chrome.mjs, plays it muted, with no window. Node 22 or later.
 //
 //   node floplib/web/check.mjs DIR [--needs LIST] [--steps FILE] [--size WxH]
-//        [--shot FILE] [--keep]
+//        [--shot FILE] [--keep] [--off PERCENT] [--gpu-shots DIR]
 //
 // DIR is served on localhost, a secure context, as a site would serve it,
 // and the page is opened held (?hold): it ticks only when the check ticks
@@ -48,9 +48,21 @@
 //             above and must change the game; a key hides them, and a
 //             pad's button
 //   full      Alt+Enter takes the page full screen, and again back
+//   gpu       where the page draws on the GPU (web/build --gpu; every part
+//             above plays it with ?soft): the steps again, the page's
+//             ticks listed and drawn by WebGL, each beside a second copy
+//             of the module that draws its own picture from the same
+//             input. flop_hash is the same on every tick; on one tick in
+//             ten the page's picture is the module's: of their pixels, all
+//             but --off in a hundred (5) within 24 of 255 in each channel,
+//             and no 16 by 16 of them further than 16 off on average, so a
+//             part missing is seen however small; and no frame is one the
+//             page falls back to software for. Chrome draws the WebGL in
+//             software here, alike on every machine. --gpu-shots DIR keeps
+//             the worst tick's two pictures.
 //
 // --needs lists what must pass (boot always): any of keys, mouse, touch,
-// pad, controls, sound, save, offline, install, full; "keys,sound" when not given.
+// pad, controls, sound, save, offline, install, full, gpu; "keys,sound" when not given.
 // What is not needed is said, not failed. --steps FILE is what the player
 // does before the save, a JSON list, each {"tick": N, ...} with one of
 //   "key": CODE, "down": B      a key (KeyboardEvent.code); without "down",
@@ -78,7 +90,7 @@ import { fileURLToPath } from "node:url";
 import { chrome } from "./chrome.mjs";
 
 const args = process.argv.slice(2);
-let dir = null, needs = "keys,sound", stepsFile = null, size = "1280x720", shot = null, keep = false;
+let dir = null, needs = "keys,sound", stepsFile = null, size = "1280x720", shot = null, keep = false, off = 5, gpuShots = null;
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
   if (a === "--needs") needs = args[++i];
@@ -86,6 +98,8 @@ for (let i = 0; i < args.length; i++) {
   else if (a === "--size") size = args[++i];
   else if (a === "--shot") shot = args[++i];
   else if (a === "--keep") keep = true;
+  else if (a === "--off") off = Number(args[++i]);
+  else if (a === "--gpu-shots") gpuShots = args[++i];
   else dir = a;
 }
 if (!dir || !existsSync(join(dir, "index.html"))) {
@@ -94,7 +108,7 @@ if (!dir || !existsSync(join(dir, "index.html"))) {
   process.exit(2);
 }
 const need = new Set(needs.split(",").filter(Boolean));
-const PARTS = ["keys", "mouse", "touch", "pad", "controls", "sound", "save", "offline", "install", "full"];
+const PARTS = ["keys", "mouse", "touch", "pad", "controls", "sound", "save", "offline", "install", "full", "gpu"];
 for (const n of need) if (!PARTS.includes(n)) { console.error(`web/check.mjs: --needs ${n}? (${PARTS.join(", ")})`); process.exit(2); }
 const steps = stepsFile ? JSON.parse(readFileSync(stepsFile, "utf8")) : [];
 const [vw, vh] = size.split("x").map(Number);
@@ -105,7 +119,7 @@ const sum = (() => {
   const h = createHash("sha256");
   for (const f of readdirSync(dir).sort()) if (statSync(join(dir, f)).isFile()) h.update(f + "\0").update(readFileSync(join(dir, f)));
   for (const f of ["check.mjs", "chrome.mjs"]) h.update(readFileSync(join(here, f)));
-  h.update(JSON.stringify([[...need].sort(), steps, size]));
+  h.update(JSON.stringify([[...need].sort(), steps, size, off]));
   return h.digest("hex");
 })();
 const kept = join(process.env.XDG_CACHE_HOME || join(process.env.HOME || "/tmp", ".cache"), "floplib", "web", sum);
@@ -130,9 +144,11 @@ function serve() {
   return new Promise(r => server.listen(0, "127.0.0.1", () => r({ url: `http://localhost:${server.address().port}/`, server })));
 }
 
-const browser = await chrome({ size: [vw, vh] });
+const listed = readFileSync(join(dir, "index.html"), "utf8").includes("function flopGpu(");   /* web/build --gpu's */
+const browser = await chrome({ size: [vw, vh], gl: listed });
 if (!browser) { console.log("skip web: no Chrome or Chromium on this machine"); process.exit(0); }
 const servers = [];
+const HOLD = listed ? "?hold&soft" : "?hold";      /* the core's own picture, whose pixels the parts below read */
 const said = {}, fails = [];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 function result(part, ok, words) {
@@ -213,11 +229,96 @@ const mouse = (S, type, x, y, buttons = 0) => S("Input.dispatchMouseEvent", { ty
   buttons, clickCount: type === "mouseMoved" ? 0 : 1 });
 const touch = (S, type, pts) => S("Input.dispatchTouchEvent", { type, touchPoints: pts.map(([x, y], i) => ({ x, y, id: i + 1, radiusX: 4, radiusY: 4, force: 1 })) });
 
+// the steps played on page Q, held, from its first tick to 60 past the last
+// of them, each tick by tick()
+async function play(Q, tick) {
+  const last = steps.reduce((m, s) => Math.max(m, s.tick), 0);
+  const at = await Q.ev("flop.at(0, 0).concat(flop.at(1, 1))");
+  const px = (x, y) => [at[0] + (x * (at[2] - at[0])), at[1] + (y * (at[3] - at[1]))];
+  for (let t = 0; t <= last + 60; t++) {
+    for (const st of steps.filter(s => s.tick === t)) {
+      if (st.key) {
+        if (st.down !== false) await key(Q.S, st.key, true);
+        if (st.down === undefined) { await tick(); await key(Q.S, st.key, false); }
+        else if (st.down === false) await key(Q.S, st.key, false);
+      } else if (st.click) {
+        const [x, y] = px(...st.click);
+        await mouse(Q.S, "mouseMoved", x, y); await mouse(Q.S, "mousePressed", x, y, 1);
+        await tick(); await mouse(Q.S, "mouseReleased", x, y);
+      } else if (st.touch) {
+        await Q.S("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+        await touch(Q.S, st.touch.length ? "touchStart" : "touchEnd", st.touch.map(p => px(...p)));
+      } else if (st.pad) await Q.ev(`__pad(${st.pad[0]}, ${JSON.stringify(st.pad[1] || [0, 0, 0, 0])}), 0`);
+      else if (st.control) {
+        const [name, lean] = st.control.split(":"), [dx, dy] = lean ? lean.split(",").map(Number) : [0, 0];
+        const c = (await Q.ev("flop.controls")).find(c => c.label === name || c.kind === name);
+        if (!c) throw new Error(`steps: no control ${name} on the page`);
+        await Q.S("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+        await touch(Q.S, "touchStart", [[c.x + dx * c.r, c.y + dy * c.r]]);
+        await tick(); await touch(Q.S, "touchEnd", []);
+      }
+    }
+    await tick();
+  }
+}
+
+// The part gpu's half in the page: a second copy of the module, its memory
+// the page's own at the start, never armed (web_arm), given each tick the
+// input the page gave its own. tick() is whether the two are in one state
+// after it, and the page's frame was listed; look() compares the page's
+// picture with the copy's.
+const TWIN = `(async () => {
+  const bytes = Uint8Array.from(atob(document.getElementById("core").textContent), c => c.charCodeAt(0));
+  const X = flop.exports, T = (await WebAssembly.instantiate(bytes, {})).instance.exports;
+  T.memory.grow((X.memory.buffer.byteLength - T.memory.buffer.byteLength) / 65536);
+  new Uint8Array(T.memory.buffer).set(new Uint8Array(X.memory.buffer));
+  T.web_arm(0);
+  const copy = (at, n) => new Uint8Array(T.memory.buffer, at, n).set(new Uint8Array(X.memory.buffer, at, n));
+  const g = document.getElementById("screen").getContext("2d");
+  let t = 0, worst = { off: -1 };
+  window.__twin = {
+    tick() {
+      flop.tick(1);
+      copy(X.web_input(), 228); copy(X.web_touch(), 64); copy(X.web_time(), 264);
+      if (T.flop_touch) T.flop_touch(T.web_touch());
+      if (T.flop_time) T.flop_time(T.web_time());
+      const [w, h] = flop.size;
+      T.web_tick(w, h, 0);
+      if (T.flop_save(T.web_slot(), 0) > 0) T.flop_saved(0);
+      t++;
+      return X.flop_hash() !== T.flop_hash() ? "state" : X.web_listed() < 0 ? "drawn" : "";
+    },
+    look() {
+      const [w, h] = flop.size, a = g.getImageData(0, 0, w, h).data, b = new Uint8ClampedArray(T.memory.buffer, T.web_rgba(w * h), 4 * w * h);
+      let off = 0, block = 0, at = null;
+      for (let y = 0; y < h; y += 16) for (let x = 0; x < w; x += 16) {
+        const sum = [0, 0, 0];
+        let n = 0;
+        for (let j = y; j < Math.min(h, y + 16); j++) for (let i = x; i < Math.min(w, x + 16); i++, n++) {
+          let most = 0;
+          for (let c = 0; c < 3; c++) { const d = a[4 * (j * w + i) + c] - b[4 * (j * w + i) + c]; sum[c] += d; most = Math.max(most, Math.abs(d)); }
+          off += most > 24;
+        }
+        const m = Math.max(...sum.map(v => Math.abs(v) / n));
+        if (m > block) block = m, at = [x, y];
+      }
+      const r = { tick: t, off: 100 * off / (w * h), block, at };
+      if (r.block + r.off > (worst.block || 0) + worst.off) worst = { ...r, gpu: a, core: b.slice() };
+      return r;
+    },
+    shots() {
+      const [w, h] = flop.size;
+      return [worst.gpu, worst.core].map(p => { const c = document.createElement("canvas"); c.width = w, c.height = h;
+        c.getContext("2d").putImageData(new ImageData(p, w, h), 0, 0); return c.toDataURL().split(",")[1]; });
+    },
+  };
+})()`;
+
 let code = 0;
 try {
   const { url, server } = await serve();
   servers.push(server);
-  const P = await open(url + "?hold");
+  const P = await open(url + HOLD);
   const { S, ev } = P;
 
   // boot
@@ -363,42 +464,12 @@ try {
   // try above was silent
   const site = await serve();
   servers.push(site.server);
-  const V = await open(site.url + "?hold");
+  const V = await open(site.url + HOLD);
   const heardSteps = { e: 0, got: [] };
-  if (V.ok) {
-    const tickV = async () => {
-      const r = await V.ev("__c.run(1, true)");
-      if ((r.e || heardSteps.got.length) && heardSteps.got.length < 120) heardSteps.e += r.e, heardSteps.got.push(...r.got);
-    };
-    const last = steps.reduce((m, s) => Math.max(m, s.tick), 0);
-    const at = await V.ev("flop.at(0, 0).concat(flop.at(1, 1))");
-    const px = (x, y) => [at[0] + (x * (at[2] - at[0])), at[1] + (y * (at[3] - at[1]))];
-    for (let t = 0; t <= last + 60; t++) {
-      for (const st of steps.filter(s => s.tick === t)) {
-        if (st.key) {
-          if (st.down !== false) await key(V.S, st.key, true);
-          if (st.down === undefined) { await tickV(); await key(V.S, st.key, false); }
-          else if (st.down === false) await key(V.S, st.key, false);
-        } else if (st.click) {
-          const [x, y] = px(...st.click);
-          await mouse(V.S, "mouseMoved", x, y); await mouse(V.S, "mousePressed", x, y, 1);
-          await tickV(); await mouse(V.S, "mouseReleased", x, y);
-        } else if (st.touch) {
-          await V.S("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
-          await touch(V.S, st.touch.length ? "touchStart" : "touchEnd", st.touch.map(p => px(...p)));
-        } else if (st.pad) await V.ev(`__pad(${st.pad[0]}, ${JSON.stringify(st.pad[1] || [0, 0, 0, 0])}), 0`);
-        else if (st.control) {
-          const [name, lean] = st.control.split(":"), [dx, dy] = lean ? lean.split(",").map(Number) : [0, 0];
-          const c = (await V.ev("flop.controls")).find(c => c.label === name || c.kind === name);
-          if (!c) throw new Error(`steps: no control ${name} on the page`);
-          await V.S("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
-          await touch(V.S, "touchStart", [[c.x + dx * c.r, c.y + dy * c.r]]);
-          await tickV(); await touch(V.S, "touchEnd", []);
-        }
-      }
-      await tickV();
-    }
-  }
+  if (V.ok) await play(V, async () => {
+    const r = await V.ev("__c.run(1, true)");
+    if ((r.e || heardSteps.got.length) && heardSteps.got.length < 120) heardSteps.e += r.e, heardSteps.got.push(...r.got);
+  });
   const fromSteps = !loud.e && heardSteps.e > 0;
   if (fromSteps) loud = { e: heardSteps.e, got: heardSteps.got };
 
@@ -407,7 +478,7 @@ try {
   else {
     const heard = [];
     for (const path of ["worklet", "buffers", "script"]) {
-      const Q = path === "worklet" ? P : await open(url + "?hold&sound=" + path);
+      const Q = path === "worklet" ? P : await open(url + HOLD + "&sound=" + path);
       if (!Q.ok) { heard.push(`${path}: the page did not start`); continue; }
       await key(Q.S, "F13", true); await key(Q.S, "F13", false);   /* a key that is no game's: the page's sound starts */
       const peak = await Q.ev(`(async () => {
@@ -435,7 +506,7 @@ try {
   if (!V.ok) result("save", false, "the page did not start on a second site");
   else {
     const before = await V.ev("localStorage.getItem(flop.save) || ''");
-    const again = await V.go(site.url + "?hold");
+    const again = await V.go(site.url + HOLD);
     const after = await V.ev("localStorage.getItem(flop.save) || ''").catch(() => "");
     const took = again ? await V.ev("flop.kept") : 0;
     result("save", !!after && took === 1, !after ? "no save written by the steps or as the page went" :
@@ -449,7 +520,7 @@ try {
         if (!navigator.serviceWorker.controller) await new Promise(r => navigator.serviceWorker.addEventListener("controllerchange", r));
         return true; })()`, true).catch(() => false);
       await V.ev(`fetch("__gone").catch(() => 0), 0`);
-      const off = ready && await V.go(site.url + "?hold");
+      const off = ready && await V.go(site.url + HOLD);
       const offKept = off ? await V.ev("flop.kept") : 0;
       result("offline", off, off ? `opens with the server gone${after ? offKept === 1 ? ", and takes its save" : ", but its save not" : ""}` :
         "the page did not open with the server gone");
@@ -464,6 +535,38 @@ try {
       for (const i of icons) if (!await ev(`fetch(${JSON.stringify(i.src)}).then(r => r.ok, () => false)`, true)) missing.push(i.src);
       result("install", !errs.length && !missing.length, errs.length ? errs.join("; ") : missing.length ? `its icons not served: ${missing.join(", ")}` :
         `installable, ${icons.length} icons`);
+    }
+  }
+
+  // the GPU's picture, on a site of its own
+  if (!listed) result("gpu", false, "the page draws in software (web/build --gpu makes one that does not)");
+  else {
+    const own = await serve();
+    servers.push(own.server);
+    const G = await open(own.url + "?hold"), looks = [];
+    let state = 0, drawn = 0, t = 0;
+    if (G.ok && await G.ev("flop.drawn") === "gpu") {
+      await G.ev(TWIN, true);
+      await play(G, async () => {
+        const r = await G.ev("__twin.tick()");
+        if (r === "state" && !state) state = t + 1;
+        if (r === "drawn" && !drawn) drawn = t + 1;
+        if (t++ % 10 === 0) looks.push(await G.ev("__twin.look()"));
+      });
+    }
+    const by = await G.ev("flop.drawn").catch(() => "the page did not start");
+    const worst = k => looks.reduce((m, l) => l[k] > m[k] ? l : m, looks[0]);
+    if (gpuShots && looks.length) {
+      mkdirSync(gpuShots, { recursive: true });
+      (await G.ev("__twin.shots()")).forEach((b, i) => writeFileSync(join(gpuShots, ["gpu.png", "core.png"][i]), Buffer.from(b, "base64")));
+    }
+    if (G.errors.length) result("gpu", false, G.errors[0]);
+    else if (by !== "gpu" || drawn) result("gpu", false, `drawn by the core${drawn ? ", from tick " + drawn : ""}: ${by}`);
+    else if (state) result("gpu", false, `the game plays otherwise listed than drawn, from tick ${state}`);
+    else {
+      const o = worst("off"), b = worst("block");
+      result("gpu", o.off <= off && b.block <= 16, `${t} ticks alike listed and drawn; of ${looks.length} pictures, at most ${o.off.toFixed(2)}% of pixels off (tick ${o.tick}), ` +
+        `16 by 16 of them ${b.block.toFixed(1)} of 255 (tick ${b.tick}${b.at ? `, at ${b.at.join(", ")}` : ""})`);
     }
   }
   if (P.errors.length) fails.push(`the page's errors: ${P.errors.join("; ")}`);

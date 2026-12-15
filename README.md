@@ -133,13 +133,16 @@ A manifest may include the game's own and change `GAME_W` and `GAME_H` (and `RD_
 
 `node floplib/web/page.mjs build/web/index.html --touch` plays the page in a headless Chrome at a phone's size and times its ticks; it can take a still or a clip, play fingers from a script, and say what stops a served page installing (`--install`).
 
+`web/build --game --gpu` makes a page that draws a 3D game on the GPU, at the game's own size and as the core draws it. The renderer fills most of a 3D tick's time, so a web build needn't: the core keeps each frame as a list of triangles, lit and fogged (`render/list.h`, `RD_LIST`), and `web/gpu.js` draws them in WebGL2 by the renderer's own rules, down to its depth, its texels and its smaller images. Everything the game decides runs as ever, so its saves and sessions are the same. A browser without WebGL2 plays the same page drawn by the core. It is for a game that draws with floplib's renderer and its clean finish (`RD_CLEAN`); a game that makes an image again in place says so with `dr_img_changed`, and one that darkens or reads the picture's own buffers would lose that: hold it with `web/check.mjs --needs gpu`, which compares the two pictures. A floppy's build carries none of it.
+
 `node floplib/web/check.mjs build/web --needs keys,sound,save --steps save.json` holds a web build to working in a browser. It serves the page on localhost and plays it tick by tick in a headless Chrome, and checks that:
 
 - it boots and draws;
 - each device (keys, mouse, a finger, a pad, each on-screen control) changes the game, tried on a copy of the module's memory;
 - the core's sound comes out of each of the page's three sound paths, rendered and never heard;
 - the steps' save survives a reload and the core takes it back;
-- it opens with the server gone, installs where it has a manifest, and goes full screen on Alt+Enter.
+- it opens with the server gone, installs where it has a manifest, and goes full screen on Alt+Enter;
+- a page built with `--gpu` shows the picture the core draws, and plays alike.
 
 `--needs` says which must pass; the rest are reported. `--keep` passes a build that passed before without playing it. A game's landing runs it after its quick check (`land/`'s `check.web`).
 
@@ -202,7 +205,7 @@ A picture drawn at the window's size spends most of its time in its bands, and m
 |---|---|
 | `floplib.h` | The contract between a core and a shell. Start here. |
 | `linux/` | The Linux shell: a static x86-64 program with no C library. It talks to X11 and PulseAudio directly, reads pads through evdev, and reads a DualSense through hidraw. Over USB, a DualSense's haptics go to its own sound card (`hap.c`). |
-| `web/` | The web shell: the core in WebAssembly and a page (`shell.html`) with a canvas, Web Audio, the keyboard, the mouse, the Gamepad API, touch and `localStorage`, in one HTML file (`build`, with `cc` for a core's own build); `page.mjs` plays a page in a headless Chrome, `check.mjs` holds a game's web build to working there (`chrome.mjs` starts the browser for both). |
+| `web/` | The web shell: the core in WebAssembly and a page (`shell.html`) with a canvas, Web Audio, the keyboard, the mouse, the Gamepad API, touch and `localStorage`, in one HTML file (`build`, with `cc` for a core's own build; `--gpu`, with `cc-gpu`, draws with `gpu.js`); `page.mjs` plays a page in a headless Chrome, `check.mjs` holds a game's web build to working there (`chrome.mjs` starts the browser for both). |
 | `windows/` | The Windows shell: Win32, waveOut, XInput, and a DualSense through HID, its haptics over USB going to its own sound card (`hap.c`). It is cross-built on Linux with clang and lld-link. |
 | `render/` | A software 3D renderer: textured, lit and fogged polygons, terrain, sky and shadows, configured in a game's own `render-game.h` (`render/game.h` lists the options; `RD_ROLL` rolls the view, for a game that flies). `particle.h` draws fire, smoke, sparks, debris and trails. `text.c` is a 5×7 font at any scale. `ink.c` is the HUD of a game drawn at the window's size: boxes, lines, rings, curved paths and words in an outline font (Noto Serif, or the game's own via `RD_INK_FONT` and `tools/inkfont`), smooth at any size. |
 | `base/` | Helpers for the core: fixed-point maths, SSE2, data-file sections, loading a core from the data file, the loading picture, the game's icon (`icon.h`), key tables, the DualSense, the save in two slots, the same on every shell and the web (`save.h`), and the feel of a blow (`jolt.h`: hit-stop, slow motion, a shaken view and a pad's thumps). |

@@ -3,7 +3,9 @@
 // nothing downloaded. web/page.mjs and web/check.mjs use it. Node 22 or
 // later.
 //
-//   const c = await chrome({ size: [w, h] })   null: no Chrome here
+//   const c = await chrome({ size: [w, h] })   null: no Chrome here; gl: its
+//                                              WebGL drawn in software, alike
+//                                              on every machine, no GPU asked
 //   const s = await c.page()                   a new tab: s(method, params)
 //   s.on(f)                                    f(message) for each of its events
 //   await c.close()
@@ -20,13 +22,14 @@ function which(names) {
   return null;
 }
 
-export async function chrome({ size = [390, 844] } = {}) {
+export async function chrome({ size = [390, 844], gl = false } = {}) {
   const exe = process.env.CHROME || which(["google-chrome", "chromium", "chromium-browser", "google-chrome-stable"]);
   if (!exe) return null;
   const profile = mkdtempSync(join(tmpdir(), "flop-page-"));
   const proc = spawn(exe, ["--headless=new", "--remote-debugging-pipe", "--mute-audio", "--no-first-run",
     "--no-default-browser-check", "--disable-extensions", "--disable-background-timer-throttling",
     "--disable-renderer-backgrounding", "--autoplay-policy=no-user-gesture-required",
+    ...(gl ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] : []),
     `--user-data-dir=${profile}`, `--window-size=${size[0]},${size[1]}`, "about:blank"],
     { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], detached: true });   /* a group of its own, to end whole */
   const toChrome = proc.stdio[3], fromChrome = proc.stdio[4];

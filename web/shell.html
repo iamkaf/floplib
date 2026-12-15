@@ -12,6 +12,11 @@
        large as fits, centred, in portrait and landscape; by a fraction only
        where even one whole time is too large. A sized game (GAME_MAX_W) is
        drawn at the page's size in CSS pixels, up to its most.
+     - In a page made to (web/build --gpu), the GPU draws the picture from a
+       list the core keeps in place of drawing it (gpu.js), and it is laid
+       on the canvas as any is. Without WebGL2, while the browser has taken
+       the context back, after a frame that held what a list cannot, or
+       with ?soft, the core draws it.
      - The sound plays through Web Audio, an AudioWorklet fed each tick's
        samples (without a secure context, each tick's a buffer started on
        the sound's clock), which waits for three ticks of them before it plays (a
@@ -173,7 +178,22 @@ function layout() {
   Object.assign(canvas.style, { left: left + "px", top: topPx + "px", width: cssW + "px", height: cssH + "px" });
   shape = -1;
 }
+/* what the GPU is doing, for ?stats and a check: "gpu", or why the core draws */
+let gpu = null, drawnBy = X.web_arm ? "no WebGL2" : "software";
+if (X.web_arm && query.has("soft")) drawnBy = "asked for software";
+else if (X.web_arm) {
+  try { gpu = flopGpu(X); if (gpu) drawnBy = "gpu"; } catch (e) { drawnBy = "WebGL2: " + e.message; }
+}
 function draw() {
+  const lacks = X.web_arm ? X.web_listed() : -1;
+  if (lacks >= 0) {
+    if (!lacks && gpu && gpu.draw()) { g.drawImage(gpu.canvas, 0, 0); return; }
+    /* this frame is in the list alone: the last picture stays up for it, and
+       the core draws the next, until the context is back or, for a frame the
+       GPU cannot show, from here on */
+    if (gpu && gpu.ready) gpu = null, drawnBy = lacks ? "a frame lacks " + lacks : "its images do not fit the GPU";
+    return;
+  }
   const n = picW * picH;
   g.putImageData(new ImageData(new Uint8ClampedArray(mem.buffer, X.web_rgba(n), 4 * n), picW, picH), 0, 0);
 }
@@ -716,6 +736,7 @@ function tick(skip) {
   const bits = input();
   stampTick();
   madeFrames += SAMPLES;
+  if (X.web_arm) X.web_arm(gpu && gpu.ready ? 1 : 0);
   const t0 = performance.now();
   const quit = X.web_tick(picW, picH, skip ? 1 : 0);
   times.push(performance.now() - t0);
@@ -801,7 +822,7 @@ function frame(now) {
     fps = frames, frames = 0, second = now;
     if (stats) {
       const s = [...times].sort((a, b) => a - b);
-      statsEl.textContent = `${fps} fps  tick ${s[s.length >> 1].toFixed(2)} ms median, ${s[Math.floor(s.length * 0.95)].toFixed(2)} p95`;
+      statsEl.textContent = `${fps} fps  tick ${s[s.length >> 1].toFixed(2)} ms median, ${s[Math.floor(s.length * 0.95)].toFixed(2)} p95${X.web_arm ? "  " + drawnBy : ""}`;
     }
   }
 }
@@ -813,6 +834,7 @@ function frame(now) {
    the page, and shown or not */
 window.flop = { exports: X, times, get fps() { return fps; }, name: NAME, id: ID, save: saveKey, bad, kept: X.web_kept(),
   get audio() { return audio; }, get out() { return out; }, get node() { return node; }, play: f => node && play(f),
+  get drawn() { return drawnBy; },
   get hold() { return hold; }, set hold(v) { hold = !!v; },
   tick: n => { for (let i = 0; i < (n || 1) && !ended; i++) tick(false); draw(); cursor(); },
   at: (x, y) => [left + (x + 0.5) * scale, topPx + (y + 0.5) * scale], get size() { return [picW, picH]; }, release,

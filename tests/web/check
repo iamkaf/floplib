@@ -18,7 +18,8 @@
 # the stick moves the square; and web/check.mjs, a game's check of its web
 # build, on the example, on tests/web/probe.c built by web/build --game
 # (with on-screen controls too), and on three probes broken on purpose,
-# which it fails. Run from floplib's root, after example/build.
+# which it fails; and the same of tests/web/gpu.c, drawn on the GPU
+# (web/build --gpu). Run from floplib's root, after example/build.
 set -eu
 o=build/web
 rm -rf "$o"
@@ -224,4 +225,36 @@ chk "$p/shy/web" --needs keys,sound --steps "$p/steps.json" && { cat "$o/check.t
 printf '[{"tick": 10, "key": "KeyQ"}]\n' > "$p/shy.json"
 chk "$p/shy/web" --needs keys,sound --steps "$p/shy.json" && grep -q '^ok   sound: the core.s, in the steps,' "$o/check.txt" ||
     { cat "$o/check.txt"; echo "FAIL web check: a probe that sounds only for Q, with Q in its steps, not heard"; exit 1; }
+# The GPU (web/build --gpu, web/gpu.js): tests/web/gpu.c's place drawn by
+# WebGL as the core draws it, by the check's part gpu, and three of it
+# broken on purpose, which it fails: an image made again and not said, a
+# pass on the finished words that no list holds, and a decal, for which the
+# page goes back to the core's picture.
+g=$o/gpu
+mkdir -p "$g"
+printf gpu > "$g/GPU.DAT"
+printf '#include "%s/tests/web/gpu.h"\n' "$fl" > "$g/manifest.h"
+{
+    echo '#!/bin/sh'
+    echo '[ "$1" = --objects ] || exit 2'
+    echo 'for f in tests/web/gpu render/draw render/frame render/view render/tex base/fix base/rt; do'
+    echo "    \${CC:-gcc} -std=c11 -Os -ffreestanding -fno-stack-protector -fPIE -mno-red-zone -Wall -Wextra -Werror -march=x86-64-v2 \\"
+    echo "        \${BROKEN-} -I$fl/tests -I$fl -include manifest.h -c \"$fl/\$f.c\" -o \"\$2/\${f##*/}.o\" || exit 1"
+    echo 'done'
+} > "$g/core-build"
+chmod +x "$g/core-build"
+printf '[{"tick": 60, "key": "KeyW", "down": true}, {"tick": 100, "key": "KeyW", "down": false}]\n' > "$g/steps.json"
+for broken in "" STALE OWN LACK; do
+    (cd "$g" && BROKEN=${broken:+-D$broken=1} "$fl/web/build" --game --gpu --data GPU.DAT manifest.h "out$broken" >/dev/null) ||
+        { echo "FAIL web check: web/build --gpu did not build tests/web/gpu.c"; exit 1; }
+    if [ -z "$broken" ]; then
+        chk "$g/out/web" --needs keys,sound,gpu --steps "$g/steps.json" --off 1 || { cat "$o/check.txt"; echo "FAIL web check: the GPU's picture"; exit 1; }
+        grep '^ok   gpu:' "$o/check.txt"
+    else
+        chk "$g/out$broken/web" --needs gpu --steps "$g/steps.json" --off 1 && { cat "$o/check.txt"; echo "FAIL web check: passed the GPU's picture made with $broken"; exit 1; }
+        grep -q '^FAIL gpu: ' "$o/check.txt" || { cat "$o/check.txt"; echo "FAIL web check: $broken not failed as gpu"; exit 1; }
+    fi
+done
+grep -q '^FAIL gpu: drawn by the core, from tick 63: a frame lacks 8$' "$o/check.txt" ||
+    { cat "$o/check.txt"; echo "FAIL web check: a frame with a decal did not send the page back to the core's picture"; exit 1; }
 echo "ok web check: the example; the probe built by --game, every part; its view turned by the mouse, captured, Escape when the browser takes it back; its on-screen controls; its sound in the steps alone; a save not taken, no sound and a control that does nothing, failed"

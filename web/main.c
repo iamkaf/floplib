@@ -35,10 +35,21 @@
                           flop_size(w, h) and after it every band of every
                           stage on this one thread, but none where skip is
                           1 (a tick the page will not show); flop_tick's
-                          result */
+                          result
+   and in a module made to draw on a GPU too (web/build --gpu):
+     web_arm(on)          the ticks from here keep their frames as a list
+                          (render/list.h) in place of drawing them, or draw
+                          them again
+     web_listed()         the last tick's frame: -1 drawn, its picture in
+                          web_pixels; 0 listed; else listed, lacking what
+                          list.h's FR_LACKS_ bits say
+     web_list()           the list, a struct fr_list */
 
 #include "../floplib.h"
 #include "../base/gain.h"
+#if RD_LIST
+#include "../render/list.h"
+#endif
 
 static struct flop_input input;
 static struct flop_touch touch;
@@ -131,8 +142,17 @@ WEB int web_start(const void *data, uint32_t n, const void *save, uint32_t m, ui
     return bad;
 }
 
+#if RD_LIST
+WEB void web_arm(int on) { fr_list_arm(on); }
+WEB int web_listed(void) { return fr_list.listed ? (int)fr_list.lacks : -1; }
+WEB const struct fr_list *web_list(void) { return &fr_list; }
+#endif
+
 WEB int web_tick(uint32_t w, uint32_t h, uint32_t skip)
 {
+#if RD_LIST
+    fr_list.listed = 0;                /* a tick that draws no frame of the renderer's leaves the picture it drew */
+#endif
 #if FLOP_SIZED
     w = w < 16 ? 16 : w > FLOP_MAX_W ? FLOP_MAX_W : w;
     h = h < 16 ? 16 : h > FLOP_MAX_H ? FLOP_MAX_H : h;

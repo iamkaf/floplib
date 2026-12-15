@@ -1,0 +1,13 @@
+#!/bin/sh
+# web/cc-gpu: web/cc with RD_LIST 1 (render/list.h), the compiler web/build
+# --gpu gives a game's core build: the same objects, able to keep a frame as
+# a list for a GPU. A file of its own, whose --version says so, so a store
+# that keeps objects by their compiler (check/memo/cc) keeps these apart.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+if [ "${1-}" = --version ]; then
+    "$here/cc" --version
+    echo "floplib web/cc-gpu $(cksum < "$0")"
+    exit 0
+fi
+exec "$here/cc" -DRD_LIST=1 "$@"
