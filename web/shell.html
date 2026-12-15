@@ -758,6 +758,30 @@ document.addEventListener("visibilitychange", () => {
 });
 addEventListener("pagehide", () => poll(1));
 
+/* The pacing (tests/web/pace.mjs holds it): a frame dt ms after the last,
+   acc ms of ticks owed before it, a tick costing `cost` ms: the
+   ticks it runs, and what is owed after them.
+   A display at the game's own rate, or a whole number of its ticks a
+   frame, ticks a whole number a frame: the frame's time is taken as those
+   ticks', half a tick from the next, so the page's clock and the
+   display's never beat (a frame with no tick, the next with two).
+   Behind, the ticks before the last are the game's alone: a sized game
+   draws only the last, the one shown, and runs up to four. Any other draws
+   every tick, so it catches up only while a tick costs under half of one:
+   a core slower than that (a busy machine, a small one) gains no ticks a
+   second by catching up, only spends the frames, and plays a tick a
+   frame. Far behind, it lets the rest go, as the game waits. */
+function pace(acc, dt, step, sized, cost) {
+  const k = Math.round(dt / step);
+  if (k >= 1 && Math.abs(dt - k * step) < step * 0.04) acc = Math.floor(acc / step) * step + k * step + step / 2;
+  else acc += dt;
+  const most = sized || cost < step / 2 ? 4 : 1;
+  const due = Math.min(most, Math.floor(acc / step));
+  acc -= due * step;
+  if (due === most) acc = Math.min(acc, step / 2);
+  return [due, acc];
+}
+
 /* FLOP_HZ ticks a second by the page's clock; a frame draws the latest picture */
 let last = performance.now(), acc = 0, frames = 0, fps = 0, second = last;
 const step = 1000 / HZ;
@@ -765,13 +789,13 @@ let hold = query.has("hold");
 function frame(now) {
   requestAnimationFrame(frame);
   if (ended || document.hidden || away || hold) { last = now; acc = 0; return; }
-  acc += Math.min(now - last, 250);
+  const dt = Math.min(now - last, 250);
   last = now;
-  /* behind, the ticks before the last are the game's alone: only the last, which is shown, is drawn */
-  const due = Math.min(4, Math.floor(acc / step));
+  let due;
+  /* the lesser of the last two ticks: one slow tick alone (a stall) still catches up */
+  [due, acc] = pace(acc, dt, step, SIZED, times.length > 1 ? Math.min(times.at(-1), times.at(-2)) : Infinity);
   let n = 0;
-  while (n < due) { tick(n < due - 1); acc -= step; n++; if (ended) break; }
-  if (n === 4) acc = 0;                          /* far behind: let it go, as the game waits */
+  while (n < due) { tick(n < due - 1); n++; if (ended) break; }
   if (n) { draw(); cursor(); frames++; }
   if (now - second >= 1000) {
     fps = frames, frames = 0, second = now;

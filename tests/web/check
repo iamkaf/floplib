@@ -6,7 +6,8 @@
 # tick's picture, sound and state the same as gcc's harness gives; the
 # same of the example's core timed (tests/timed/core.c, GAME_TIME), its
 # session's times changed, so flop_time is given as the harness gives it; and
-# base/fix.c's square root in WebAssembly (tests/web/sqrt.mjs); a page
+# base/fix.c's square root in WebAssembly (tests/web/sqrt.mjs); the
+# shell's pacing against made-up displays (tests/web/pace.mjs); a page
 # built with icons (--icons) and with credits (--credits, made by
 # pack/credits) as web/build says, and where Chrome is, served installable
 # and offline (tests/web/offline.mjs). Then,
@@ -71,6 +72,9 @@ clang $(web/build --flags) -std=c11 -O2 -c tests/web/mul.c -o "$o/sqrt/mul.o"
 clang $(web/build --flags) -std=c11 -O2 -c base/rt.c -o "$o/sqrt/rt.o"
 wasm-ld --no-entry --export=mul -o "$o/sqrt/mul.wasm" "$o/sqrt/mul.o" "$o/sqrt/rt.o"
 node tests/web/mul.mjs "$o/sqrt/mul.wasm"
+
+# The shell's pacing (web/shell.html's pace) against made-up displays.
+node tests/web/pace.mjs
 
 # The icons (--icons): the tab's inside the page, the others beside it and
 # in the manifest, with the manifest's GAME_COLOR; a manifest that includes
