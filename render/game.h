@@ -77,6 +77,9 @@
      RD_PAINT0 and RD_PAINT1: the two ramps a card's sixteen entries are
      drawn in, 0 .. 7 and 8 .. 15, which a shadow turns to their shaded
      entries. Default RP_SKY, for a game without cards.
+     RD_WATER_RAMP: the ramp a river or a sea is drawn in (wd_shore), by
+     the light of the sky it mirrors. Default RP_SKY, the sky's own
+     colours; another gives the water colours of its own.
      RD_WATER(g, x, y, z): on a city, a pixel of water (a share of 254),
      its word g and where it is: the game's to move and light. Default
      none.
@@ -147,6 +150,9 @@
 #ifndef RD_PAINT0
 #define RD_PAINT0 RP_SKY
 #define RD_PAINT1 RP_SKY
+#endif
+#ifndef RD_WATER_RAMP
+#define RD_WATER_RAMP RP_SKY
 #endif
 #ifndef RD_WATER
 #define RD_WATER(g, x, y, z) ((void)(g))

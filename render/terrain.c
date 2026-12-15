@@ -23,7 +23,8 @@
    The river: each corner keeps how far it is from the water's edge
    (wd_shore), and a quad the edge crosses is cut along it first, as the
    path's is, so that the shore runs where the river does and not along
-   the grid; the water is lit as the sky it mirrors, the bank as land.
+   the grid; the water is lit as the sky it mirrors, in its colours or
+   the game's own (RD_WATER_RAMP), the bank as land.
    Coarser levels draw the river wider, so that it never slips between
    their corners. The path is cut on the bank only: a path that meets
    the water stops at its edge.
@@ -415,7 +416,7 @@ static void ground(const struct pv *c, int n, int ramp, int any)
             d[k] = wet[k].d;
             d[k].l = wet[k].lw;
         }
-        dr_poly(d, nw, RP_SKY, 0);
+        dr_poly(d, nw, RD_WATER_RAMP, RD_WATER_RAMP == RP_SKY ? 0 : DR_FLAT);
     }
     if (nd >= 3)
         land_poly(dry, nd, ramp, -1);
