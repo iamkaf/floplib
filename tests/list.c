@@ -144,7 +144,7 @@ static void draw_back(void)
             d[k] = (struct dv){ .c = { o->r, o->u, o->a }, .l = (int32_t)(o->w >> 8 & 255),
                                 .f = (int32_t)(o->w >> 16 & 255) << (ramp == GLOWS), .u = o->s, .v = o->t };
         }
-        if (o->im & 0xffff) {
+        if (!dr_lay && o->im & 0xffff) {
             const struct fr_limg *p = l->img + (o->im & 0xffff) - 1;
             m = (struct dr_img){ p->px, p->pal, p->wlog, p->hlog, p->cutoff, p->mips, p->mip, p->changed };
             dr_img = &m;

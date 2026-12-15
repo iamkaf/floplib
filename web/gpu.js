@@ -66,6 +66,7 @@ function flopGpu(X, any = false) {
     layout(location = 2) in vec2 st;               /* on the image, Q16 of it */
     layout(location = 3) in uint image;            /* list.h's im */
     uniform vec3 view;                             /* the picture's width, its height, VW_F */
+    uniform float slack;                           /* not 0: these lie on what is drawn */
     uniform usampler2D images;
     out vec2 lf; out vec2 uv;
     flat out uint lit;                             /* the light's share of the level */
@@ -74,13 +75,15 @@ function flopGpu(X, any = false) {
     void main() {
       /* where it lands, 1/256 pixel, cut to whole ones as setup() does; row 0, the picture's top, is the first */
       vec2 p = trunc(at3.xy * view.z * 256.0 / at3.z) * vec2(1, -1);
-      gl_Position = vec4(p / (view.xy * 128.0) * at3.z, 0, at3.z);
+      float z = at3.z;
+      if (slack > 0.0) p += 32.0 - vec2(image & 1u, image >> 1 & 1u) * 64.0, z = ZK / st.x;
+      gl_Position = vec4(p / (view.xy * 128.0) * z, 0, z);
       /* times ahead, and in the fragment over it again: straight across the picture */
-      lf = vec2(word >> 8 & 255u, word >> 16 & 255u) * at3.z;
+      lf = vec2(word >> 8 & 255u, word >> 16 & 255u) * z;
       ramp = word & 15u;
       seg = image >> 24;
       lit = word >> 24;
-      uint i = image & 0xffffu;
+      uint i = slack > 0.0 ? 0u : image & 0xffffu;
       img = uvec4(0); top = 0u; uv = vec2(0); mat = 0u;
       if ((image >> 20 & 15u) != 0u) mat = image, uv = st;
       else if (i != 0u) {

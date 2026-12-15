@@ -71,7 +71,11 @@
    16, and its segment from bit 24. Or of a material (tex.h): where on its
    tile, in 1/256 texel; im's bits 20 to 23, 1 + which, 0 to 14, less
    draw.c's lod (struct tp), and 15, set where its texture is stretched by
-   the eye's travel and has no grain. */
+   the eye's travel and has no grain. Or of what lies on what is drawn
+   (FR_CUT_LAY), which reaches past its outline (draw.h's dr_lay): a corner
+   goes an eighth of a pixel past its place on the picture, left if im's
+   bit 0 is set, else right, and up if bit 1 is, else down; s is its depth
+   there, as fr_z has it. */
 struct fr_lv { int32_t r, u, a; uint32_t w; int32_t s, t; uint32_t im; };
 /* An image of this frame's: draw.h's struct dr_img as it was, its texels
    and colours where the game keeps them. What it names is as it was the

@@ -6,7 +6,8 @@
    levels' reach; walkers, each a body, a head and two legs, whose shadows
    fall on the ground, on walls and on each other; one whose shadow is laid on the
    ground (cs_flat); a shadow a part lays itself (sh_decal); a plant that
-   shades itself (SH_SELF); and a patch that lies on the road. The eye walks
+   shades itself (SH_SELF); a patch that lies on the road, and lines
+   across it, thinner than a pixel. The eye walks
    round it and the sun goes from low to high. What has a material
    (render/tex.h) shows it, by the world, the walkers by themselves
    (dr_tex), and for a while stretched as the eye's travel has it
@@ -249,6 +250,12 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
                                       { M(1), wd_height(M(1), a) + y, a }, { M(-1), wd_height(M(-1), a) + y, a } };
         dr_lay = 1;
         face(patch, 4, RP_BODY, 0);
+        for (int k = 0; k < 6; k++) {  /* lines across it, 6 cm wide, under a pixel far off */
+            const int32_t c = M(12 + 7 * k), e = c + M(0.06);
+            const int32_t line[4][3] = { { M(-2), wd_height(M(-2), e) + y, e }, { M(2), wd_height(M(2), e) + y, e },
+                                         { M(2), wd_height(M(2), c) + y, c }, { M(-2), wd_height(M(-2), c) + y, c } };
+            face(line, 4, RP_STAR, 0);
+        }
         dr_lay = 0;
     }
     for (int i = 0; i < nsolid; i++) {

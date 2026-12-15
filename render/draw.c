@@ -1935,6 +1935,56 @@ static void poly_job(const void *arg, uint32_t *px, int y0, int y1)
 #if RD_LIST
 static uint32_t share(const struct dr_state *st, int ramp);
 
+/* A laid polygon's corners grown by LAY_REACH every way, as reach() grows
+   its triangles, that is by a square: a corner goes to the square's that
+   is farthest out along each of its two edges, and to those between, so
+   it is in it once or more. at: whose corner each is; by: which of the
+   square's, bit 0 left, bit 1 up. How many. slope: how the depth goes
+   across the picture and down it, Q16 a pixel, by the largest of its
+   triangles, held as lay_tri holds it. */
+#define GROWN (3 * (DR_MAXN + 5))
+static int grown(const struct sv *s, int n, uint8_t *at, uint8_t *by, i64 slope[2])
+{
+    static const uint8_t side[4] = { 0, 1, 3, 2 };   /* round the square */
+    const i64 limit = (i64)1 << 47;
+    i64 area = 0, most = 0;
+    int q[DR_MAXN + 5], m = 0, was = 0, i, k;
+
+    for (i = 0; i < n; i++) {
+        const struct sv *a = s + i, *b = s + (i + 1 < n ? i + 1 : 0);
+        area += (i64)a->x * b->y - (i64)b->x * a->y;
+    }
+    slope[0] = slope[1] = 0;
+    for (i = 1; i + 1 < n; i++) {
+        const i64 dx1 = s[i].x - s->x, dy1 = s[i].y - s->y, dx2 = s[i + 1].x - s->x, dy2 = s[i + 1].y - s->y, own = dx1 * dy2 - dx2 * dy1;
+        const i64 dz1 = s[i].z - s->z, dz2 = s[i + 1].z - s->z;
+        if ((own < 0 ? -own : own) <= most)
+            continue;
+        most = own < 0 ? -own : own;
+        slope[0] = fine_grad((dz1 * dy2 - dz2 * dy1) * ONE, own);
+        slope[1] = fine_grad((dz2 * dx1 - dz1 * dx2) * ONE, own);
+    }
+    for (k = 0; k < 2; k++)
+        slope[k] = slope[k] < -limit ? -limit : slope[k] > limit ? limit : slope[k];
+    for (k = 0; k < 2 * n; k++) {      /* each edge's, one of no length its neighbour's */
+        const struct sv *a = s + k % n, *b = s + (k + 1) % n;
+        const int32_t dx = area > 0 ? b->x - a->x : a->x - b->x, dy = area > 0 ? b->y - a->y : a->y - b->y;
+        if (dx || dy)
+            was = dy < 0 ? (dx > 0 ? 2 : 1) : (dx > 0 ? 3 : 0);
+        q[k % n] = was;
+    }
+    for (i = 0; i < n; i++) {
+        const int to = q[i], turn = area > 0 ? 1 : 3;
+        k = q[i ? i - 1 : n - 1];
+        if (((to - k) * turn & 3) == 3)   /* back by a rounding */
+            k = to;
+        at[m] = (uint8_t)i, by[m++] = side[k];
+        while (k != to)
+            k = (k + turn) & 3, at[m] = (uint8_t)i, by[m++] = side[k];
+    }
+    return m;
+}
+
 /* The polygon set up, v and s its corners, kept in the frame's list
    (list.h). An image's coordinates keep their place in the repeat the
    first corner lies in: whole repeats change no texel. A material's are
@@ -1951,22 +2001,31 @@ static void list_poly(const struct dv *v, const struct sv *s, int n, int ramp, i
     fr_list.lacks |= cull & DR_TINT ? FR_LACKS_TINT : 0;
 #endif
     (void)cull;
-    const int shade = st->decal && !img && !st->lay;
-    if (!(o = fr_list_poly(n, shade ? FR_CUT_SHADE : st->lay && !img ? FR_CUT_LAY : FR_CUT_DRAW)))
+    const int shade = st->decal && !img && !st->lay, lay = st->lay && !img;
+    uint8_t at[GROWN], by[GROWN];
+    i64 slope[2];
+    const int m = lay ? grown(s, n, at, by, slope) : n;
+    if (!(o = fr_list_poly(m, shade ? FR_CUT_SHADE : lay ? FR_CUT_LAY : FR_CUT_DRAW)))
         return;
     uint32_t im = img ? fr_list_img(img) | (uint32_t)(st->lod < 0 ? 0 : st->lod > 15 ? 15 : st->lod) << 16 : 0;
     if (tx && !img) {
-        const uint32_t m = (uint32_t)(tx->tile - tx_tile[0]) / TX_BYTES;
-        im = (uint32_t)-tx->lod | (uint32_t)(tx->ku | tx->kv ? 1 : 0) << 15 | (m + 1) << 20;
+        const uint32_t which = (uint32_t)(tx->tile - tx_tile[0]) / TX_BYTES;
+        im = (uint32_t)-tx->lod | (uint32_t)(tx->ku | tx->kv ? 1 : 0) << 15 | (which + 1) << 20;
         fr_list.tiles = tx_tile[0], fr_list.mats = &tx_mat[0].sh, fr_list.tiles_made = tx_made;
     }
     im |= fr_list.seg << 24;
     const uint32_t lit = shade ? 0 : share(st, ramp) << 24;
     ramp = shade ? st->decal : ramp;
     int32_t u = img ? v->u & ~0xffff : 0, t = img ? v->v & ~0xffff : 0;
-    for (int i = 0; i < n; i++)
-        o[i] = (struct fr_lv){ v[i].c.r, v[i].c.u, v[i].c.a < VW_NEAR ? VW_NEAR : v[i].c.a,
+    for (int k = 0; k < m; k++) {
+        const int i = lay ? at[k] : k;
+        o[k] = (struct fr_lv){ v[i].c.r, v[i].c.u, v[i].c.a < VW_NEAR ? VW_NEAR : v[i].c.a,
                                FR_WORD(ramp, s[i].l >> 16, 0, s[i].f >> 16) | lit, img ? v[i].u - u : tx ? (int32_t)s[i].s : 0, img ? v[i].v - t : tx ? (int32_t)s[i].t : 0, im };
+        if (lay) {
+            const i64 z = s[i].z + ((slope[0] * (by[k] & 1 ? -LAY_REACH : LAY_REACH) + slope[1] * (by[k] & 2 ? -LAY_REACH : LAY_REACH)) >> (16 + SUB));
+            o[k].s = (int32_t)(z < 1 ? 1 : z > 0x7fffffff ? 0x7fffffff : z), o[k].im |= by[k];
+        }
+    }
 }
 #endif
 
