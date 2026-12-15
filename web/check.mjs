@@ -28,7 +28,9 @@
 //             loudest try's samples, played through each of the page's
 //             three paths (the AudioWorklet, buffers on the sound's clock,
 //             a ScriptProcessor: ?sound=), come out of its last node
-//             (flop.out), rendered, not heard
+//             (flop.out), rendered, not heard; and it started with no
+//             key, as the page started (this Chrome lets a page's sound
+//             start on its own, as an app's frame does)
 //   save      on a fresh site, held: FILE's steps played (below), then the
 //             page reloaded, which saves as the page goes (pagehide):
 //             the save is in the browser's storage and the core takes it
@@ -222,6 +224,8 @@ try {
   const colours = await ev("__c.colours()");
   result("boot", !bad && colours > 1 && !P.errors.length,
     bad ? "the data file is damaged (flop_load)" : P.errors.length ? P.errors[0] : colours > 1 ? `120 ticks, the picture ${await ev("flop.size.join(' by ')")}` : "the picture is one colour after 120 ticks");
+  const alone = await ev(`(async () => { for (let i = 0; i < 100 && !(flop.node && flop.audio?.state === "running"); i++) await new Promise(r => setTimeout(r, 20));
+    return !!flop.node && flop.audio?.state === "running"; })()`, true);   /* the sound, before any key: the page's own start */
   if (shot) writeFileSync(shot, Buffer.from((await S("Page.captureScreenshot", { format: "png" })).data, "base64"));
   if (fails.length) throw new Error("");
 
@@ -393,7 +397,8 @@ try {
       if (Q !== P) await Q.S("Page.close").catch(() => {});
     }
     const all = heard.every(h => /^\w+ [\d.]+$/.test(h));
-    result("sound", all, `the core's${fromSteps ? ", in the steps," : ","} played through each path, peak: ${heard.join(", ")}`);
+    result("sound", all && alone, `the core's${fromSteps ? ", in the steps," : ","} played through each path, peak: ${heard.join(", ")}; ` +
+      (alone ? "started with the page, with no key" : "it did not start with the page, with no key (Floppy Club plays a page so)"));
   }
 
   // the save, on the site of the steps

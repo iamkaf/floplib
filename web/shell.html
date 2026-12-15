@@ -17,8 +17,10 @@
        the sound's clock), which waits for three ticks of them before it plays (a
        phone's frames come late; a tick more each time it runs dry, fading
        out and in, up to half of the most it keeps) and drifts faster or
-       slower by up to half a percent to keep that much; a page's sound may
-       only start after a tap or a key, so it starts on the first one.
+       slower by up to half a percent to keep that much. It starts with the
+       page where the browser lets a page's sound start on its own (an app's
+       page, Floppy Club's frame, a pad's player who gives it no key); where
+       it may only start after a tap or a key, it starts on the first one.
      - The keyboard by KeyboardEvent.code, as USB HID numbers its keys; what
        was typed by KeyboardEvent.key. The mouse by pointer events, captured
        (Pointer Lock) when the core turns a view by it. Pads by the Gamepad
@@ -729,6 +731,7 @@ layout();
 const vw = window.innerWidth * (window.devicePixelRatio || 1), vh = window.innerHeight * (window.devicePixelRatio || 1);
 const bad = X.web_start(dataAt, data.length, saveAt, saved ? saved.length : 0, Math.max(1, Math.min(8, Math.floor(Math.min(vw / W, vh / H)))));
 want = X.flop_want();
+startSound();                                    /* where the browser lets it start on its own; else on the first tap or key */
 addEventListener("resize", layout);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) { poll(1); still(); if (audio) audio.suspend(); }
