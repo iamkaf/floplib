@@ -21,7 +21,8 @@
    The shadows of the light (shadow.h, cast.h) are kept too: the share of
    each polygon's level the light gives, with its corners; each body's
    shadow, an `op` with its mask; what a part lays itself, `cut`s; and
-   what stands in place, `sun`, with the levels it is asked of.
+   what stands in place, a `sun` each time sh_light is called, with the
+   levels it is asked of.
    sky_draw gives the sky as what it is made of, a word or two for each
    row and each column, and draws no pixel of it, unless something hangs
    in it (stars, a body, a ring). Then, or where a game draws a sky of its
@@ -114,6 +115,7 @@ enum { FR_CAST_R0 = 0, FR_CAST_RX = 3, FR_CAST_RY = 6, FR_CAST_EYE = 9, FR_CAST_
      p[1] rx, eu      p[2] ry, ev      p[3] vy, up
    and for level k, p[4 + 3 k] u0, v0, csh, ni; then bu, by, lb, lw; then
    jlo, jw. */
+#define FR_LIST_SUNS 4
 struct fr_sun {
     const int16_t *grid[3][3];
     uint32_t made[3];
@@ -127,7 +129,7 @@ struct fr_sun {
 #define FR_LACKS_SLANT    16           /* dr_img_aniso's taps */
 #define FR_LACKS_TINT     32           /* DR_TINT */
 #define FR_LACKS_READ     64           /* dr_mark or dr_nbuf, which the game reads back */
-#define FR_LACKS_SHADOW   128          /* a town's (place.h's city), a painted card's, or a part's own by sh_area (shadow.h) */
+#define FR_LACKS_SHADOW   128          /* a town's (place.h's city), a painted card's, a part's own by sh_area (shadow.h), or sh_light past FR_LIST_SUNS */
 #define FR_LACKS_DRAWN    256          /* something that filled fr_z by itself, not through dr_poly */
 struct fr_list {
     const struct fr_lv *v;             /* the corners, */
@@ -158,10 +160,11 @@ struct fr_list {
                                           moment), and no `changed` says what its copies of the images are */
     const uint8_t *cells;              /* the casts' masks, */
     uint32_t ncells;                   /* how many bytes */
-    const struct fr_sun *sun;          /* or 0: sh_light was not called, or had no light */
+    const struct fr_sun *sun;          /* or 0: sh_light was not called, or had no light; */
     const uint8_t *tiles;              /* tex.h's tx_tile, or 0: no material was drawn; */
     const uint8_t *mats;               /* tx_mat, two bytes each, the second its contrast; */
     uint32_t tiles_made;               /* and another when tex_make has made the tiles again */
+    uint32_t nsun;                     /* sun's: how many, FR_LIST_SUNS at most, all of the same levels */
 };
 extern struct fr_list fr_list;
 extern int fr_listing;                 /* set from fr_clear to fr_finish of a listed frame */

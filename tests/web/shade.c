@@ -11,7 +11,9 @@
    round it and the sun goes from low to high. What has a material
    (render/tex.h) shows it, by the world, the walkers by themselves
    (dr_tex), and for a while stretched as the eye's travel has it
-   (tex_motion).
+   (tex_motion). By turns the ground and what stands on it are darkened
+   first, and what comes after by a second sh_light, with a patch laid on
+   them in between.
 
    Broken on purpose, for the check to fail: -DSTILL=1 does not say that the
    levels were made again; -DAREA=1 has a part ask its own shadow (sh_area),
@@ -269,6 +271,16 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
         dr_s = SH_SELF;
         face(leaf, 4, RP_ROCK, 0);
         dr_s = -1;
+    }
+    if (t % 100 >= 50) {
+        const int32_t a = M(9), b = M(11), y = M(0.02);
+        const int32_t patch[4][3] = { { M(-2), wd_height(M(-2), b) + y, b }, { M(2), wd_height(M(2), b) + y, b },
+                                      { M(2), wd_height(M(2), a) + y, a }, { M(-2), wd_height(M(-2), a) + y, a } };
+        sh_light(&vw);
+        sh_begin();
+        dr_lay = 1;
+        face(patch, 4, RP_BODY, 0);
+        dr_lay = 0;
     }
     walkers();
     {                                  /* a shadow a part lays itself */

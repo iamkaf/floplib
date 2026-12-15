@@ -599,11 +599,11 @@ function flopGpu(X, any = false) {
     gl.disable(gl.STENCIL_TEST), gl.colorMask(true, true, true, true), gl.depthMask(true);
   }
 
-  /* the shadows, the last that falls on a pixel first: sun is 0 or struct fr_sun's place in u32, casts where in the ops they are and how many */
-  function shadows(sun, casts, ncast, cells, ncells, w, h, f) {
+  /* the shadows, the last that falls on a pixel first: sun is 0 or the place in u32 of nsun struct fr_suns, of the same levels, casts where in the ops they are and how many */
+  function shadows(sun, nsun, casts, ncast, cells, ncells, w, h, f) {
     const on = [R.share, R.drawn, R.depth];
     if (sun) {
-      const made = sun + 9, p = made + 3;
+      const made = sun + 9, p = made + 3;          /* 64 words in all */
       if (!R.grids) R.grids = texture(gl.R16I, 640, 9 * 384);
       gl.bindTexture(gl.TEXTURE_2D, R.grids);
       for (let k = 0; k < 3; k++) {
@@ -613,8 +613,10 @@ function flopGpu(X, any = false) {
           gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 384 * (3 * k + g), u32[p + 4 * (4 + 3 * k) + 3], 384, gl.RED_INTEGER, gl.SHORT, i16, u32[sun + 3 * k + g] >> 1);
       }
       pass(R.frames[5], w, h, R.sun, [...on, R.grids]);
-      gl.uniform4iv(R.sun.at["sun[0]"], new Int32Array(mem.buffer, 4 * p, 52));
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      for (let i = 0; i < nsun; i++) {
+        gl.uniform4iv(R.sun.at["sun[0]"], new Int32Array(mem.buffer, 4 * (p + 64 * i), 52));
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
     }
     if (shades.length) {
       pass(R.frames[5], w, h, R.shade, [...on, R.table]);
@@ -670,7 +672,7 @@ function flopGpu(X, any = false) {
     if (!R || gl.isContextLost()) return false;
     if (!u8 || u8.buffer !== mem.buffer) u8 = new Uint8Array(mem.buffer), u32 = new Uint32Array(mem.buffer), i16 = new Int16Array(mem.buffer);
     /* struct fr_list */
-    const L = X.web_list() >> 2, [v, tri, img, nv, ntri, nimg, , lut, sky, dark, w, h, f, op, nop, finished, cut, ncut, , , row, col, tone, clouds, cloud, , cells, ncells, sun, tile, mats, made] = u32.subarray(L, L + 32);
+    const L = X.web_list() >> 2, [v, tri, img, nv, ntri, nimg, , lut, sky, dark, w, h, f, op, nop, finished, cut, ncut, , , row, col, tone, clouds, cloud, , cells, ncells, sun, tile, mats, made, nsun] = u32.subarray(L, L + 33);
     size(w, h);
     if (u32[L + 25] !== drawn) fresh(R.bytes.rows, R.words.rows);   /* the memory is another time's: every image again */
     let at;                                        /* the tiles' */
@@ -717,7 +719,7 @@ function flopGpu(X, any = false) {
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, R.frames[5]);
     gl.clearBufferuiv(gl.COLOR, 0, [0, 0, 0, 0]);
-    shadows(sun >> 2, casts, finished - casts, cells, ncells, w, h, f);
+    shadows(sun >> 2, nsun, casts, finished - casts, cells, ncells, w, h, f);
 
     const finish = pass(R.frames[1], w, h, R.finish, [R.drawn, R.texel, R.sky, R.lut, R.words.t, R.depth, R.ops, R.rows, R.cols, R.share, R.dusk]);
     gl.uniform4i(R.finish.at.air, sky ? 1 : 0, row ? 1 : 0, clouds, cloud);

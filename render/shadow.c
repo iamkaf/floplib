@@ -1648,11 +1648,14 @@ static void tiles(int (*fn)(int x, int y));
 /* The pass kept in the frame's list, as what it asks of a pixel (list.h). */
 static void list_sun(void)
 {
-    static struct fr_sun s;
+    static struct fr_sun suns[FR_LIST_SUNS];
+    struct fr_sun s;
     uint32_t seg = fr_list_seg();
 
-    if (fr_list.sun || place->city)
+    if (place->city || fr_list.nsun == FR_LIST_SUNS) {
         fr_list.lacks |= FR_LACKS_SHADOW;
+        return;
+    }
     for (int k = 0; k < 3; k++)
         s.p[0][k] = P.r0[k], s.p[1][k] = P.rx[k], s.p[2][k] = P.ry[k];
     s.p[0][3] = (int32_t)seg, s.p[1][3] = P.eu, s.p[2][3] = P.ev, s.p[3][0] = P.vy, s.p[3][1] = P.up;
@@ -1664,7 +1667,8 @@ static void list_sun(void)
         __builtin_memcpy(s.grid[k], &l->S, sizeof s.grid[k]);   /* S, B, T */
         s.made[k] = made[k];
     }
-    fr_list.sun = &s;
+    suns[fr_list.nsun++] = s;
+    fr_list.sun = suns;
 }
 #endif
 
