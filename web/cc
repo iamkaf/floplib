@@ -11,11 +11,14 @@
 # It drops what only x86-64 or a native link takes (-fPIE and the like,
 # -mno-red-zone, -Wa, options, -march and -m flags for the processor's
 # extensions), and passes the rest to clang after the web's flags, so the
-# core's own optimisation and warnings hold. FLOPLIB_WEB_MANIFEST, if set,
-# replaces "-include manifest.h", the game's manifest, so a web build may
-# include another (a picture of the page's own shape). --version says
-# clang's, and this file's checksum, so a store that keeps objects by the
-# compiler's words (check/memo/cc) keeps these apart from the native's.
+# core's own warnings hold, then -O3: the module isn't on the floppy, so a
+# core's -Os needn't bind it, and its pictures are the same at either
+# (about 5% less a tick, the module about 17% larger).
+# FLOPLIB_WEB_MANIFEST, if set, replaces "-include manifest.h", the game's
+# manifest, so a web build may include another (a picture of the page's
+# own shape). --version says clang's, and this file's checksum, so a store
+# that keeps objects by the compiler's words (check/memo/cc) keeps these
+# apart from the native's.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 if [ "${1-}" = --version ]; then
@@ -38,4 +41,4 @@ for a do
     set -- "$@" "$a"
 done
 # shellcheck disable=SC2046
-exec clang $("$here/build" --flags) "$@"
+exec clang $("$here/build" --flags) "$@" -O3

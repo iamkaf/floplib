@@ -1,6 +1,6 @@
 #!/bin/sh
 # tests/web/check: the web shell (web/). The example's core compiled for
-# wasm32 by clang with web/build's flags, linked with web/main.c into the
+# wasm32 by web/cc from a core's own flags, linked with web/main.c into the
 # page by web/build, and played by Node (tests/web/run.mjs) with the input
 # of a session the native harness keeps of example/check/script: every
 # tick's picture, sound and state the same as gcc's harness gives; the
@@ -23,11 +23,12 @@ set -eu
 o=build/web
 rm -rf "$o"
 mkdir -p "$o/core"
-FLAGS="$(web/build --flags) -std=c11 -O2 -Wall -Wextra -Werror -include example/manifest.h"
+# the core made by web/cc, as a game's is, from a core's own flags
+FLAGS="-std=c11 -Os -fPIE -mno-red-zone -march=x86-64-v2 -Wall -Wextra -Werror -include example/manifest.h"
 objs=
 for f in example/core base/rt base/data sound/sfx sound/place base/fix heddle/unpack heddle/unsplit; do
     # shellcheck disable=SC2086
-    clang $FLAGS -c "$f.c" -o "$o/core/${f##*/}.o"
+    web/cc $FLAGS -c "$f.c" -o "$o/core/${f##*/}.o"
     objs="$objs $o/core/${f##*/}.o"
 done
 web/build --core "$objs" --data build/example/EXAMPLE.DAT example/manifest.h "$o" >/dev/null
