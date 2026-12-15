@@ -23,6 +23,10 @@ for cc in gcc clang; do
 done
 gcc -std=c11 -Os -ffreestanding -nostdlib -Wall -Wextra -Werror -DFLOP_DEV -include example/manifest.h -I . \
     -DGAME_MARK_KEY='FLOP_KEY_F(12)' -DGAME_MARK_NAME='"F12"' -c dev/mark.c -o "$out/mark-f12.o"
+for f in windows/main dev/mark; do               # the Windows shell and the marks compile for a dev build too
+    clang --target=x86_64-pc-windows-msvc -std=c11 -Oz -ffreestanding -nostdlib -fno-stack-protector -Wall -Wextra -Werror \
+        -DHEDDLE_CHECKED -DFLOP_DEV -include example/manifest.h -I . -c "$f.c" -o "$out/windows-${f##*/}.o"
+done
 mkdir -p "$out/core"
 for f in example/core base/rt base/data sound/sfx sound/place base/fix render/text; do
     gcc -std=c11 -Os -ffreestanding -nostdlib -fno-stack-protector -fno-pic -Wall -Wextra -Werror \

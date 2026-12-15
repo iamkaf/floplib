@@ -1370,7 +1370,6 @@ static void ticked(void)
 
 void start(void)
 {
-    int i;
     MSG msg;
 
     /* DLLs from System32 only, where Windows lets us choose: it otherwise
@@ -1430,6 +1429,7 @@ void start(void)
         /* The save: beside the game, then in the player's own folder. */
         static const uint16_t local[] = { 'L', 'O', 'C', 'A', 'L', 'A', 'P', 'P', 'D', 'A', 'T', 'A', 0 };
         static const char tail[] = "\\" GAME_NAME "\\" GAME_SAVE;
+        int i;
         for (i = 0; path[i]; i++)
             savepath[0][i] = path[i];
         savepath[0][i - 1] = 'V', savepath[0][i - 2] = 'A', savepath[0][i - 3] = 'S';
