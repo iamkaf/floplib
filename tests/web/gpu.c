@@ -17,7 +17,10 @@
    image again and does not say so (draw.h's dr_img_changed); -DOWN=1
    darkens the finished words of what stands near, which no list holds;
    -DLACK=1 draws a decal (draw.h's dr_decal) after a second, which the list
-   says it lacks, so the page goes back to the core's own picture. */
+   says it lacks, so the page goes back to the core's own picture.
+
+   At its end, what web/tape.mjs asks of a game's harness, exported when the
+   module is linked for it (web/build --link). */
 #include "floplib.h"
 #include "render/draw.h"
 #include "render/frame.h"
@@ -144,6 +147,8 @@ static void box(int32_t x, int32_t z, int32_t w, int32_t h, int ramp, int32_t li
     }
 }
 
+static int blind;                      /* gpu_draws(0) */
+
 int flop_load(const void *data, uint32_t size) { (void)data; return size == 0; }
 int flop_keep(const void *file, uint32_t size) { (void)file, (void)size; return 0; }
 int flop_save(void *p, int quitting) { (void)p, (void)quitting; return 0; }
@@ -181,6 +186,8 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
     s.hash = fx_hash(s.hash ^ s.walk, t);
     if (t && t % 30 == 0)
         sign(t / 30);
+    if (blind)
+        return 0;
     vw_set(&vw, M(0.6), M(1.6), M(1) + (int32_t)(s.walk * 60 % (uint32_t)M(20)), (uint32_t)(fx_sin(s.walk * 160) / 5), -900);
     fr_look(&pl.look);
     fr_img_dark(60);
@@ -264,3 +271,12 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
         audio[i] = (int16_t)(i / 2 % 100 < 50 ? 900 : -900);
     return 0;
 }
+
+#define WEB __attribute__((visibility("default")))
+WEB int gpu_begin(const void *data, uint32_t n) { flop_init(); return flop_load(data, n); }
+WEB void gpu_draws(int on) { blind = !on; }
+WEB uint32_t gpu_state(void) { return s.hash; }
+WEB uint32_t gpu_moment(void) { return s.tick % 80 / 20; }   /* the sky's turns */
+WEB void gpu_view(int i) { s.walk += 400 * (uint32_t)i; }
+WEB uint32_t *gpu_given(void) { return &s.walk; }
+WEB int gpu_ngiven(void) { return sizeof s.walk; }

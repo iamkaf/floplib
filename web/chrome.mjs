@@ -1,7 +1,7 @@
 // web/chrome.mjs: a Chrome or Chromium already on the machine, headless and
 // muted, driven over the DevTools protocol on a pipe: no port, no window,
-// nothing downloaded. web/page.mjs and web/check.mjs use it. Node 22 or
-// later.
+// nothing downloaded. web/page.mjs, web/check.mjs and web/tape.mjs use
+// it. Node 22 or later.
 //
 //   const c = await chrome({ size: [w, h] })   null: no Chrome here; gl: its
 //                                              WebGL drawn in software, alike
