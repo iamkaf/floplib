@@ -296,6 +296,24 @@ def faceted():
     return g.save("faceted")
 
 
+def second():
+    """build/tests/second.glb: textured.glb with its texture coordinates as a second set, the one its material names,
+    and other numbers as the first: the same model."""
+    g = reference.Glb(os.path.join(ROOT, "tests", "models", "textured.glb"))
+    for m in g.j["meshes"]:
+        for p in m["primitives"]:
+            a, tex = p["attributes"], g.j["materials"][p["material"]]["pbrMetallicRoughness"].get("baseColorTexture")
+            if tex:
+                tex["texCoord"] = 1
+                pos = g.j["accessors"][a["POSITION"]]
+                other = {k: pos[k] for k in ("bufferView", "byteOffset", "componentType", "count") if k in pos}
+                a["TEXCOORD_1"], a["TEXCOORD_0"] = a["TEXCOORD_0"], len(g.j["accessors"])
+                g.j["accessors"].append({**other, "type": "VEC2"})
+    out = os.path.join(OUT, "second.glb")
+    write_glb(out, g.j, g.bin)
+    return out
+
+
 def wide(name, n, shared):
     """build/tests/NAME.glb: a flat mesh big enough for indices in three planes. shared: a lumpy sheet of n x n
     points, each face its own normal, so version 2's vertices pass 65536 and version 3's corners do not; not shared:
@@ -687,6 +705,10 @@ def main():
     if [meshes[56 * i + 54] >> 4 for i in range(len(meshes) // 56)] != [1, 0] or fps != [24, 30, 0]:
         fail(f"faceted: flat meshes {[meshes[56 * i + 54] >> 4 for i in range(len(meshes) // 56)]}, not the ball alone; "
              f"frames a second {fps}, not 24, 30 and none")
+    # texture coordinates in the set the material names
+    check_model("second", winexe, os.path.relpath(second(), ROOT))
+    if open(os.path.join(OUT, "second.flm"), "rb").read() != open(os.path.join(OUT, "textured.flm"), "rb").read():
+        fail("second: texture coordinates in a second set make another model than in the first")
     # indices in three planes: in both versions, and in version 2 alone
     for name, n, shared in (("wide", 129, False), ("wide-2", 120, True)):
         v2, v3, v4 = check_packed(name, os.path.relpath(wide(name, n, shared), ROOT))

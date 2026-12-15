@@ -861,6 +861,19 @@ static int q_join(struct quant *q, int n)
 
 static int nmat_in;                    /* the glTF's materials, to check a part's */
 
+/* a part's texture coordinates: the set its material's base-colour texture names, else the first (0: it has none) */
+static struct js *uv_of(struct js *pr, const char **set)
+{
+    static char name[] = "TEXCOORD_0";
+    struct js *a = get(pr, "attributes");
+    struct js *pbr = get(at(get(root, "materials"), inum(get(pr, "material"), -1)), "pbrMetallicRoughness");
+    int n = inum(get(get(pbr, "baseColorTexture"), "texCoord"), 0);
+
+    *set = name, name[9] = (char)('0' + (n > 0 && n < 10 ? n : 0));
+    if (!get(a, name)) name[9] = '0';
+    return get(a, name);
+}
+
 static void do_mesh(int mi, struct mesh_out *mo)
 {
     struct js *m = at(get(root, "meshes"), mi), *prims = get(m, "primitives");
@@ -881,6 +894,8 @@ static void do_mesh(int mi, struct mesh_out *mo)
     for (p = 0; p < np; p++) {
         struct js *pr = at(prims, p), *at_ = get(pr, "attributes");
         int mode = inum(get(pr, "mode"), 4), i;
+        const char *set;
+        struct js *uv = uv_of(pr, &set);
         struct acc a;
         if (mode < 4 || mode > 6) {
             drop("mesh \"%s\" part %d: its points or lines (mode %d): only triangles are drawn", mname, p, mode);
@@ -892,16 +907,16 @@ static void do_mesh(int mi, struct mesh_out *mo)
         }
         keep[p] = 1;
         if (get(at_, "NORMAL")) mo->has |= HAS_N;
-        if (get(at_, "TEXCOORD_0")) mo->has |= HAS_T;
+        if (uv) mo->has |= HAS_T;
         if (get(at_, "COLOR_0")) mo->has |= HAS_C;
         if (get(at_, "JOINTS_0") && get(at_, "WEIGHTS_0")) mo->has |= HAS_S;
         for (i = 0; i < at_->n; i++) {
             const char *nm = at_->v[i]->key;
-            if (!streq(nm, "POSITION") && !streq(nm, "NORMAL") && !streq(nm, "TEXCOORD_0") && !streq(nm, "COLOR_0") &&
+            if (!streq(nm, "POSITION") && !streq(nm, "NORMAL") && !streq(nm, set) && !streq(nm, "COLOR_0") &&
                 !streq(nm, "JOINTS_0") && !streq(nm, "WEIGHTS_0"))
                 drop("mesh \"%s\" part %d: its %s (%s)", mname, p, nm,
                      streq(nm, "TANGENT") ? "tangents serve normal maps, which the game has none of" :
-                     "only the first set of texture coordinates, colours and joints is kept");
+                     "only the first set of colours and joints is kept, and the texture coordinates the base-colour texture uses");
         }
         a = accessor(inum(get(at_, "POSITION"), -1));
         if (a.nc != 3)
@@ -909,8 +924,8 @@ static void do_mesh(int mi, struct mesh_out *mo)
         for (i = 0; i < a.count; i++)
             for (k = 0; k < 3; k++)
                 q_see(&qp[k], rnd(acc_f(&a, i, k) * 65536.0));
-        if (get(at_, "TEXCOORD_0")) {
-            a = accessor(inum(get(at_, "TEXCOORD_0"), -1));
+        if (uv) {
+            a = accessor(inum(uv, -1));
             for (i = 0; i < a.count; i++)
                 for (k = 0; k < 2; k++)
                     q_see(&qt[k], rnd(acc_f(&a, i, k) * 65536.0));
@@ -936,7 +951,8 @@ static void do_mesh(int mi, struct mesh_out *mo)
     table = alloc(sizeof *table * tsize);           /* vertex number + 1, 0 empty */
 
     for (p = 0; p < np; p++) {
-        struct js *pr, *at_;
+        struct js *pr, *at_, *uv;
+        const char *set;
         struct acc pa, na, ta, ca, ja, wa, ia;
         int hasi, nidx, mode, t, ntri, hw0;
         uint32_t ifirst = (uint32_t)(idx_vals.n / 4), hw;
@@ -948,7 +964,7 @@ static void do_mesh(int mi, struct mesh_out *mo)
         memset(&na, 0, sizeof na), memset(&ta, 0, sizeof ta), memset(&ca, 0, sizeof ca);
         memset(&ja, 0, sizeof ja), memset(&wa, 0, sizeof wa), memset(&ia, 0, sizeof ia);
         if (get(at_, "NORMAL")) na = accessor(inum(get(at_, "NORMAL"), -1));
-        if (get(at_, "TEXCOORD_0")) ta = accessor(inum(get(at_, "TEXCOORD_0"), -1));
+        if ((uv = uv_of(pr, &set))) ta = accessor(inum(uv, -1));
         if (get(at_, "COLOR_0")) ca = accessor(inum(get(at_, "COLOR_0"), -1));
         if ((mo->has & HAS_S) && get(at_, "JOINTS_0") && get(at_, "WEIGHTS_0"))
             ja = accessor(inum(get(at_, "JOINTS_0"), -1)), wa = accessor(inum(get(at_, "WEIGHTS_0"), -1));
@@ -1495,8 +1511,6 @@ static void do_materials(void)
         for (k = 0; k < 4; k++) base[k] = num(at(get(pbr, "baseColorFactor"), k), 1.0);
         for (k = 0; k < 3; k++) em[k] = num(at(get(m, "emissiveFactor"), k), 0.0) * strength;
         if (bt) {
-            if (inum(get(bt, "texCoord"), 0))
-                drop("material \"%s\": its texture's second set of coordinates: it uses the first", name);
             if (get(get(bt, "extensions"), "KHR_texture_transform"))
                 drop("material \"%s\": its texture's transform (offset, scale, rotation): baked in the coordinates, it would be kept", name);
             tex = texture(inum(get(bt, "index"), -1), name);

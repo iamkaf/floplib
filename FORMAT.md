@@ -213,7 +213,7 @@ Everything not said here is version 3's.
 
 ## What it leaves out
 
-The importer names what it drops as it drops it: lines and points, morph targets, tangents, a second set of texture coordinates or colours, the metallic-roughness, normal, occlusion and emission maps (their factors are kept), texture transforms, cameras and lights (their nodes are kept), a sphere, capsule or cylinder collider, and any extension but KHR_materials_unlit, KHR_materials_emissive_strength, OMI_physics_shape and OMI_physics_body. A triangle whose corners are not three once quantized is left out and counted.
+The importer names what it drops as it drops it: lines and points, morph targets, tangents, a second set of colours, texture coordinates but the set each part's base-colour texture names (the first when it names none), the metallic-roughness, normal, occlusion and emission maps (their factors are kept), texture transforms, cameras and lights (their nodes are kept), a sphere, capsule or cylinder collider, and any extension but KHR_materials_unlit, KHR_materials_emissive_strength, OMI_physics_shape and OMI_physics_body. A triangle whose corners are not three once quantized is left out and counted.
 
 ## Beside the models
 

@@ -289,20 +289,25 @@ def lines(path):
             k, n.get("name", ""), parent[k], mesh, n.get("skin", -1), kind, motion, *t, *r, *s))
     near["parent"] = parent
 
+    def uv_set(p):                     # the set the part's base-colour texture names, else the first
+        tex = g.get("materials")[p["material"]].get("pbrMetallicRoughness", {}).get("baseColorTexture", {}) if "material" in p else {}
+        name = "TEXCOORD_%d" % tex.get("texCoord", 0)
+        return name if name in p["attributes"] else "TEXCOORD_0"
+
     for mi, m in enumerate(meshes):
         prims = [p for p in m["primitives"] if 4 <= p.get("mode", 4) <= 6 and "POSITION" in p["attributes"]]
         has = 0
         qp, qt = [[2**63, -2**63] for _ in range(3)], [[2**63, -2**63] for _ in range(2)]
         for p in prims:
             a = p["attributes"]
-            has |= (1 if "NORMAL" in a else 0) | (2 if "TEXCOORD_0" in a else 0) | (4 if "COLOR_0" in a else 0) | \
+            has |= (1 if "NORMAL" in a else 0) | (2 if uv_set(p) in a else 0) | (4 if "COLOR_0" in a else 0) | \
                    (8 if "JOINTS_0" in a and "WEIGHTS_0" in a else 0)
             for e in g.accessor(a["POSITION"])[0]:
                 for k in range(3):
                     v = rnd(e[k] * 65536.0)
                     qp[k] = [min(qp[k][0], v), max(qp[k][1], v)]
-            if "TEXCOORD_0" in a:
-                for e in g.accessor(a["TEXCOORD_0"])[0]:
+            if uv_set(p) in a:
+                for e in g.accessor(a[uv_set(p)])[0]:
                     for k in range(2):
                         v = rnd(e[k] * 65536.0)
                         qt[k] = [min(qt[k][0], v), max(qt[k][1], v)]
@@ -318,7 +323,7 @@ def lines(path):
             a = p["attributes"]
             P = g.accessor(a["POSITION"])[0]
             N = g.accessor(a["NORMAL"])[0] if "NORMAL" in a else None
-            T = g.accessor(a["TEXCOORD_0"])[0] if "TEXCOORD_0" in a else None
+            T = g.accessor(a[uv_set(p)])[0] if uv_set(p) in a else None
             C = g.accessor(a["COLOR_0"])[0] if "COLOR_0" in a else None
             J = g.accessor(a["JOINTS_0"])[1] if has & 8 and "JOINTS_0" in a else None
             W = g.accessor(a["WEIGHTS_0"])[0] if has & 8 and "WEIGHTS_0" in a else None
