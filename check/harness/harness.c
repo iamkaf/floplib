@@ -16,7 +16,9 @@
    -s script   the input, a change a line (below); none: no input
    -p session  the input of a kept session (dev/keep.c's
                session.txt), each tick as it was played, and a timed
-               game's flop_time with it (GAME_TIME)
+               game's flop_time with it (GAME_TIME); begun as it was, with
+               its save and screen where it names them, and a sized game's
+               picture drawn at the size it was
    -f list     ticks whose picture to write, as <dir>/frame-NNNNN.png
    -o dir      where they go (.)
    -w file     the whole run's sound as a 16-bit WAV, as a player hears
@@ -75,13 +77,19 @@
 #include "kit.h"
 #include "../../base/gain.h"
 
-static uint32_t pixels[FLOP_W * FLOP_H];
+static uint32_t pixels[FLOP_MAX_W * FLOP_MAX_H];
+static uint32_t width = FLOP_W, height = FLOP_H;       /* the picture's: a sized game's session may change it */
 static int16_t audio[FLOP_SAMPLES * FLOP_CHANNELS];
 
 struct line { uint32_t tick; struct flop_input in; int typed_once; };
 struct tline { uint32_t tick; struct flop_time t; };   /* a session's flop_time, its "t" lines */
 static struct tline *tlines;
 static size_t ntlines;
+static struct size { uint32_t tick, w, h; } *sizes;    /* a sized game's, its "size" lines */
+static size_t nsizes, size_now;
+static unsigned char *kept_save;                       /* what the session began with: the save, the screen */
+static size_t kept_save_size;
+static uint32_t kept_screen;
 
 static void die(const char *what, const char *arg)
 {
@@ -218,6 +226,16 @@ static struct line *read_script(const char *path, size_t *count)
     return lines;
 }
 
+/* The save a session began with, a file beside it. */
+static void read_save(const char *session, const char *name)
+{
+    char path[4096];
+    const char *slash = strrchr(session, '/');
+    snprintf(path, sizeof path, "%.*s%s", slash ? (int)(slash - session + 1) : 0, session, name);
+    if (!(kept_save = flop_slurp(path, &kept_save_size)))
+        die("cannot read the session's save", path);
+}
+
 /* A kept session's frames (dev/keep.c's format): a line each
    "<tick> <456 hex digits>" of the input from that tick on. Unlike a
    script's type=, typed text holds too: identical ticks share a line. */
@@ -238,8 +256,26 @@ static struct line *read_session(const char *path, size_t *count, uint32_t *tick
         char hex[1000];          /* the longer of an input's hex and a time's */
         _Static_assert(2 * sizeof(struct flop_input) < 990 && 2 * sizeof(struct flop_time) < 990, "a line's hex fits");
         struct line l;
+        unsigned long w, h;
+        char name[256];
         if (sscanf(buf, "end %lu", &tick) == 1) {
             *ticks = (uint32_t)tick;
+            continue;
+        }
+        if (sscanf(buf, "save %255s", name) == 1) {
+            read_save(path, name);
+            continue;
+        }
+        if (sscanf(buf, "screen %lu", &w) == 1) {
+            kept_screen = (uint32_t)w;
+            continue;
+        }
+        if (sscanf(buf, "size %lu %lu %lu", &tick, &w, &h) == 3) {
+            if (w < 16 || h < 16 || w > FLOP_MAX_W || h > FLOP_MAX_H || (!FLOP_SIZED && (w != FLOP_W || h != FLOP_H)))
+                die("a picture's size the game does not draw at", path);
+            if (!(nsizes & (nsizes + 1)) && !(sizes = realloc(sizes, (2 * nsizes + 1) * sizeof *sizes)))
+                die("out of memory", 0);
+            sizes[nsizes++] = (struct size){ (uint32_t)tick, (uint32_t)w, (uint32_t)h };
             continue;
         }
         if (sscanf(buf, "t %lu %990s", &tick, hex) == 2) {   /* a timed game's flop_time */
@@ -423,24 +459,48 @@ void flop_keep_time(const struct flop_time *t) __attribute__((weak));
 
 /* ---- a run */
 
-static uint32_t picture_hash(void) { return flop_fnv_picture(pixels); }
+/* A core may define neither: a check's small one. */
+int flop_keep(const void *file, uint32_t size) __attribute__((weak));
+void flop_screen(uint32_t most) __attribute__((weak));
+
+/* The game from its start, or as the session given began: its save kept,
+   its screen told. */
+static void begin(void)
+{
+    if (kept_save && flop_keep)
+        flop_keep(kept_save, (uint32_t)kept_save_size);
+    if (kept_screen && flop_screen)
+        flop_screen(kept_screen);
+    size_now = 0, width = FLOP_W, height = FLOP_H;
+    flop_init();
+}
+
+static uint32_t picture_hash(void)
+{
+    uint32_t h = FLOP_FNV;
+    for (uint32_t i = 0; i < width * height; i++)
+        h = flop_fnv(h, pixels[i], 4);
+    return h;
+}
 
 /* A tick and its picture. A sized game draws at its least size, GAME_W by
-   GAME_H, its bands one after another on this thread, so its pictures hash
-   as any game's do: the bands of one tick draw the same pixels in any order,
-   on any thread. */
-static int tick(const struct flop_input *in, const struct flop_time *tm)
+   GAME_H, or at its session's, its bands one after another on this thread,
+   so its pictures hash as any game's do: the bands of one tick draw the
+   same pixels in any order, on any thread. */
+static int tick(const struct flop_input *in, const struct flop_time *tm, uint32_t t)
 {
+    while (size_now < nsizes && sizes[size_now].tick <= t)
+        width = sizes[size_now].w, height = sizes[size_now].h, size_now++;
 #if FLOP_TIMED
     flop_time(tm);
 #else
     (void)tm;
 #endif
 #if FLOP_SIZED
-    flop_size(FLOP_W, FLOP_H);
+    flop_size(width, height);
     int quit = flop_tick(in, pixels, audio);
     for (uint32_t s = 0; s < FLOP_STAGES; s++)
-        for (uint32_t b = 0; b < FLOP_BANDS(FLOP_H); b++)
+        for (uint32_t b = 0; b < FLOP_BANDS(height); b++)
             flop_band(pixels, b, s);
     return quit;
 #else
@@ -492,7 +552,7 @@ static void bench(const struct line *lines, size_t nlines, long ticks, long reps
         memset(&last, 0, sizeof last);
         memset(&tm, 0, sizeof tm);
         (void)tat;
-        flop_init();
+        begin();
         for (long t = 0; t < ticks; t++) {
             struct flop_input in = input_at(lines, nlines, &at, (uint32_t)t);
 #if FLOP_TIMED
@@ -500,7 +560,7 @@ static void bench(const struct line *lines, size_t nlines, long ticks, long reps
 #endif
             last = in;
             uint64_t i0 = flop_instructions(fd), n0 = flop_nanos();
-            tick(&in, &tm);
+            tick(&in, &tm, (uint32_t)t);
             uint64_t n1 = flop_nanos(), i1 = flop_instructions(fd);
             if (i1 - i0 < ins[t]) ins[t] = i1 - i0;
             if (n1 - n0 < ns[t]) ns[t] = n1 - n0;
@@ -562,7 +622,7 @@ int main(int argc, char **argv)
             die("cannot write", wav);
         flop_wav_header(w, (uint32_t)(ticks * FLOP_SAMPLES), FLOP_RATE, FLOP_CHANNELS);
     }
-    flop_init();
+    begin();
     if (keep)
         flop_keep_begin(keep);
     memset(&last, 0, sizeof last);
@@ -574,7 +634,7 @@ int main(int argc, char **argv)
         tm = time_at(&tat, (uint32_t)t, &last, &in);
 #endif
         last = in;
-        int quit = tick(&in, &tm);
+        int quit = tick(&in, &tm, (uint32_t)t);
         uint32_t ph = picture_hash(), sh = sound_hash(), st = flop_hash();
         if (keep && flop_keep_time && FLOP_TIMED)
             flop_keep_time(&tm);
@@ -585,7 +645,7 @@ int main(int argc, char **argv)
         if (frames && listed(frames, (uint32_t)t)) {
             char path[4096];
             snprintf(path, sizeof path, "%s/frame-%05ld.png", dir, t);
-            if (flop_png(path, pixels, FLOP_W, FLOP_H))
+            if (flop_png(path, pixels, (int)width, (int)height))
                 die("cannot write", path);
         }
         if (w) {                  /* as a player hears it: at the game's gain */

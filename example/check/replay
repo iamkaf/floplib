@@ -2,7 +2,8 @@
 # example/check/replay: a session kept as it is played (dev/keep.c,
 # harness -k) plays again as it was (harness -p), and check/replay/replay
 # says so; a session whose kept hashes are not what the code plays now is
-# told, at its first tick that differs.
+# told, at its first tick that differs. One that names its save, its screen
+# and its sizes begins with them.
 set -eu
 o=build/example/check
 h="$o/harness-gcc"
@@ -42,3 +43,43 @@ if "$o/typed" -n 1 -s "$o/unknown" > /dev/null 2>&1; then
     echo "FAIL replay: type=\\q was not refused"; exit 1
 fi
 echo "ok   type= types Enter, Backspace, a byte by its hex and a backslash"
+
+# A session says how it began where a dev build's does not: its save, its
+# screen and its picture's sizes (example/check/begun.c's state holds each).
+m="$o/sized.h"
+{ cat example/manifest.h; printf '#define GAME_MAX_W 640\n#define GAME_MAX_H 400\n'; } > "$m"
+check/harness/build --keep "$m" "$o/begun" example/check/begun.c
+b="$o/began"
+rm -rf "$b" && mkdir -p "$b"
+printf '0 space\n' > "$o/held"
+"$o/begun" -n 4 -s "$o/held" -k "$b" > /dev/null
+printf '\001\002\003\004' > "$b/begun.bin"
+cp "$b/session.txt" "$o/plain.txt"
+{ head -2 "$o/plain.txt"; printf 'save begun.bin\nscreen 3\nsize 0 640 360\nsize 2 333 400\n'; tail -n +3 "$o/plain.txt"; } > "$b/session.txt"
+"$o/begun" -p "$b/session.txt" -f 1,2 -o "$b" > "$o/begun.txt"
+python3 - "$b" "$o/begun.txt" <<'PY' || exit 1
+import struct, sys
+state, folded = 0x811c9dc5, []
+for v in (0x01020304, 3):
+    state = (state ^ v) * 0x01000193 & 0xffffffff
+for w, h in ((640, 360),) * 2 + ((333, 400),) * 2:
+    for v in (w, h, 1):
+        state = (state ^ v) * 0x01000193 & 0xffffffff
+    folded.append(state)
+played = [int(line.split()[3], 16) for line in open(sys.argv[2]) if line[0].isdigit()]
+if played != folded:
+    sys.exit("FAIL replay: a session does not begin with its save, its screen and its sizes")
+for tick, size in ((1, (640, 360)), (2, (333, 400))):
+    png = open(f"{sys.argv[1]}/frame-{tick:05d}.png", "rb").read(24)
+    if struct.unpack(">II", png[16:24]) != size:
+        sys.exit(f"FAIL replay: tick {tick}'s picture is not {size[0]} by {size[1]}")
+PY
+rm "$b/begun.bin"
+if "$o/begun" -p "$b/session.txt" > /dev/null 2>&1; then
+    echo "FAIL replay: a session played without the save it began with"; exit 1
+fi
+{ cat "$o/plain.txt"; echo 'size 0 641 360'; } > "$b/session.txt"
+if "$o/begun" -p "$b/session.txt" > /dev/null 2>&1; then
+    echo "FAIL replay: a picture larger than the game draws was not refused"; exit 1
+fi
+echo "ok   a session begins with its save and its screen, its pictures the sizes it had"

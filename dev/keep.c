@@ -31,6 +31,14 @@
                                line's heard and known, and no stamps)
        end <ticks>            (once the session has ended whole)
 
+   A shell that begins a game otherwise than a dev build's does, which
+   reads no save, says how before the first tick, and a harness begins it so:
+
+       save <file>            the save given to flop_keep, beside session.txt
+       screen <most>          what flop_screen was told
+       size <tick> <w> <h>    the picture's size from that tick on (a sized
+                              game's, GAME_MAX_W; also among the ticks)
+
    dir/hashes.bin: each tick's picture, sound and state, 12 bytes,
    little-endian. A session lost to a crash keeps what was written up to
    its last whole second. */

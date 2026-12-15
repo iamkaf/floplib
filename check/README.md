@@ -7,7 +7,7 @@ What any game's check is made of, naming no game: the store that keeps every ste
 | `memo/` | the store: each build step, compiled object and subject kept by the bytes of every file it read, shared by every worktree of every game on the machine (`memo/README.md`); its tracer (`trace.c`, `trace-windows.c`), which also counts a step's instructions (`trace -c`), and its compiler (`cc`) |
 | `runner.py` | the subject runner: a game's subjects file, quick, full or soak, each subject a step, the longest first, on a cap of seconds and of processor seconds; `--why` says what would run, `--again` runs all |
 | `harness/` | the third shell (`harness.c`): a core on `floplib.h` run headless, ticked by a script, its pictures, sound and state hashed each tick, frames as PNG, the sound as WAV, a bench of each tick's instructions; `build` links one; `kit.h` the parts every harness of a core needs, with the hash (`../dev/fnv.h`) |
-| `replay/` | `replay`: the sessions a dev build kept (`../dev/`, by their inputs; a harness keeps one with `-k`), listed, one played again headless (`harness -p`) against the code now, a tick shown, and the marks made in them listed |
+| `replay/` | `replay`: the sessions a dev build kept (`../dev/`, by their inputs; a harness keeps one with `-k`), listed, one played again headless (`harness -p`) against the code now, begun with its save where it names one, a tick shown, and the marks made in them listed |
 | `flopgame.py` | which game: its root, its manifest, and what its check module gives |
 | `share.py` | the machine's share a game's work runs in, when the game gives none: nothing held back |
 | `port.py` | what Linux and Windows do differently, for the tools; `site/` makes every Python a step starts behave the same |
