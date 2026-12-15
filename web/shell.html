@@ -812,7 +812,10 @@ function musicHere() {                           /* the render back on this thre
   musicWorker.terminate();
   X.tn_away(0);
 }
+/* from the first time the page runs on its own: held, its ticks come by
+   hand, with no time for a worker's messages between them */
 function musicAway() {
+  if (!X.tn_away || hold || musicWorker) return;
   try {
     musicWorker = new Worker(URL.createObjectURL(new Blob([`const ch = new MessageChannel(); let next; ch.port1.onmessage = () => next();
       (${farSide})(self, f => { next = f; ch.port2.postMessage(0); });`], { type: "text/javascript" })));
@@ -908,7 +911,7 @@ function pace(acc, dt, step, sized, cost) {
 let last = performance.now(), acc = 0, frames = 0, fps = 0, second = last;
 const step = 1000 / HZ;
 let hold = query.has("hold");
-if (X.tn_away && !hold) musicAway();               /* held, its ticks come by hand, with no time for a worker's messages between */
+musicAway();
 function frame(now) {
   requestAnimationFrame(frame);
   if (ended || document.hidden || away || hold) { last = now; acc = 0; return; }
@@ -941,7 +944,7 @@ function frame(now) {
 window.flop = { exports: X, times, get fps() { return fps; }, name: NAME, id: ID, save: saveKey, bad, kept: X.web_kept(),
   get audio() { return audio; }, get out() { return out; }, get node() { return node; }, play: f => node && play(f),
   get drawn() { return drawnBy; },
-  get hold() { return hold; }, set hold(v) { hold = !!v; },
+  get hold() { return hold; }, set hold(v) { hold = !!v; musicAway(); },
   tick: n => { musicHere(); for (let i = 0; i < (n || 1) && !ended; i++) tick(false); draw(); cursor(); },
   at: (x, y) => [left + (x + 0.5) * scale, topPx + (y + 0.5) * scale], get size() { return [picW, picH]; }, release,
   get controls() { return controls.map(c => ({ kind: c.kind, label: c.label, x: c.x, y: c.y, r: c.r, on: c.on })); },
