@@ -22,8 +22,9 @@
      - The keyboard by KeyboardEvent.code, as USB HID numbers its keys; what
        was typed by KeyboardEvent.key. The mouse by pointer events, captured
        (Pointer Lock) when the core turns a view by it. Pads by the Gamepad
-       API, a pad with the standard mapping as XInput's; rumble where the
-       browser has it.
+       API, a pad with the standard mapping as XInput's, and Sony's (its id
+       names vendor 054c) of FLOP_KIND_DUALSENSE, so a core names its
+       buttons by its cross and circle; rumble where the browser has it.
      - Fingers go to flop_touch where the core has it, else the first is the
        mouse (floplib.h); with them, whether a tap could take the page full
        screen, which the page does when the core asks (FLOP_WANT_FULL).
@@ -617,7 +618,7 @@ function pads(dv) {
     dv.setUint8(o + 2, Math.round(v(6) * 255)); dv.setUint8(o + 3, Math.round(v(7) * 255));
     dv.setInt16(o + 4, axis(p.axes[0] || 0), true); dv.setInt16(o + 6, axis(-(p.axes[1] || 0)), true);
     dv.setInt16(o + 8, axis(p.axes[2] || 0), true); dv.setInt16(o + 10, axis(-(p.axes[3] || 0)), true);
-    dv.setUint8(o + 12, 1);                      /* FLOP_KIND_GENERIC */
+    dv.setUint8(o + 12, /054c/i.test(p.id) ? 2 : 1);   /* FLOP_KIND_DUALSENSE for Sony's, else GENERIC */
     dv.setUint8(o + 13, b(16));                  /* FLOP_MORE_HOME */
   }
   return bits;
