@@ -115,15 +115,25 @@ function flopGpu(X) {
     uvec3 rgb(uint c) { return uvec3(c >> 16, c >> 8, c) & 255u; }
     `;
   const FINISH_F = `${HEAD}${OPS}
-    uniform usampler2D drawn, texels, sky, lut, words;
+    uniform usampler2D drawn, texels, sky, lut, words, rows, cols;
+    uniform ivec4 air;                             /* whether the sky is a picture; whether the list has its rows and columns; clouds; cloud */
     uniform sampler2D depth;
     uniform uint dark; uniform ivec3 view;         /* the picture's size, VW_F */
     out uvec4 o;
+    /* sky.c's sky at p, or what it lends the fog of what is drawn there */
+    uvec3 heaven(ivec2 p, bool fog) {
+      uvec2 r = texelFetch(rows, ivec2(p.y, 0), 0).rg, c = texelFetch(cols, ivec2(p.x, 0), 0).rg;
+      int lit = int(r.y * c.x >> 16), l = int(r.x & 255u) + (fog ? lit / 2 : lit);
+      uint w = r.x >> 8 & 255u;
+      if (!fog && w != 0u) l += (air.w + lit - l) * clamp((int((c.y >> 8u * (r.x >> 16) & 255u) * w >> 8) - 255 + air.z) * 8, 0, 256) >> 8;
+      return rgb(texelFetch(lut, ivec2(min(l, 255), 16), 0).r);
+    }
     void main() {
       ivec2 p = ivec2(gl_FragCoord.xy);
-      uvec3 s = rgb(texelFetch(sky, p, 0).r), c = s;
+      uvec3 c = air.x != 0 ? rgb(texelFetch(sky, p, 0).r) : heaven(p, false), s = c;
       float z = texelFetch(depth, p, 0).r * ZONE;
       if (z > 0.0) {
+        if (air.y != 0) s = heaven(p, true);
         uint w = texelFetch(drawn, p, 0).r, l = w >> 8 & 255u, f = w >> 16 & 255u, image = w & 16u, seg = w >> 24;
         uvec3 t = rgb(texelFetch(texels, p, 0).r);
         for (int i = from; i < to; i++) {
@@ -316,10 +326,10 @@ function flopGpu(X) {
   /* ---- what the context holds ---- */
   function make() {
     R = { w: 0, h: 0, poly: program(POLY_V, POLY_F, ["bytes", "words", "images"]),
-      finish: program(QUAD, FINISH_F, ["drawn", "texels", "sky", "lut", "words", "depth", "ops"]),
+      finish: program(QUAD, FINISH_F, ["drawn", "texels", "sky", "lut", "words", "depth", "ops", "rows", "cols"]),
       gather: program(QUAD, GATHER_F, ["scene"]), blur: program(QUAD, BLUR_F, ["cells"]), show: program(QUAD, SHOW_F, ["scene", "cells", "laid", "ops"]),
       clear: program(QUAD, CLEAR_F, []), ops: texture(gl.RGBA32I, 6, 256),
-      table: texture(gl.RGBA32UI, 1024, 1), lut: texture(gl.R32UI, 256, 16), verts: gl.createBuffer(), tris: gl.createBuffer(), vao: gl.createVertexArray(),
+      table: texture(gl.RGBA32UI, 1024, 1), lut: texture(gl.R32UI, 256, 17), verts: gl.createBuffer(), tris: gl.createBuffer(), vao: gl.createVertexArray(),
       none: gl.createVertexArray() };
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     fresh(1024, 256);
@@ -346,8 +356,8 @@ function flopGpu(X) {
     canvas.width = R.w = w, canvas.height = R.h = h;
     const cw = w >> 3, ch = h >> 3;
     const t = R.pictures = [[gl.R32UI, w, h], [gl.R32UI, w, h], [gl.DEPTH32F_STENCIL8, w, h], [gl.R32UI, w, h], [gl.R32UI, w, h],
-      [gl.RGBA8UI, w, h], [gl.R32UI, cw, ch], [gl.R32UI, cw, ch]].map(a => texture(...a));
-    [R.drawn, R.texel, R.depth, R.sky, R.laid, R.scene, R.cells, R.cells2] = t;
+      [gl.RGBA8UI, w, h], [gl.R32UI, cw, ch], [gl.R32UI, cw, ch], [gl.RG32UI, h, 1], [gl.RG32UI, w, 1]].map(a => texture(...a));
+    [R.drawn, R.texel, R.depth, R.sky, R.laid, R.scene, R.cells, R.cells2, R.rows, R.cols] = t;
     R.frames = [frameOf(R.drawn, R.texel), frameOf(R.scene), frameOf(R.cells), frameOf(R.cells2)];
     gl.bindFramebuffer(gl.FRAMEBUFFER, R.frames[0]);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.TEXTURE_2D, R.depth, 0);
@@ -425,7 +435,7 @@ function flopGpu(X) {
     if (!R || gl.isContextLost()) return false;
     if (!u8 || u8.buffer !== mem.buffer) u8 = new Uint8Array(mem.buffer), u32 = new Uint32Array(mem.buffer);
     /* struct fr_list */
-    const L = X.web_list() >> 2, [v, tri, img, nv, ntri, nimg, , lut, sky, dark, w, h, f, op, nop, finished, cut, ncut] = u32.subarray(L, L + 18);
+    const L = X.web_list() >> 2, [v, tri, img, nv, ntri, nimg, , lut, sky, dark, w, h, f, op, nop, finished, cut, ncut, , , row, col, tone, clouds, cloud] = u32.subarray(L, L + 25);
     size(w, h);
     for (;;) {
       if (!images(img, nimg)) return false;
@@ -434,7 +444,15 @@ function flopGpu(X) {
       fresh(R.bytes.rows, Math.min(most, 2 * R.words.rows));
     }
     words(R.lut, 256, 16, lut);
-    words(R.sky, w, h, sky);
+    if (sky) words(R.sky, w, h, sky);
+    if (row) {                                     /* sky_draw's rows and columns, its tones under the ramps' */
+      for (const [t, n, p] of [[R.rows, h, row], [R.cols, w, col]]) {
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, n, 1, gl.RG_INTEGER, gl.UNSIGNED_INT, u32, p >> 2);
+      }
+      gl.bindTexture(gl.TEXTURE_2D, R.lut);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 16, 256, 1, gl.RED_INTEGER, gl.UNSIGNED_INT, u32, tone >> 2);
+    }
     words(R.laid, w, h, X.web_pixels());
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, R.frames[0]);
@@ -451,7 +469,8 @@ function flopGpu(X) {
     triangles(ntri, cut >> 2, ncut);
     gl.disable(gl.DEPTH_TEST);
 
-    const finish = pass(R.frames[1], w, h, R.finish, [R.drawn, R.texel, R.sky, R.lut, R.words.t, R.depth, R.ops]);
+    const finish = pass(R.frames[1], w, h, R.finish, [R.drawn, R.texel, R.sky, R.lut, R.words.t, R.depth, R.ops, R.rows, R.cols]);
+    gl.uniform4i(R.finish.at.air, sky ? 1 : 0, row ? 1 : 0, clouds, cloud);
     gl.uniform1ui(R.finish.at.dark, dark);
     gl.uniform3i(R.finish.at.view, w, h, f);
     gl.uniform1i(R.finish.at.from, 0), gl.uniform1i(R.finish.at.to, finished);

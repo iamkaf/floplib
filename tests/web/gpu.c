@@ -6,7 +6,9 @@
    image is made again every half second; and every pass of render/pass.h:
    shadows under the posts, breath on a pane of glass, a hole in the end
    wall with a place of its own behind it, the glow of what is bright, the
-   picture dimmed but for what is spared and drawn towards a colour; over
+   picture dimmed but for what is spared and drawn towards a colour; behind
+   it all, a sky with a sun's glow and streaks of cloud, and by turns stars,
+   which the core draws itself; over
    it, a bar, a card that lets some of the picture through and its drop
    shadow, and a frame. The eye walks and turns on its own, and by a key.
 
@@ -148,6 +150,9 @@ void flop_init(void)
     for (uint32_t i = 0; i < 16; i++)
         pl.look.pal[i] = shade(0xf0c8a0, 30 + i * 14) & 0xffffff;
     pl.look.ramp[RP_SKY] = (__typeof__(pl.look.ramp[0])){ .n = 3, .e = { 2, 9, 14 } };
+    pl.sky = (struct sky){ .top = 20, .low = 130, .climb = 6000, .glow = 110, .wide = 5000, .high = 3000, .dark = 255,
+                           .clouds = 190, .cloud_up = 7000, .cloud = 40 };
+    pl.sun_yaw = 2500, pl.sun_up = 700;
     images();
     sign(0);
 }
@@ -210,12 +215,11 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
             face(hung, 0, 0, 0, 2, 60);
         dr_decal = 0;
     }
-    for (int i = 0; i < FR_W * FR_H; i++) {
-        uint32_t l = (uint32_t)(i / FR_W) * 180 / FR_H + 40;
-        if (OWN && fr_z[i] > FR_ZK / M(8))
+    for (int i = 0; OWN && i < FR_W * FR_H; i++)
+        if (fr_z[i] > FR_ZK / M(8))
             fr_g[i] -= (fr_g[i] >> 9 & 127) << 8;
-        fr_g[i] = fr_z[i] ? (fr_g[i] & 0x00ffff0fu) | RP_SKY << 4 | l << 24 : FR_WORD(RP_SKY, l, RP_SKY, 0);
-    }
+    pl.sky.stars = t % 60 < 20 ? 60 : 0;
+    sky_draw(&vw);
     fr_finish(pixels);
     fr_glow(pixels, (struct fr_glow){ .over = 150, .warm_under = 110, .warm = 12, .cool = 2, .warm_by = { 1, 2, 8 }, .cool_by = { 3, 1, 2 } });
     if (t % 50 > 25)

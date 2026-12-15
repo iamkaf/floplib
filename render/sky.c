@@ -32,6 +32,7 @@
 #include "game.h"
 #include "frame.h"
 #include "draw.h"
+#include "list.h"
 #include "place.h"
 #include "scene.h"
 
@@ -627,6 +628,23 @@ void sky_draw(const struct view *v)
     int dith = k->arch.dither && n > 0;
     if (RD_HUNG)
         hung(v, k);
+#if RD_LIST && RD_CLEAN
+    if (fr_listing && !hard) {         /* what it is made of, for whoever draws the list (list.h) */
+        static uint32_t row[FR_MAX_H][2], col[FR_MAX_W][2], tone[256];
+        for (y = 0; y < FR_H; y++)
+            row[y][0] = base[y] | (uint32_t)cw[y] << 8 | (uint32_t)cj[y] << 16, row[y][1] = (uint32_t)gv[y] * k->glow;
+        for (x = 0; x < FR_W; x++)
+            col[x][0] = gh[x], col[x][1] = (uint32_t)(sv[0][x] | sv[1][x] << 8 | sv[2][x] << 16) | (uint32_t)sv[3][x] << 24;
+        for (i = 0; i < 256; i++)
+            tone[i] = fr_list.lut[RP_SKY * 256 + (lut[i] >> 8 & 255)];
+        fr_list.sky_row = row[0], fr_list.sky_col = col[0], fr_list.sky_tone = tone;
+        fr_list.clouds = k->clouds, fr_list.cloud = k->cloud;
+        if (!dith && !(RD_HUNG && (nstar || ndisc || ring_on))) {
+            fr_list.sky = 0;
+            return;
+        }
+    }
+#endif
 #if RD_BANDS
     /* a sized picture's sky, a band at a time (frame.h), and what hangs in
        it on each band's rows */

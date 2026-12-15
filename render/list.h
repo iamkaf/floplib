@@ -18,8 +18,10 @@
    pass.h has such passes that are kept too, as `op`s done to what is drawn
    when they come (its segment says what that is) or to the finished
    picture, and as `cut`s where the triangles change where they land.
-   The sky is drawn as ever, behind everything, and finished into
-   fr_list.sky, which is the fog's colour at every pixel too. The pixels
+   sky_draw gives the sky as what it is made of, a word or two for each
+   row and each column, and draws no pixel of it, unless something hangs
+   in it (stars, a body, a ring). Then, or where a game draws a sky of its
+   own, it is drawn as ever and finished into fr_list.sky. The pixels
    fr_finish is given are left FR_CLEAR, so what the game lays over the
    picture after it (its words, its HUD) is all that is in them, and a
    back end lays them over its own picture.
@@ -92,7 +94,7 @@ struct fr_list {
     uint32_t nv, ntri, nimg;           /* how many: ntri counts corners, three a triangle */
     uint32_t lacks;                    /* FR_LACKS_ bits */
     const uint32_t *lut;               /* the clean finish's colours: [FR_RAMPS][256], 0x00RRGGBB */
-    const uint32_t *sky;               /* the sky, finished, w x h, 0x00RRGGBB */
+    const uint32_t *sky;               /* the sky, finished, w x h, 0x00RRGGBB; 0: it is all in sky_row and the rest */
     int32_t img_dark;                  /* frame.h's fr_img_dark: an image's light at level 0, of 256 */
     int32_t w, h, f;                   /* the picture's size, and VW_F */
     const struct fr_op *op;            /* the passes: */
@@ -101,6 +103,14 @@ struct fr_list {
     uint32_t ncut;
     int32_t listed;                    /* 1 if the last frame finished was listed */
     uint32_t seg;                      /* the triangles' segment now */
+    /* sky_draw's sky, sky.c's sums with its terms by name: at (x, y), lit = h * gh >> 16, the level
+       base + lit, a cloud's over it by how much it covers; behind what is drawn, the fog's
+       colour, base + lit / 2; and sky_tone of the level. sky_row 0: sky_draw was not called,
+       and the fog's colour is sky's. */
+    const uint32_t *sky_row;           /* h times two: base | cw << 8 | cj << 16; h */
+    const uint32_t *sky_col;           /* w times two: gh; the four streaks, a byte each */
+    const uint32_t *sky_tone;          /* 256 levels' colours, 0x00RRGGBB */
+    int32_t clouds, cloud;
 };
 extern struct fr_list fr_list;
 extern int fr_listing;                 /* set from fr_clear to fr_finish of a listed frame */

@@ -726,7 +726,7 @@ static void list_begin(void)
     seg_from = 0;
 }
 
-/* the sky alone, which is the fog's colour too, and the game's own pixels clear */
+/* the sky alone, where its picture is wanted, and the game's own pixels clear */
 static void list_end(uint32_t *pixels)
 {
     int32_t drawn = 0;
@@ -739,7 +739,8 @@ static void list_end(uint32_t *pixels)
     if (!RD_CLEAN || flat || fr_roll || nobox || ntrect)
         fr_list.lacks |= FR_LACKS_FINISH;
     fr_listing = 0;
-    fr_finish(list_sky);
+    if (fr_list.sky)
+        fr_finish(list_sky);
     for (int k = 0; k < FR_W * FR_H; k++)
         pixels[k] = FR_CLEAR;
     fr_list.listed = 1;
