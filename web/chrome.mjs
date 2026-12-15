@@ -13,7 +13,7 @@
 // CHROME names the browser; else google-chrome, chromium or
 // chromium-browser on PATH.
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -22,10 +22,26 @@ function which(names) {
   return null;
 }
 
+/* A process killed before close() leaves its Chrome's profile behind, up to
+   hundreds of MB: each names its process, and the next to start clears
+   those of this user's whose process is gone. */
+function clearLeft() {
+  for (const n of readdirSync(tmpdir())) {
+    const pid = +(n.match(/^flop-page-(\d+)-/) || [])[1];
+    if (!pid) continue;
+    try { process.kill(pid, 0); continue; } catch (e) { if (e.code !== "ESRCH") continue; }
+    try {
+      const dir = join(tmpdir(), n);
+      if (!process.getuid || statSync(dir).uid === process.getuid()) rmSync(dir, { recursive: true, force: true });
+    } catch {}                         /* another start clearing it too */
+  }
+}
+
 export async function chrome({ size = [390, 844], gl = false } = {}) {
   const exe = process.env.CHROME || which(["google-chrome", "chromium", "chromium-browser", "google-chrome-stable"]);
   if (!exe) return null;
-  const profile = mkdtempSync(join(tmpdir(), "flop-page-"));
+  clearLeft();
+  const profile = mkdtempSync(join(tmpdir(), `flop-page-${process.pid}-`));
   const proc = spawn(exe, ["--headless=new", "--remote-debugging-pipe", "--mute-audio", "--no-first-run",
     "--no-default-browser-check", "--disable-extensions", "--disable-background-timer-throttling",
     "--disable-renderer-backgrounding", "--autoplay-policy=no-user-gesture-required",
