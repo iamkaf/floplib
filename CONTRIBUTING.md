@@ -30,6 +30,7 @@ CI runs these on Ubuntu 26.04 (GCC 15, LLVM 22), from the repository root:
 python3 tests/test.py
 python3 tests/pack.py
 python3 tests/makers.py
+tests/fx
 mkdir -p build
 cc -O2 -I tests -I . -o build/image tests/image.c render/draw.c render/frame.c render/view.c render/tex.c base/fix.c -lm
 build/image
@@ -70,6 +71,7 @@ What each check holds:
 - `tests/test.py`: imports every test model with `tools/glb` and reads it back with `model/flm.c`, built by gcc and by clang, held to a Python reader of the `.glb`. Holds the importer's versions 3 and 4 to `tests/reference.py`, and the reader's unpacking of each to version 2, byte for byte. Unpacks a thousand damaged copies of three models under the address and undefined-behaviour sanitizers. Holds `tools/glb/build` to rebuilding the importer when a source changes, even to an older time, and only then.
 - `tests/pack.py`: holds the C packer to the Python, byte for byte: the data file, the core's section, and the shells' executables (`pack/exe.c` to `linux/pack.py` and `windows/pack.py`), the Windows one with an icon too, its resources read back as Explorer reads them. Reads every data file and stream back with the game's own loader (`base/data.c` and Heddle's decoder, `tests/pack/load.c`). Builds the example with no Python on PATH.
 - `tests/makers.py`: holds the makers in C (`pack/tunes.c`, `pack/words.c`, `pack/sounds.c`, `pack/icon.c`), built by gcc and by clang, to their Python (`tunes.py`, `words.py`, `sounds.py`, `icon.py`), byte for byte, on test inputs, random inputs and what both refuse; the icons to Pillow's reduction too, and `base/icon.h` to finding them. `--game DIR` holds them to a game's own music, cast, lines, recordings and icon.
+- `tests/fx`: holds the effects compiler (`tools/fx`), built by gcc and by clang under the sanitizers, to `tests/fx.py`, byte for byte, on `tests/effects/`, on files made at random and on damaged ones, and to naming the line of what it refuses.
 - `build/image`: the renderer's image on a face, against sums done in the test.
 - `tests/list`: a frame kept as a list for a GPU (`render/list.h`), drawn back in software: the picture, to the pixel; and a build without `RD_LIST` keeps nothing of it.
 - `tests/model`: draws the test kit's models with `render/model.c`, alike from gcc and clang.

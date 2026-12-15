@@ -1,0 +1,13 @@
+{
+  "format": "catkit-effects",
+  "version": 1,
+  "kinds": {
+    "dot": { "shape": "glow", "colors": ["FFFFFF", "000000"], "life": [2, 2], "radius": [10, 0], "leaves": { "kind": "dust", "every": 1 }, "becomes": "dust" },
+    "dust": { "shape": "ball", "colors": ["888888", "tint"], "life": [2, 2], "radius": [5, 5] },
+    "drift": { "shape": "glow", "colors": ["FFFFFF", "000000"], "life": [2, 2], "radius": [10, 0], "rise": 3600, "drag": 500, "wind": 500 }
+  },
+  "effects": {
+    "pulse": { "loop": 4, "emit": [{ "kind": "dot", "for": 4, "every": 2, "speed": [600, 600] }] },
+    "motion": { "loop": 4, "emit": [{ "kind": "drift", "for": 4, "every": 2, "speed": [600, 600], "inherit": 500 }] }
+  }
+}

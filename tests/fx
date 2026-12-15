@@ -1,0 +1,16 @@
+#!/bin/sh
+# tests/fx: the effects compiler (tools/fx/fx.c), built by gcc and by clang
+# (there under the address and undefined-behaviour sanitizers), held byte
+# for byte to its reference by tests/fx.py. Run from the repository's root;
+# into build/fx/.
+set -eu
+out=build/fx
+mkdir -p "$out"
+gcc -std=c11 -O2 -Wall -Wextra -Werror -o "$out/fx-gcc" tools/fx/fx.c
+clang -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -o "$out/fx-clang" tools/fx/fx.c
+ASAN_OPTIONS=detect_leaks=0 python3 tests/fx.py "$out/fx-gcc" "$out/fx-clang"
+rm -rf "$out/tools"
+sh tools/fx/build "$out/tools/fx"
+"$out/tools/fx" tests/effects/rules.fx.json "$out/rules.rows"
+cmp "$out/rules.rows" "$out/rules.want"
+echo "ok: tests/fx"

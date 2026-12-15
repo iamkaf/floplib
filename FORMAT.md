@@ -218,3 +218,63 @@ The importer names what it drops as it drops it: lines and points, morph targets
 ## Beside the models
 
 A model is one kind of what a game's data file holds. Three more are floplib's own, each made by a maker in C held to its Python byte for byte (`tests/makers.py`): TUNE, a game's music, made by `pack/tunes.c` and laid out in `sound/synth.c`'s header comment; WORD, its cast and lines, made by `pack/words.c` and laid out in `pack/words.py`'s docstring; and ICON, its icon at 64 and 32 pixels, made by `pack/icon.c`, laid out in `pack/icon.py`'s docstring and read by `base/icon.h`. The data file around them is `pack/datafile.py`'s.
+
+# Effects
+
+Fire, smoke, sparks and trails, as a table a game's core plays. `tools/fx` compiles effects files (`effects/SET.fx.json`: JSON, format `catkit-effects`, version 1) into packed rows, and `fx -n NAMES.h` gives each effect its number by name. `tests/fx.py` is the reference, held byte for byte.
+
+An effect is a few emitters, each giving birth to one kind of particle on a schedule. A kind says how its particles look, move and end. Every number in a file is whole: millimetres, mm/s, ticks of 1/60 s, degrees, and thousandths for a share. A name is a small letter, then up to 63 more, digits or `_`.
+
+```json
+{
+  "format": "catkit-effects",
+  "version": 1,
+  "kinds": {
+    "spark": { "shape": "streak", "colors": ["FFF0C0", "FF8020"], "life": [12, 24], "radius": [20, 4], "rise": -9800 }
+  },
+  "effects": {
+    "burst": { "emit": [{ "kind": "spark", "count": 20, "spread": 180, "speed": [2000, 5000] }] }
+  }
+}
+```
+
+**The rows**: u8, how many kinds; u8, how many effects; the kinds; the effects, each with its emitters. A number is seven bits a byte, the least first, each byte but the last with bit 7 set; a signed one is 0, -1, 1, -2 … as 0, 1, 2, 3 …; a kind's number is a byte. A field at its default is not written, and a mask says which are: kinds no effect reaches are not written either.
+
+**A kind**: u8, its shape (bits 0 to 2, in the order below), its colours less one (bits 3, 4) and its growth (bits 5, 6); the mask, a number; its colours, three bytes each (0 for `tint`); its life, the least, then how much more the most is; its radius at birth and at its end; then, by the mask:
+
+| bit | field | range, and its default | |
+|---|---|---|---|
+| | `shape` | | `ball`, `glow`, `streak`, `shard`, `ribbon` |
+| | `colors` | 2 to 4 | six hexadecimal digits, or `tint`, the colour the game gives |
+| | `life` | [1 to 3600, 1 to 3600] | ticks, the least and the most |
+| | `radius` | [0 to 10000, 0 to 10000] | at birth and at its end; a streak's and a ribbon's half width |
+| | `grow` | `linear` | how the radius goes from one to the other: `linear`, `early`, `late` |
+| 0 | `vary` | 0 to 500: 0 | a particle's radius is up to this share more or less |
+| 1 | `fade` | 0 to 1000: 0 | the last share of its life, in which it thins to nothing |
+| 2 | `rise` | -30000 to 30000: 0 | signed; mm/s² along the world's up |
+| 3 | `drag` | 0 to 1000: 0 | the share of its own velocity it loses a tick |
+| 4 | `wind` | 0 to 1000: 0 | the share of the wind that carries it |
+| 5 | `stretch` | 1 to 30: 3 | a streak's length, in ticks of its motion |
+| 6 | `becomes` | none | a kind's number: what it turns into at its end, not a ribbon |
+| 7 | `leaves` | none | a kind's number, then every how many ticks (1 to 600) it leaves one |
+| 8 | | | u8, bit i set where colour i is `tint` |
+
+**An effect**: its `loop` (0 to 3600 ticks; 0, the default, plays once); its `seed` (0 to 65535, 1 by default); u8, how many emitters; the emitters.
+
+**An emitter**: its kind's number; the mask, a number; then, by the mask:
+
+| bit | field | range, and its default | |
+|---|---|---|---|
+| 0 | `at` | 0 to 3600: 0 | the tick of its first births, before the loop's end |
+| 1 | `for` | 0 to 3600: 0 | how long it gives them, within the loop; 0: once, at `at` |
+| 2 | `every` | 1 to 600: 1 | ticks between births |
+| 3 | `count` | 1 to 200: 1 | births each time; a ribbon's is 1 |
+| 4 | `offset` | three of -10000 to 10000: 0 | signed; where from its mount |
+| 5 | `area` | three of 0 to 10000: 0 | signed, as `offset`; half the sides of the box births fall in |
+| 6 | `dir` | three of -1000 to 1000: 0, 1000, 0 | signed; the way they go, its length nothing, and not 0, 0, 0 |
+| 7 | `spread` | 0 to 180: 0 | degrees from `dir` they may go |
+| 8 | `speed` | [0 to 50000, 0 to 50000]: 0, 0 | the least and the most, both as they are |
+| 9 | `inherit` | 0 to 1000: 0 | the share of the mount's velocity they take |
+| 10 | `space` | `world` | nothing more is written: the bit is `local`, births that ride the mount |
+
+No kind may give birth to itself, whether by `becomes`, `leaves` or the kinds between. Those numbers that are bytes hold a table to 255 kinds, 255 effects and 255 emitters in one.

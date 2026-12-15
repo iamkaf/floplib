@@ -13,8 +13,9 @@ jobs:
   test:
     uses: ./.github/workflows/ci.yml
 
-  # floplib's two tools, each one C program with no library beyond C's:
-  # glb, a .glb into a model, and flop-pack, the data file's packer.
+  # floplib's three tools, each one C program with no library beyond C's:
+  # glb, a .glb into a model, fx, effects files into rows, and flop-pack,
+  # the data file's packer.
   build:
     name: Build ${{ matrix.name }}
     needs: test
@@ -43,11 +44,13 @@ jobs:
             { sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools; }
           musl-gcc -O2 -static -s pack/pack.c pack/heddle.c -o flop-pack
           musl-gcc -O2 -static -s tools/glb/glb.c -lm -o glb
+          musl-gcc -O2 -static -s tools/fx/fx.c -o fx
       - name: Build
         if: runner.os == 'macOS'
         run: |
           cc -O2 -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 pack/pack.c pack/heddle.c -o flop-pack
           cc -O2 -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 tools/glb/glb.c -lm -o glb
+          cc -O2 -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 tools/fx/fx.c -o fx
       # PowerShell, since Git Bash's own link.exe would shadow MSVC's. /MT
       # links the C runtime in, so no Visual C++ redistributable is needed.
       - name: Build
@@ -57,21 +60,25 @@ jobs:
           cl /nologo /O2 /MT pack\pack.c pack\heddle.c /Fe:flop-pack.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cl /nologo /O2 /MT tools\glb\glb.c /Fe:glb.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cl /nologo /O2 /MT tools\fx\fx.c /Fe:fx.exe
           exit $LASTEXITCODE
       # The example's data file, its one maker (look.c) compiled by the
       # system's compiler as flop-pack runs it (cl on Windows, by the MSVC
-      # environment above), and a model.
+      # environment above), a model, and effects.
       - name: Smoke test
         run: |
           (cd example && ../flop-pack${{ matrix.exe }} --into ../smoke -v)
           test -s smoke/EXAMPLE.DAT && test -s smoke/EXAMPLE.DAT.parts && test -s smoke/EXAMPLE.DAT.index
           ./glb${{ matrix.exe }} tests/models/car.glb smoke/car.flm
           test -s smoke/car.flm
+          ./fx${{ matrix.exe }} -n smoke/names.h tests/effects/rules.fx.json smoke/rules.rows
+          test -s smoke/rules.rows
       - name: Package
         run: |
           dir="floplib-${GITHUB_REF_NAME}-${{ matrix.name }}"
           mkdir "$dir"
-          cp flop-pack${{ matrix.exe }} glb${{ matrix.exe }} LICENSE README.md "$dir"/
+          cp flop-pack${{ matrix.exe }} glb${{ matrix.exe }} fx${{ matrix.exe }} LICENSE README.md "$dir"/
           if [ "${{ runner.os }}" = Windows ]; then 7z a -tzip "$dir.zip" "$dir"; else tar czf "$dir.tar.gz" "$dir"; fi
       - uses: actions/upload-artifact@v7
         with:

@@ -45,6 +45,8 @@ jobs:
       - run: python3 tests/test.py
       - run: python3 tests/pack.py
       - run: python3 tests/makers.py
+      - name: The effects compiler
+        run: tests/fx
       - name: The renderer's image on a face
         run: |
           mkdir -p build

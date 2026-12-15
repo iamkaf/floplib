@@ -1,0 +1,23 @@
+#!/bin/sh
+# tools/fx/build OUT: builds floplib's effects compiler (fx.c, beside
+# this) into OUT with $CC (else cc), and builds it again only when fx.c,
+# this script or the compiler's name has changed since: by their bytes, not
+# their times, for a game's pinned copy of floplib keeps floplib's commit
+# times, which may be older than the compiler it built before. OUT.sum
+# keeps their sum (POSIX cksum). What a game's build runs before it makes
+# its effects' rows:
+#
+#     sh game/floplib/tools/fx/build build/tools/fx
+set -e
+[ $# -eq 1 ] || { echo "usage: tools/fx/build OUT" >&2; exit 2; }
+here=$(dirname "$0")
+out=$1
+cc=${CC:-cc}
+sum=$({ printf '%s\n' "$cc"; cat "$here/fx.c" "$0"; } | cksum)
+if [ -x "$out" ] && [ -f "$out.sum" ] && [ "$(cat "$out.sum")" = "$sum" ]; then
+    exit 0
+fi
+mkdir -p "$(dirname "$out")"
+rm -f "$out.sum"
+$cc -O2 -o "$out" "$here/fx.c"
+printf '%s\n' "$sum" >"$out.sum"
