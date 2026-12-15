@@ -10,7 +10,7 @@ struct ux_button ux_button(int hand, uint32_t button, const char *key)
     static const uint8_t arrow[16] = { 0, UX_UP, UX_DOWN, UX_UPDOWN, UX_LEFT, 0, 0, 0, UX_RIGHT, 0, 0, 0, UX_SIDES, 0, 0, UX_WAYS };
     static const uint8_t keyed[10] = { UX_UP, UX_DOWN, UX_LEFT, UX_RIGHT, UX_UPDOWN, UX_SIDES, UX_WAYS, UX_LMB, UX_RMB, UX_WHEEL };
     struct ux_button b = { UX_KEY, UX_LETTERS, 0, 0 };
-    const int ds = hand == FLOP_KIND_DUALSENSE;
+    const int ds = hand == HAND_PLAYSTATION;
 
     if (hand <= 0) {
         if (!key || !*key || (uint8_t)*key > 10)
@@ -34,8 +34,8 @@ struct ux_button ux_button(int hand, uint32_t button, const char *key)
         break;
     case FLOP_PAD_LB: case FLOP_PAD_RB: b.body = UX_BUMPER; break;
     case HAND_LT: case HAND_RT: b.body = UX_TRIGGER; break;
-    case FLOP_PAD_START: b.body = UX_SMALL, b.sign = UX_LINES; break;
-    case FLOP_PAD_BACK: b.body = UX_SMALL, b.sign = UX_PAGES; break;
+    case FLOP_PAD_START: b.body = UX_SMALL, b.sign = hand == HAND_NINTENDO ? 0 : UX_LINES; break;   /* Nintendo's +, in letters */
+    case FLOP_PAD_BACK: b.body = UX_SMALL, b.sign = hand == HAND_NINTENDO ? 0 : UX_PAGES; break;
     case UX_LSTICK: b.body = UX_STICK, b.letters = "L"; break;
     case UX_RSTICK: b.body = UX_STICK, b.letters = "R"; break;
     default: b.body = UX_STICK;        /* a stick pressed: L3, RS */

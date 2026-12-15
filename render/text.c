@@ -58,7 +58,7 @@ const uint8_t *tx_glyph(char c)
     int k;
 
     if (c >= 1 && c <= 4)
-        return tx_pad == FLOP_KIND_DUALSENSE ? shapes[c - 1] : tx_glyph("ABXY"[c - 1]);
+        return tx_pad == FLOP_KIND_DUALSENSE ? shapes[c - 1] : tx_glyph((tx_pad == 3 ? "BAYX" : "ABXY")[c - 1]);   /* 3: base/hand.h's HAND_NINTENDO */
     if (c >= 'a' && c <= 'z')
         c = (char)(c - 32);
     for (k = 0; chars[k]; k++)

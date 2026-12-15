@@ -80,7 +80,7 @@ static void hap_feel(int k), hap_end(int k);   /* hap.c: a DualSense's haptics o
 #define HIDIOCGFEATURE(len) (i64)((3ul << 30) | ((u64)(len) << 16) | ('H' << 8) | 0x07)
 
 static struct pad {
-    int on, fd, num, xpad, fx, kind;          /* open; its eventN; fx: the rumble's effect id, once uploaded, or -1; FLOP_KIND_ */
+    int on, fd, num, xpad, fx, kind, vendor;  /* open; its eventN; fx: the rumble's effect id, once uploaded, or -1; FLOP_KIND_; USB's */
     unsigned rum;                             /* the motors as last sent: flop_feel's heavy, light << 8 */
     unsigned held, tapped;                    /* bit k: BTN_SOUTH + k; 15 to 18 the d-pad's buttons */
     int v[0x16], lo[0x16], hi[0x16];          /* each axis, by ABS_ code, and its range */
@@ -221,7 +221,7 @@ static void padfind(void)
         u16 id[4] = { 0 };
         sc(16, d->fd, EVIOCGID, (i64)id);
         d->kind = id[1] == 0x054c && (id[2] == 0x0ce6 || id[2] == 0x0df2) ? FLOP_KIND_DUALSENSE : FLOP_KIND_GENERIC;
-        d->on = 1, d->num = n, d->fx = -1, d->tapped = 0;
+        d->on = 1, d->num = n, d->fx = -1, d->tapped = 0, d->vendor = id[1];
         d->xpad = m >= 5 && __builtin_memcmp(link + m - 5, "/xpad", 5) == 0;
         if (d->kind == FLOP_KIND_DUALSENSE) padhid(d, n, id[0], id[2]);
     }
@@ -241,6 +241,7 @@ static void padmake(struct pad *d, struct flop_pad *g)
     b |= hx < 0 ? FLOP_PAD_LEFT : hx > 0 ? FLOP_PAD_RIGHT : 0;
     g->buttons = (u16)b;
     g->kind = (u8)d->kind;
+    g->vendor = (u16)d->vendor;
     g->more = h >> 12 & 1 ? FLOP_MORE_HOME : 0;   /* BTN_MODE */
     g->lx = (int16_t)padaxis(d, 0, -32768, 32767);
     g->ly = (int16_t)~padaxis(d, 1, -32768, 32767);   /* up is +: -1 - y, in range both ways */

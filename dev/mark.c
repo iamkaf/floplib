@@ -385,7 +385,7 @@ static const char *wrap(const char *s, const char **next)
    pad's button that presses it. The x left of it. */
 static int button(int x, int y, const char *word, const char *key, int circle, uint32_t fill, uint32_t ink)
 {
-    int ds = hand == FLOP_KIND_DUALSENSE, cap = hand > 0 ? F(15) : ink_words_w(key, F(6)) + F(10);
+    int ds = hand == HAND_PLAYSTATION, cap = hand > 0 ? F(15) : ink_words_w(key, F(6)) + F(10);
     int w = ink_words_w(word, F(8)) + cap + F(26), left = x - w, cx = x - F(9) - cap / 2, cy = y + F(11);
 
     ink_box(left / INK_F, y / INK_F, x / INK_F, (y + F(22)) / INK_F, fill, 256);
@@ -393,7 +393,7 @@ static int button(int x, int y, const char *word, const char *key, int circle, u
     if (hand > 0) {
         ink_ring(cx, cy, F(1), F(15), EDGE, 256);
         if (!ds)
-            ink_words_centre(cx, cy + F(4), circle ? "B" : "A", F(8), INK, 256);
+            ink_words_centre(cx, cy + F(4), hand_name(hand, circle ? FLOP_PAD_B : FLOP_PAD_A), F(8), INK, 256);
         else if (circle)
             ink_ring(cx, cy, F(4), F(2) * 3 / 4, INK, 256);
         else

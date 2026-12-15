@@ -6,7 +6,8 @@
    words' colour). TX_PAD_A to TX_PAD_Y are a pad's face buttons by place
    (FLOP_PAD_A the bottom, B the right, X the left, Y the top), each in
    its colour: a DualSense's cross, circle, square and triangle when
-   tx_pad is FLOP_KIND_DUALSENSE, else the letters an Xbox-style pad has.
+   tx_pad is FLOP_KIND_DUALSENSE, Nintendo's letters where it is 3 (base/hand.h's
+   HAND_NINTENDO: B at the bottom, A on the right), else the letters an Xbox-style pad has.
    A choice is the bottom one and the way back the right, in every game
    (Kaf, 15 Dec: "Cross is for selecting, circle is for going back.").
    Every x and y is the picture's pixels (FLOP_W by

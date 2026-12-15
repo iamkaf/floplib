@@ -210,8 +210,8 @@ _Static_assert(FLOP_MAX_W >= FLOP_W && FLOP_MAX_H >= FLOP_H && FLOP_MAX_W <= 819
    lowest, B the right, X the left, Y the top), sticks -32768 to 32767, +x
    right and +y UP, triggers 0 to 255, no dead zone applied. After them,
    what some pads have and others do not: which kind it is, the buttons
-   past XInput's, the touch points, the battery, the motion sensors and
-   the rate of the haptic waveform it plays (flop_feel). Each is zero
+   past XInput's, the touch points, the battery, the maker, the motion
+   sensors and the rate of the haptic waveform it plays (flop_feel). Each is zero
    where the pad or the shell does not give it. Each shell reads up to
    FLOP_PADS, each in the slot it took when it came, and sends zeros in a
    slot with none. */
@@ -234,6 +234,9 @@ _Static_assert(FLOP_MAX_W >= FLOP_W && FLOP_MAX_H >= FLOP_H && FLOP_MAX_W <= 819
 #define FLOP_KIND_NONE      0  /* no pad in the slot */
 #define FLOP_KIND_GENERIC   1  /* a pad as XInput has one, or one the shell knows no more of */
 #define FLOP_KIND_DUALSENSE 2  /* Sony's DualSense */
+#define FLOP_VENDOR_SONY      0x054c   /* flop_pad's vendor: USB's ids */
+#define FLOP_VENDOR_NINTENDO  0x057e
+#define FLOP_VENDOR_MICROSOFT 0x045e
 
 #define FLOP_MORE_HOME     0x01u   /* the button in the middle: Guide, PS */
 #define FLOP_MORE_TOUCHPAD 0x02u   /* the touchpad, pressed down */
@@ -255,7 +258,8 @@ struct flop_pad {
     uint8_t  power;            /* FLOP_POWER_* */
     uint16_t haptics;          /* the haptic waveform's rate, frames a second, that this pad plays; 0 none
                                   (always 0 without GAME_HAPTICS) */
-    uint16_t spare;            /* 0 */
+    uint16_t vendor;           /* the maker's USB vendor id, where the shell learns it (FLOP_VENDOR_*,
+                                  or another's); 0 not known, as an XInput pad's */
     int16_t  gyro[3];          /* turning, degrees a second times 16: about x (+ its top tips away
                                   from the player), y (+ it turns left) and z (+ its right side drops) */
     int16_t  accel[3];         /* acceleration, g times 8192: x right, y up, z towards the player */

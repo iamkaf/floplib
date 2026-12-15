@@ -60,6 +60,10 @@ static void buttons(void)
     check(is(ux_button(xb, FLOP_PAD_START, 0), UX_SMALL, UX_LINES, 0) && is(ux_button(ds, FLOP_PAD_BACK, 0), UX_SMALL, UX_PAGES, 0), "the small ones");
     check(is(ux_button(xb, FLOP_PAD_UP, 0), UX_DPAD, UX_UP, 0) && is(ux_button(ds, FLOP_PAD_LEFT | FLOP_PAD_RIGHT, 0), UX_DPAD, UX_SIDES, 0)
           && is(ux_button(ds, 15, 0), UX_DPAD, UX_WAYS, 0), "the d-pad's ways");
+    check(is(ux_button(HAND_NINTENDO, FLOP_PAD_A, 0), UX_FACE, UX_LETTERS, "B") && ux_button(HAND_NINTENDO, FLOP_PAD_A, 0).place == 0
+          && is(ux_button(HAND_NINTENDO, FLOP_PAD_B, 0), UX_FACE, UX_LETTERS, "A"), "a Nintendo pad's lowest is B, its right A");
+    check(is(ux_button(HAND_NINTENDO, FLOP_PAD_START, 0), UX_SMALL, UX_LETTERS, "+") && is(ux_button(HAND_NINTENDO, HAND_LT, 0), UX_TRIGGER, UX_LETTERS, "ZL"),
+          "its plus and its triggers");
     check(is(ux_button(xb, UX_LSTICK, 0), UX_STICK, UX_LETTERS, "L") && ux_button(ds, FLOP_PAD_RS, 0).body == UX_STICK, "a stick, leant or pressed");
 }
 

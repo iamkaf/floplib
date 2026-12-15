@@ -31,9 +31,10 @@
        (Pointer Lock) when the core turns a view by it. A browser keeps
        Escape to take the mouse back, so its taking it back while the core
        wants it captured is the core's Escape, tapped. Pads by the Gamepad
-       API, a pad with the standard mapping as XInput's, and Sony's (its id
-       names vendor 054c) of FLOP_KIND_DUALSENSE, so a core names its
-       buttons by its cross and circle; rumble where the browser has it.
+       API, a pad with the standard mapping as XInput's, its maker (vendor)
+       from the id the browser gives it, so a core names the buttons
+       printed on it (base/hand.h), and a DualSense of FLOP_KIND_DUALSENSE;
+       rumble where the browser has it.
        A pad in use hides the mouse's pointer, which the core is told has left
        (FLOP_MOUSE_AT), until the mouse is pressed or moves 8 pixels, as
        base/pointer.h has it for the other shells.
@@ -672,6 +673,17 @@ const rumbling = [0, 0, 0, 0], padWas = [0, 0, 0, 0];
 function axis(v) { return Math.max(-32768, Math.min(32767, Math.round(v * 32767))); }
 /* the pads a page may read: none where the browser refuses */
 function gamepads() { try { return navigator.getGamepads ? navigator.getGamepads() : []; } catch (e) { return []; } }
+/* A pad's maker and product, USB's ids, from what the browser calls it:
+   Chrome's "... (Vendor: 054c Product: 0ce6)", Firefox's "054c-0ce6-...",
+   or else by its name (Safari names no ids); [0, 0] when nothing says. */
+function maker(id) {
+  const m = /Vendor: ?([0-9a-f]{4})\b.*Product: ?([0-9a-f]{4})\b/i.exec(id) || /^([0-9a-f]{1,4})-([0-9a-f]{1,4})-/i.exec(id);
+  if (m) return [parseInt(m[1], 16), parseInt(m[2], 16)];
+  if (/dualsense/i.test(id)) return [0x054c, 0x0ce6];
+  if (/dualshock|playstation|sony/i.test(id)) return [0x054c, 0];
+  if (/nintendo|pro controller|joy-?con/i.test(id)) return [0x057e, 0];
+  return [0, 0];
+}
 function pads(dv) {
   let bits = 0;
   const list = gamepads();
@@ -690,8 +702,10 @@ function pads(dv) {
     dv.setUint8(o + 2, Math.round(v(6) * 255)); dv.setUint8(o + 3, Math.round(v(7) * 255));
     dv.setInt16(o + 4, axis(p.axes[0] || 0), true); dv.setInt16(o + 6, axis(-(p.axes[1] || 0)), true);
     dv.setInt16(o + 8, axis(p.axes[2] || 0), true); dv.setInt16(o + 10, axis(-(p.axes[3] || 0)), true);
-    dv.setUint8(o + 12, /054c/i.test(p.id) ? 2 : 1);   /* FLOP_KIND_DUALSENSE for Sony's, else GENERIC */
+    const [vendor, product] = maker(p.id);
+    dv.setUint8(o + 12, vendor === 0x054c && (product === 0x0ce6 || product === 0x0df2) ? 2 : 1);   /* FLOP_KIND_DUALSENSE, _GENERIC */
     dv.setUint8(o + 13, b(16));                  /* FLOP_MORE_HOME */
+    dv.setUint16(o + 18, vendor, true);
   }
   return bits;
 }

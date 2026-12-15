@@ -141,7 +141,7 @@ static void ds5_pad(struct ds5 *d, struct flop_pad *g)
     g->power = (uint8_t)((in->full && in->charge == DS5P_CHARGING ? FLOP_POWER_CHARGING : 0)
                          | (d->s.bt ? 0 : FLOP_POWER_WIRED));
     g->haptics = DS5_RATE;
-    g->spare = 0;
+    g->vendor = 0x054c;                /* Sony */
     for (k = 0; k < 3; k++) {
         g->gyro[k] = in->full ? ds5p_gyro16(&d->cal, (int)k, in->gyro[k]) : 0;
         g->accel[k] = in->full ? ds5p_accel8192(&d->cal, (int)k, in->accel[k]) : 0;

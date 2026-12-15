@@ -6,8 +6,11 @@
 
        hand = hand_used(in, hand);
 
-   Above 0 it is the kind of the pad in hand (FLOP_KIND_*, never NONE, and
-   what render/text.h's tx_pad takes); 0 or less, the prompts name keys.
+   Above 0 it is what the buttons of the pad in hand have printed on them,
+   by its maker (flop_pad's vendor): HAND_PLAYSTATION's shapes, which
+   render/text.h's tx_pad takes, HAND_NINTENDO's letters, B at the bottom
+   and A on the right, or else HAND_XBOX's; 0 or less, the prompts name
+   keys.
 
    A pad is used while a button of it is down, or a trigger or a stick is
    past a third; the keys, while one is down, or a mouse button is, or the
@@ -25,7 +28,15 @@
 #define HAND_NEW  (-1)                 /* nothing used yet */
 #define HAND_KEYS 0
 
-static inline int hand_kind(const struct flop_pad *p) { return p->kind ? p->kind : FLOP_KIND_GENERIC; }
+#define HAND_XBOX        FLOP_KIND_GENERIC
+#define HAND_PLAYSTATION FLOP_KIND_DUALSENSE   /* a DualSense, a DualShock, any of Sony's */
+#define HAND_NINTENDO    3
+
+static inline int hand_kind(const struct flop_pad *p)
+{
+    return p->kind == FLOP_KIND_DUALSENSE || p->vendor == FLOP_VENDOR_SONY ? HAND_PLAYSTATION
+         : p->vendor == FLOP_VENDOR_NINTENDO ? HAND_NINTENDO : HAND_XBOX;
+}
 
 /* Whether a pad is being used now. */
 static inline int hand_pad(const struct flop_pad *p)
@@ -56,19 +67,32 @@ static inline int hand_used(const struct flop_input *in, int hand)
     return hand;
 }
 
-/* A button's name on a pad of that kind, in words of capitals: FLOP_PAD_A
-   is "CROSS" on a DualSense and "A" on an Xbox-style pad, FLOP_PAD_RB "R1"
-   and "RB". The triggers have no bit, so they are HAND_LT and HAND_RT. 0
+/* A button's name on a pad of that hand, in words of capitals: FLOP_PAD_A,
+   the lowest, is "CROSS" on Sony's, "A" on an Xbox-style pad and "B" on
+   Nintendo's, FLOP_PAD_RB "R1", "RB" and "R". The triggers have no bit, so they are HAND_LT and HAND_RT. 0
    for the d-pad's ways, which a game names or draws its own way, for more
    than one button, and with the keys in hand. */
 #define HAND_LT 0x10000u
 #define HAND_RT 0x20000u
 static inline const char *hand_name(int hand, uint32_t button)
 {
-    int ds = hand == FLOP_KIND_DUALSENSE;
+    int ds = hand == HAND_PLAYSTATION;
 
     if (hand <= 0)
         return 0;
+    if (hand == HAND_NINTENDO)
+        switch (button) {
+        case FLOP_PAD_A:     return "B";
+        case FLOP_PAD_B:     return "A";
+        case FLOP_PAD_X:     return "Y";
+        case FLOP_PAD_Y:     return "X";
+        case FLOP_PAD_LB:    return "L";
+        case FLOP_PAD_RB:    return "R";
+        case HAND_LT:        return "ZL";
+        case HAND_RT:        return "ZR";
+        case FLOP_PAD_START: return "+";
+        case FLOP_PAD_BACK:  return "-";
+        }
     switch (button) {
     case FLOP_PAD_A:     return ds ? "CROSS" : "A";
     case FLOP_PAD_B:     return ds ? "CIRCLE" : "B";

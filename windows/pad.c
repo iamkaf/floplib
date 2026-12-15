@@ -264,6 +264,7 @@ static int joyread(struct flop_pad *pad)
     pad->rx = joyaxis(j.z), pad->ry = (int16_t)~joyaxis(j.r);
     pad->lt = (uint8_t)(j.u >> 8), pad->rt = (uint8_t)(j.v >> 8);
     pad->kind = (uint8_t)joykind;
+    pad->vendor = 0x054c;              /* only Sony's are read here (pad_poll) */
     pad->more = (uint8_t)((j.buttons >> 12 & 1 ? FLOP_MORE_HOME : 0) | (j.buttons >> 13 & 1 ? FLOP_MORE_TOUCHPAD : 0)
                           | (j.buttons >> 14 & 1 ? FLOP_MORE_MUTE : 0));   /* PS, the touchpad, Mute */
     return 1;

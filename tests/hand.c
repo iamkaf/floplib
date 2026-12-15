@@ -52,6 +52,18 @@ int main(void)
 
     check(!strcmp(hand_name(FLOP_KIND_DUALSENSE, FLOP_PAD_B), "CIRCLE") && !strcmp(hand_name(FLOP_KIND_GENERIC, FLOP_PAD_B), "B"), "the right button's names");
     check(!strcmp(hand_name(FLOP_KIND_DUALSENSE, HAND_RT), "R2") && !strcmp(hand_name(FLOP_KIND_GENERIC, HAND_RT), "RT"), "the right trigger's names");
+    in = none, in.pads = 1, in.pad[0].kind = FLOP_KIND_GENERIC, in.pad[0].vendor = FLOP_VENDOR_SONY, in.pad[0].buttons = FLOP_PAD_A;
+    check(hand_used(&in, HAND_KEYS) == HAND_PLAYSTATION, "a DualShock, by its maker, has Sony's shapes");
+    in.pad[0].vendor = FLOP_VENDOR_NINTENDO;
+    check(hand_used(&in, HAND_KEYS) == HAND_NINTENDO, "a Nintendo pad its own letters");
+    in.pad[0].vendor = FLOP_VENDOR_MICROSOFT;
+    check(hand_used(&in, HAND_KEYS) == HAND_XBOX, "an Xbox pad");
+    in.pad[0].vendor = 0;
+    check(hand_used(&in, HAND_KEYS) == HAND_XBOX, "and one whose maker is not known");
+    check(!strcmp(hand_name(HAND_NINTENDO, FLOP_PAD_A), "B") && !strcmp(hand_name(HAND_NINTENDO, FLOP_PAD_B), "A")
+          && !strcmp(hand_name(HAND_NINTENDO, FLOP_PAD_X), "Y") && !strcmp(hand_name(HAND_NINTENDO, FLOP_PAD_Y), "X"), "Nintendo's face buttons, by where they are");
+    check(!strcmp(hand_name(HAND_NINTENDO, HAND_RT), "ZR") && !strcmp(hand_name(HAND_NINTENDO, FLOP_PAD_LB), "L")
+          && !strcmp(hand_name(HAND_NINTENDO, FLOP_PAD_START), "+") && !strcmp(hand_name(HAND_NINTENDO, FLOP_PAD_LS), "LS"), "and its others");
     check(!hand_name(HAND_KEYS, FLOP_PAD_A) && !hand_name(FLOP_KIND_GENERIC, FLOP_PAD_UP), "no name for the keys, nor for the d-pad's ways");
     if (!fails)
         puts("hand: the keys, the mouse and the pads, each as it is used");
