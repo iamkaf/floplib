@@ -546,7 +546,7 @@ try {
   else {
     const own = await serve();
     servers.push(own.server);
-    const G = await open(own.url + "?hold"), looks = [];
+    const G = await open(own.url + "?hold&anygl"), looks = [];
     let state = 0, drawn = 0, t = 0;
     if (G.ok && await G.ev("flop.drawn") === "gpu") {
       await G.ev(TWIN, true);

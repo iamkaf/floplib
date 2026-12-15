@@ -186,7 +186,7 @@ function layout() {
 let gpu = null, drawnBy = X.web_arm ? "no WebGL2" : "software";
 if (X.web_arm && query.has("soft")) drawnBy = "asked for software";
 else if (X.web_arm) {
-  try { gpu = flopGpu(X); if (gpu) drawnBy = "gpu"; } catch (e) { drawnBy = "WebGL2: " + e.message; }
+  try { gpu = flopGpu(X, query.has("anygl")); if (gpu) drawnBy = "gpu"; } catch (e) { drawnBy = "WebGL2: " + e.message; }
 }
 function draw() {
   const lacks = X.web_arm ? X.web_listed() : -1;

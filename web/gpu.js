@@ -2,7 +2,9 @@
 // own finish would show it, pixel for pixel but for rounding. web/build
 // --gpu puts it in the page (shell.html), which lists its frames for it.
 //
-//   const gpu = flopGpu(X)     X: the module's exports (web/main.c); null without WebGL2
+//   const gpu = flopGpu(X)     X: the module's exports (web/main.c); null without WebGL2, or with one
+//                              the browser runs on the processor, slower than the core; flopGpu(X, true)
+//                              takes that too (a check's)
 //   gpu.ready                  false while the browser has taken the context
 //   gpu.draw()                 the last listed frame, onto gpu.canvas: false if it could not
 //
@@ -32,9 +34,10 @@
 // An image is copied once and again when its `changed` does, and all are
 // when the module's memory was put back from another time (list.h's `kept`).
 "use strict";
-function flopGpu(X) {
+function flopGpu(X, any = false) {
   const mem = X.memory, canvas = document.createElement("canvas");
-  const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: "high-performance" });
+  const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: "high-performance",
+                                             failIfMajorPerformanceCaveat: !any });
   if (!gl) return null;
   const STORE = 4096;                              /* texels across each store */
   let u8 = null, u32 = null, R = null;             /* the memory's views; what the context holds */
