@@ -24,7 +24,8 @@
 //             flop_hash or the picture, is taken. Captured, the mouse
 //             taken back by the browser (on its Escape, which the page
 //             never sees) must end 60 ticks as the page letting it go and
-//             Escape tapped do.
+//             Escape tapped do. A try that ends the game (one that quits on
+//             Escape) counts as ending so, and the next starts it again.
 //   sound     the core's samples in those ticks are not all zero (or, all
 //             silent, in the steps' ticks: a game that sounds only when
 //             the player does something of its own); then the
@@ -172,9 +173,11 @@ const PAD = `(() => {
 const HELP = `window.__c = (() => {
   const X = flop.exports, N = X.web_info(3) / X.web_info(2) * X.web_info(4);
   let snap = null;
+  const over = document.getElementById("ended"), ended = () => over.style.display === "flex";
   return {
     snap() { snap = new Uint8Array(X.memory.buffer).slice(); return snap.length; },
-    put() { const m = X.memory; if (m.buffer.byteLength < snap.length) m.grow((snap.length - m.buffer.byteLength) / 65536);
+    put() { if (ended()) over.dispatchEvent(new Event("pointerup"));   /* the page plays again, as on a tap */
+            const m = X.memory; if (m.buffer.byteLength < snap.length) m.grow((snap.length - m.buffer.byteLength) / 65536);
             new Uint8Array(m.buffer).set(snap); },
     run(n, keep) { let e = 0; const got = keep ? [] : null;
       for (let i = 0; i < n; i++) { flop.tick(1); const a = new Int16Array(X.memory.buffer, X.web_audio(), N);
@@ -183,7 +186,7 @@ const HELP = `window.__c = (() => {
       return { e, got }; },
     state() { const [w, h] = flop.size, px = new Uint32Array(X.memory.buffer, X.web_pixels(), w * h); let p = 2166136261;
       for (let i = 0; i < px.length; i++) p = Math.imul(p ^ px[i], 16777619) >>> 0;
-      return (X.flop_hash() >>> 0).toString(16) + "/" + p.toString(16); },
+      return (X.flop_hash() >>> 0).toString(16) + "/" + p.toString(16) + (ended() ? "/ended" : ""); },
     colours() { const [w, h] = flop.size, px = new Uint32Array(X.memory.buffer, X.web_pixels(), w * h), s = new Set();
       for (let i = 0; i < px.length && s.size < 8; i += 7) s.add(px[i] & 0xffffff); return s.size; },
     want() { return X.flop_want(); },

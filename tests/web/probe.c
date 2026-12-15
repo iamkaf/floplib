@@ -4,7 +4,8 @@
    a tenth of a second; the count is the picture's colour and its save
    (base/save.h), written as it changes; flop_touch takes the fingers. Built with
    -DLOOK=1, it turns a view by the mouse (FLOP_WANT_MOUSE), which the
-   page captures, and the motion turns it. -DSHY=1 sounds only for Q, a
+   page captures, and the motion turns it; with -DQUIT=1 too, Escape ends
+   it. -DSHY=1 sounds only for Q, a
    key the check's tries never press, so its sound is the steps'. Two more
    are broken on purpose, for the check to fail: -DFORGET=1 never takes
    its save back, -DDEAF=1 makes no sound. Its manifest is probe.h. */
@@ -13,6 +14,9 @@
 
 #ifndef LOOK
 #define LOOK 0
+#endif
+#ifndef QUIT
+#define QUIT 0
 #endif
 #ifndef FORGET
 #define FORGET 0
@@ -90,5 +94,5 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
         audio[2 * i] = audio[2 * i + 1] = v;
     }
     if (s.sounding) s.sounding--;
-    return 0;
+    return QUIT && flop_key(in, FLOP_KEY_ESCAPE);
 }

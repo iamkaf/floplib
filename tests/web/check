@@ -171,7 +171,8 @@ echo "ok web controls: shown on a phone, the stick by a finger moves the square"
 # built by web/build --game through a core's build of its own, made for
 # x86-64 as a game's is (web/cc makes it for wasm32), with a web manifest
 # that turns a view by the mouse (the page captures it, and the browser
-# taking it back is Escape to the core); on one that
+# taking it back is Escape to the core); on that one ended by Escape, whose
+# tries after it still play; on one that
 # sounds only for Q, heard in its steps alone; and on two probes broken on
 # purpose, which it must fail.
 chk() { nice -n 19 node web/check.mjs "$@" > "$o/check.txt" 2>&1; }
@@ -203,6 +204,12 @@ chk "$p/game/out/web" --needs "$all" --steps "$p/steps.json" || { cat "$o/check.
 chk "$p/game/look/web" --needs keys,mouse --steps "$p/steps.json" && grep -q 'mouse: taken, captured' "$o/check.txt" &&
     grep -q '^ok   mouse: .*; the browser taking it back is Escape$' "$o/check.txt" ||
     { cat "$o/check.txt"; echo "FAIL web check: the probe by web.h, its view turned by the mouse, captured, and Escape when the browser takes it back"; exit 1; }
+# shellcheck disable=SC2046
+clang $(web/build --flags) -std=c11 -O2 -DLOOK=1 -DQUIT=1 -include tests/web/probe.h -c tests/web/probe.c -o "$p/quit.o"
+web/build --core "$p/quit.o $p/game/out/web/core/rt.o" --data "$p/game/PROBE.DAT" tests/web/probe.h "$p/quit" >/dev/null
+chk "$p/quit/web" --needs keys,mouse,touch,pad,sound,save,full --steps "$p/steps.json" &&
+    grep -q '^ok   mouse: .*; the browser taking it back is Escape$' "$o/check.txt" ||
+    { cat "$o/check.txt"; echo "FAIL web check: a probe that Escape ends, and the tries after it"; exit 1; }
 printf '[{"tick": 10, "control": "ZB"}, {"tick": 20, "control": "stick:0,-1"}]\n' > "$p/controls.json"
 chk "$p/game/touch/web" --needs keys,touch,pad,controls,sound,save --steps "$p/controls.json" &&
     grep -q '^ok   controls: 4, each taken by a finger (stick, Space, ZB, II)' "$o/check.txt" ||
