@@ -104,13 +104,32 @@ jobs:
         run: tests/land
       - name: A mark in a dev build
         run: tests/marks
-      # The runner's Node and Chrome; the page's part skips without one.
-      - name: The web shell
-        run: tests/web/check
       # The DualSense reports held to ds5-native's Rust crate, at the commit
       # ds5/ds5.sha256 pins, which the check fetches.
       - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
       - run: example/feel/check
+
+  web:
+    name: The web shell (Linux)
+    # tests/web/check, which plays pages in the runner's Chrome in real time,
+    # beside the other checks and not after them.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14.10"
+      - name: Install LLVM 22 and liblzma
+        run: |
+          packages="clang-22 lld-22 llvm-22 liblzma-dev"
+          sudo rm -f /var/lib/man-db/auto-update
+          sudo apt-get install -y --no-install-recommends $packages ||
+            { sudo apt-get update && sudo apt-get install -y --no-install-recommends $packages; }
+          echo /usr/lib/llvm-22/bin >> "$GITHUB_PATH"
+      - run: python -m pip install pillow==12.3.0
+      - run: example/build
+      - run: tests/web/check
 
   sink:
     name: Haptics into a stand-in sound card (Linux)
