@@ -74,6 +74,7 @@ function flopGpu(X, any = false) {
     out vec2 lf; out vec2 uv;
     flat out uint lit;                             /* the light's share of the level */
     flat out uint ramp; flat out uvec4 img; flat out uint top; flat out uint seg;
+    flat out uint on;                              /* 1: it has an image, whose w is 0 when that is one texel */
     flat out uint mat;                             /* a material's: im, or 0 */
     void main() {
       /* where it lands, 1/256 pixel, cut to whole ones as setup() does; row 0, the picture's top, is the first */
@@ -87,17 +88,17 @@ function flopGpu(X, any = false) {
       seg = image >> 24;
       lit = word >> 24;
       uint i = slack > 0.0 ? 0u : image & 0xffffu;
-      img = uvec4(0); top = 0u; uv = vec2(0); mat = 0u;
+      img = uvec4(0); top = 0u; uv = vec2(0); mat = 0u; on = 0u;
       if ((image >> 20 & 15u) != 0u) mat = image, uv = st;
       else if (i != 0u) {
-        img = texelFetch(images, ivec2(i - 1u, 0), 0);
+        img = texelFetch(images, ivec2(i - 1u, 0), 0), on = 1u;
         top = min(img.w >> 24, image >> 16 & 15u);
         uv = st / 65536.0 * vec2(1u << (img.w & 255u), 1u << (img.w >> 8 & 255u));
       }
     }`;
   const POLY_F = `${HEAD}
     in vec2 lf; in vec2 uv;
-    flat in uint lit; flat in uint ramp; flat in uvec4 img; flat in uint top; flat in uint seg; flat in uint mat;   /* img: its texels, its smaller copies, its colours; w: wlog, hlog, cutoff, mips */
+    flat in uint lit; flat in uint ramp; flat in uvec4 img; flat in uint top; flat in uint seg; flat in uint mat; flat in uint on;   /* img: its texels, its smaller copies, its colours; w: wlog, hlog, cutoff, mips */
     uniform usampler2D bytes, words;
     uniform sampler2D under; uniform float slack;  /* the depth these lie on; how near it they must be, beside their slope's share: 0, they do not lie */
     layout(location = 0) out uint word; layout(location = 1) out uint texel; layout(location = 2) out uint share;
@@ -130,10 +131,10 @@ function flopGpu(X, any = false) {
       word = ramp | q.x << 8 | q.y << 16 | seg << 24;
       texel = 0u, share = lit;
       if (slack > 0.0) {                           /* draw.c's lay_tri */
-        float z = gl_FragCoord.w * ZK, on = texelFetch(under, ivec2(gl_FragCoord.xy), 0).r * ZONE;
-        if (abs(z - on) > (abs(dFdx(z)) + abs(dFdy(z))) / 4.0 + z / 8192.0 + slack || on == 0.0) discard;
+        float z = gl_FragCoord.w * ZK, down = texelFetch(under, ivec2(gl_FragCoord.xy), 0).r * ZONE;
+        if (abs(z - down) > (abs(dFdx(z)) + abs(dFdy(z))) / 4.0 + z / 8192.0 + slack || down == 0.0) discard;
       }
-      if (img.w != 0u) {
+      if (on != 0u) {
         uint wl = img.w & 255u, hl = img.w >> 8 & 255u, l = 0u;
         uvec2 t = uvec2(ivec2(floor(uv))) & uvec2((1u << wl) - 1u, (1u << hl) - 1u);
         if (top > 0u) {                            /* by the larger of a pixel's steps across and down the picture, in texels */

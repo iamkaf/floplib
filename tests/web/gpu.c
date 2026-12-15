@@ -48,6 +48,9 @@ static struct { uint32_t tick, walk, hash; } s;
 static struct view vw;
 static uint8_t floor_px[256 * 256], wall_px[64 * 128], rail_px[32 * 32], sign_px[64 * 64];
 static uint32_t pal[4][256], floor_mip[(256 * 256) / 3 + 1];
+static const uint8_t one_px;
+static const uint32_t one_pal = 0xff25d4ff;
+static const struct dr_img one = { .px = &one_px, .pal = &one_pal };   /* one texel: a colour of its own, as fx.c's particles have */
 static struct dr_img img[4] = {
     { .px = floor_px, .pal = pal[0], .wlog = 8, .hlog = 8, .mips = 6, .mip = floor_mip },
     { .px = wall_px, .pal = pal[1], .wlog = 6, .hlog = 7 },
@@ -238,7 +241,9 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
     fr_shadows(&vw);
     {
         const int32_t hung[4][3] = { { M(-1), M(2.4), M(26) }, { M(1), M(2.4), M(26) }, { M(1), M(0.8), M(26) }, { M(-1), M(0.8), M(26) } };
+        const int32_t spark[4][3] = { { M(1.2), M(2), M(25) }, { M(2), M(2), M(25) }, { M(2), M(1.2), M(25) }, { M(1.2), M(1.2), M(25) } };
         face(hung, 65536, 65536, img + 3, 3, 255);
+        face(spark, 0, 0, &one, 2, 255);
         dr_soft = LACK && t > 60 ? 12 : 0;
         if (dr_soft)
             face(hung, 0, 0, 0, 2, 60);
