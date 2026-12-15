@@ -1,7 +1,7 @@
 /* list.c: the frame kept as a list (render/list.h) is the picture. Frames
    of random polygons, walls and floors near and far, through every edge of
    the view and behind the eye, plain, glowing, fogged, with images that
-   repeat, cut out and have mips, are drawn; then listed; then the list is
+   repeat, cut out and have mips, and patches lying on them, are drawn; then listed; then the list is
    drawn back through dr_poly, its corners as they are in it. The picture
    drawn back is the one drawn, to the pixel. A listed frame leaves the
    game's pixels clear, gives the sky as the finish has it, and says what
@@ -82,13 +82,20 @@ static void poly(void)
     dr_poly(d, n, ramp, (int)rnd(2) | DR_FLAT | (kind == 7 ? DR_FOG : 0) | (kind == 6 ? DR_OWN : 0));
     dr_img = 0;
     dr_img_lod = 15;
+    if (kind == 5) {                   /* a patch on it, from corner to middle */
+        for (int i = 1; i < n; i++)
+            d[i].c.r = (d[i].c.r + d[0].c.r) / 2, d[i].c.u = (d[i].c.u + d[0].c.u) / 2, d[i].c.a = (d[i].c.a + d[0].c.a) / 2;
+        dr_lay = 1;
+        dr_poly(d, n, ramp % 6 + 1, DR_FLAT);
+        dr_lay = 0;
+    }
 }
 
 static void sky(void)
 {
     for (int i = 0; i < FR_W * FR_H; i++) {
         uint32_t l = (uint32_t)(i / FR_W) * 200 / FR_H + 20;
-        fr_g[i] = fr_z[i] ? (fr_g[i] & 0xff0fff0fu) | RP_SKY << 4 : FR_WORD(RP_SKY, l, RP_SKY, 0);
+        fr_g[i] = fr_z[i] ? (fr_g[i] & 0xff0fff0fu) | RP_SKY << 4 : FR_WORD(RP_SKY, l, GLOWS, 90) | 200u << 24;
         fr_g[i] = fr_z[i] ? (fr_g[i] & 0x00ffffffu) | l << 24 : fr_g[i];
     }
 }
@@ -117,11 +124,13 @@ static void draw_back(void)
 
     fr_clear();
     dr_begin();
-    for (uint32_t i = 0; i < l->ntri; i += 3) {
+    for (uint32_t i = 0, c = 0; i < l->ntri; i += 3) {
         struct dv d[3];
         struct dr_img m;
         const struct fr_lv *o = l->v + l->tri[i];
         int ramp = (int)(o->w & 15);
+        for (; c < l->ncut && l->cut[c].at <= i; c++)
+            dr_lay = l->cut[c].kind == FR_CUT_LAY;
         for (int k = 0; k < 3; k++) {
             o = l->v + l->tri[i + (uint32_t)k];
             d[k] = (struct dv){ .c = { o->r, o->u, o->a }, .l = (int32_t)(o->w >> 8 & 255),
@@ -137,6 +146,7 @@ static void draw_back(void)
         dr_img = 0;
         dr_img_lod = 15;
     }
+    dr_lay = 0;
     sky();
     fr_finish(back);
 }
@@ -164,7 +174,7 @@ int main(void)
         frame(f, drawn);
         remember(drawn);
 #if RD_LIST
-        int off = 0, clear = 0, skies = 0;
+        int off = 0, clear = 0, skies = 0, fogs = 0;
         fr_list_arm(1);
         frame(f, listed);
         fr_list_arm(0);
@@ -178,10 +188,11 @@ int main(void)
         for (int i = 0; i < FR_W * FR_H; i++) {
             off += back[i] != drawn[i];
             clear += listed[i] != FR_CLEAR;
-            skies += !fr_z[i] && under[i] != drawn[i];
+            skies += !fr_z[i] && (under[i] & 0xffffff) != drawn[i];
+            fogs += fr_g[i] >> (fr_z[i] ? 24 : 8) << 24 != (under[i] & 0xff000000u);
         }
-        if (off || clear || skies || fr_list.listed) {
-            printf("FAIL frame %d: %d pixels drawn back are not the picture's, %d of the sky's are not, %d not left clear\n", f, off, skies, clear);
+        if (off || clear || skies || fogs || fr_list.listed) {
+            printf("FAIL frame %d: %d pixels drawn back are not the picture's, %d of the sky's are not, %d of its fog's, %d not left clear\n", f, off, skies, fogs, clear);
             fails++;
         }
 #endif

@@ -1934,14 +1934,14 @@ static void list_poly(const struct dv *v, const struct sv *s, int n, int ramp, i
     const struct dr_img *img = MORE ? st->img : 0;
     struct fr_lv *o;
 
-    fr_list.lacks |= (tx && !img ? FR_LACKS_MATERIAL : 0) | (!img && (st->lay || st->decal || st->soft) ? FR_LACKS_LAID : 0)
+    fr_list.lacks |= (tx && !img ? FR_LACKS_MATERIAL : 0) | (!img && (st->decal || st->soft) ? FR_LACKS_LAID : 0)
         | (img && st->aniso > 1 && img->mips && !img->cutoff ? FR_LACKS_SLANT : 0) | (dr_mark || dr_nbuf ? FR_LACKS_READ : 0)
         | (st->on ? FR_LACKS_SHADOW : 0);
 #if RD_TINT
     fr_list.lacks |= cull & DR_TINT ? FR_LACKS_TINT : 0;
 #endif
     (void)cull;
-    if (!(o = fr_list_poly(n)))
+    if (!(o = fr_list_poly(n, st->lay && !img)))
         return;
     uint32_t im = img ? fr_list_img(img) | (uint32_t)(st->lod < 0 ? 0 : st->lod > 15 ? 15 : st->lod) << 16 : 0;
     im |= fr_list.seg << 24;

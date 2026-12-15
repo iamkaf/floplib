@@ -17,7 +17,8 @@
 //   same 1/256 of a pixel, light and fog go straight across the picture,
 //   an image's coordinates in perspective. A depth is FR_ZK / ahead, whole,
 //   and only a nearer one draws over another, so the first of two faces in
-//   one plane stays.
+//   one plane stays. Those that lie on what is drawn (draw.h's dr_lay) are
+//   held to a copy of the depth taken before them, and change only the word.
 // - A texel is read by its address from one store of every image's bytes,
 //   through the image's own colours; far off, from the image's own smaller
 //   copies, the level picked per pixel with draw.c's ordered pattern.
@@ -79,6 +80,7 @@ function flopGpu(X, any = false) {
     in vec2 lf; in vec2 uv;
     flat in uint ramp; flat in uvec4 img; flat in uint top; flat in uint seg;   /* img: its texels, its smaller copies, its colours; w: wlog, hlog, cutoff, mips */
     uniform usampler2D bytes, words;
+    uniform sampler2D under; uniform float slack;  /* the depth these lie on; how near it they must be, beside their slope's share: 0, they do not lie */
     layout(location = 0) out uint word; layout(location = 1) out uint texel;
     const uint bayer[16] = uint[16](0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u);
     void main() {
@@ -86,6 +88,10 @@ function flopGpu(X, any = false) {
       vec2 dx = dFdx(uv) * 65536.0, dy = dFdy(uv) * 65536.0;
       word = ramp | q.x << 8 | q.y << 16 | seg << 24;
       texel = 0u;
+      if (slack > 0.0) {                           /* draw.c's lay_tri */
+        float z = gl_FragCoord.w * ZK, on = texelFetch(under, ivec2(gl_FragCoord.xy), 0).r * ZONE;
+        if (abs(z - on) > (abs(dFdx(z)) + abs(dFdy(z))) / 4.0 + z / 8192.0 + slack || on == 0.0) discard;
+      }
       if (img.w != 0u) {
         uint wl = img.w & 255u, hl = img.w >> 8 & 255u, l = 0u;
         uvec2 t = uvec2(ivec2(floor(uv))) & uvec2((1u << wl) - 1u, (1u << hl) - 1u);
@@ -106,7 +112,7 @@ function flopGpu(X, any = false) {
           texel = at(words, img.y + n + ((t.y >> l) * (1u << wl >> l)) + (t.x >> l));
         }
         if (texel >> 24 < (img.w >> 16 & 255u)) discard;
-        word |= 16u;
+        texel = texel & 0xffffffu | 0x1000000u;    /* its top byte: an image's */
       }
       gl_FragDepth = floor(gl_FragCoord.w * ZK) / ZONE;
     }`;
@@ -134,12 +140,13 @@ function flopGpu(X, any = false) {
     }
     void main() {
       ivec2 p = ivec2(gl_FragCoord.xy);
-      uvec3 c = air.x != 0 ? rgb(texelFetch(sky, p, 0).r) : heaven(p, false), s = c;
+      uint own = texelFetch(sky, p, 0).r;
+      uvec3 c = air.x != 0 ? rgb(own) : heaven(p, false), s;
       float z = texelFetch(depth, p, 0).r * ZONE;
       if (z > 0.0) {
-        if (air.y != 0) s = heaven(p, true);
-        uint w = texelFetch(drawn, p, 0).r, l = w >> 8 & 255u, f = w >> 16 & 255u, image = w & 16u, seg = w >> 24;
-        uvec3 t = rgb(texelFetch(texels, p, 0).r);
+        s = air.y != 0 ? heaven(p, true) : rgb(texelFetch(lut, ivec2(own >> 24, 16), 0).r);
+        uint w = texelFetch(drawn, p, 0).r, l = w >> 8 & 255u, f = w >> 16 & 255u, image = texelFetch(texels, p, 0).r, seg = w >> 24;
+        uvec3 t = rgb(image);
         for (int i = from; i < to; i++) {
           ivec4 a = op(i, 0);
           if (uint(a.y) <= seg || !within(i, a, p)) continue;
@@ -329,7 +336,7 @@ function flopGpu(X, any = false) {
 
   /* ---- what the context holds ---- */
   function make() {
-    R = { w: 0, h: 0, poly: program(POLY_V, POLY_F, ["bytes", "words", "images"]),
+    R = { w: 0, h: 0, poly: program(POLY_V, POLY_F, ["bytes", "words", "images", "under"]),
       finish: program(QUAD, FINISH_F, ["drawn", "texels", "sky", "lut", "words", "depth", "ops", "rows", "cols"]),
       gather: program(QUAD, GATHER_F, ["scene"]), blur: program(QUAD, BLUR_F, ["cells"]), show: program(QUAD, SHOW_F, ["scene", "cells", "laid", "ops"]),
       clear: program(QUAD, CLEAR_F, []), ops: texture(gl.RGBA32I, 6, 256),
@@ -360,11 +367,13 @@ function flopGpu(X, any = false) {
     canvas.width = R.w = w, canvas.height = R.h = h;
     const cw = w >> 3, ch = h >> 3;
     const t = R.pictures = [[gl.R32UI, w, h], [gl.R32UI, w, h], [gl.DEPTH32F_STENCIL8, w, h], [gl.R32UI, w, h], [gl.R32UI, w, h],
-      [gl.RGBA8UI, w, h], [gl.R32UI, cw, ch], [gl.R32UI, cw, ch], [gl.RG32UI, h, 1], [gl.RG32UI, w, 1]].map(a => texture(...a));
-    [R.drawn, R.texel, R.depth, R.sky, R.laid, R.scene, R.cells, R.cells2, R.rows, R.cols] = t;
-    R.frames = [frameOf(R.drawn, R.texel), frameOf(R.scene), frameOf(R.cells), frameOf(R.cells2)];
-    gl.bindFramebuffer(gl.FRAMEBUFFER, R.frames[0]);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.TEXTURE_2D, R.depth, 0);
+      [gl.RGBA8UI, w, h], [gl.R32UI, cw, ch], [gl.R32UI, cw, ch], [gl.RG32UI, h, 1], [gl.RG32UI, w, 1], [gl.DEPTH32F_STENCIL8, w, h]].map(a => texture(...a));
+    [R.drawn, R.texel, R.depth, R.sky, R.laid, R.scene, R.cells, R.cells2, R.rows, R.cols, R.under] = t;
+    R.frames = [frameOf(R.drawn, R.texel), frameOf(R.scene), frameOf(R.cells), frameOf(R.cells2), frameOf()];
+    for (const [f, t] of [[R.frames[4], R.under], [R.frames[0], R.depth]]) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.TEXTURE_2D, t, 0);
+    }
   }
 
   /* one pass over a whole picture, w by h, into frame f (null: the canvas) */
@@ -376,7 +385,7 @@ function flopGpu(X, any = false) {
     return { go: () => gl.drawArrays(gl.TRIANGLES, 0, 3) };
   }
 
-  /* the triangles, in order, with the holes cut where the list says (pass.h's fr_open) */
+  /* the triangles, in order, with the holes cut where the list says (pass.h's fr_open), and those that lie on what is drawn (draw.h's dr_lay) */
   function triangles(ntri, cut, ncut) {
     const some = (a, b) => b > a && gl.drawElements(gl.TRIANGLES, b - a, gl.UNSIGNED_INT, 4 * a);
     let at = 0;
@@ -397,14 +406,27 @@ function flopGpu(X, any = false) {
         gl.bindVertexArray(R.none);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         gl.colorMask(true, true, true, true), gl.depthFunc(gl.GREATER);
-        use(R.poly, [R.bytes.t, R.words.t, R.table]);
+        use(R.poly, [R.bytes.t, R.words.t, R.table, R.under]);
         gl.bindVertexArray(R.vao);
+      } else if (kind === 3) {                     /* FR_CUT_LAY: on the depth as it is now, their word alone */
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, R.frames[4]);
+        gl.blitFramebuffer(0, 0, R.w, R.h, 0, 0, R.w, R.h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, R.frames[0]);
+        gl.depthMask(false), gl.depthFunc(gl.ALWAYS);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.NONE]);
+        gl.uniform1f(R.poly.at.slack, 16 + (R.w + R.h) / 2);
+      } else if (kind === 4) {                     /* FR_CUT_DRAW */
+        gl.depthMask(true), gl.depthFunc(gl.GREATER);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+        gl.uniform1f(R.poly.at.slack, 0);
       } else {                                     /* FR_CUT_OUT */
         gl.disable(gl.STENCIL_TEST);
         gl.clearBufferiv(gl.STENCIL, 0, [0]);
       }
     }
     some(at, ntri);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    gl.uniform1f(R.poly.at.slack, 0);
     gl.disable(gl.STENCIL_TEST), gl.colorMask(true, true, true, true), gl.depthMask(true);
   }
 
@@ -451,14 +473,14 @@ function flopGpu(X, any = false) {
     }
     words(R.lut, 256, 16, lut);
     if (sky) words(R.sky, w, h, sky);
-    if (row) {                                     /* sky_draw's rows and columns, its tones under the ramps' */
+    if (row) {                                     /* sky_draw's rows and columns */
       for (const [t, n, p] of [[R.rows, h, row], [R.cols, w, col]]) {
         gl.bindTexture(gl.TEXTURE_2D, t);
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, n, 1, gl.RG_INTEGER, gl.UNSIGNED_INT, u32, p >> 2);
       }
-      gl.bindTexture(gl.TEXTURE_2D, R.lut);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 16, 256, 1, gl.RED_INTEGER, gl.UNSIGNED_INT, u32, tone >> 2);
     }
+    gl.bindTexture(gl.TEXTURE_2D, R.lut);          /* the sky's tones under the ramps' */
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 16, 256, 1, gl.RED_INTEGER, gl.UNSIGNED_INT, u32, tone >> 2);
     words(R.laid, w, h, X.web_pixels());
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, R.frames[0]);
@@ -466,7 +488,7 @@ function flopGpu(X, any = false) {
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.GREATER);
     gl.clearBufferfi(gl.DEPTH_STENCIL, 0, 0, 0);
-    use(R.poly, [R.bytes.t, R.words.t, R.table]);
+    use(R.poly, [R.bytes.t, R.words.t, R.table, R.under]);
     gl.uniform3f(R.poly.at.view, w, h, f);
     gl.bindVertexArray(R.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, R.verts);

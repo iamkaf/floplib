@@ -21,7 +21,9 @@
    sky_draw gives the sky as what it is made of, a word or two for each
    row and each column, and draws no pixel of it, unless something hangs
    in it (stars, a body, a ring). Then, or where a game draws a sky of its
-   own, it is drawn as ever and finished into fr_list.sky. The pixels
+   own, it is drawn as ever and finished into fr_list.sky, its top byte the
+   level on RP_SKY each pixel's word has under its overlay: what a game's
+   own sky lends the fog of what is drawn there. The pixels
    fr_finish is given are left FR_CLEAR, so what the game lays over the
    picture after it (its words, its HUD) is all that is in them, and a
    back end lays them over its own picture.
@@ -49,7 +51,7 @@
 #define FR_LIST_OPS 256
 #endif
 #ifndef FR_LIST_CUTS
-#define FR_LIST_CUTS 48
+#define FR_LIST_CUTS 128
 #endif
 #define FR_CLEAR 0xff000000u           /* a pixel the game has not laid anything on: its top byte, how much of the picture shows through */
 
@@ -73,15 +75,18 @@ enum { FR_OP_LAY, FR_OP_SHADOW, FR_OP_DIM, FR_OP_TOWARD, FR_OP_GLOW };
 struct fr_op { int32_t kind, seg, x0, y0, x1, y1; const uint32_t *img; int32_t v[17]; };
 /* From triangle corner `at` of tri on: the triangles are a hole's shape,
    not drawn but marked where they show; those after are drawn in the hole
-   alone, which is cleared first; or all are drawn again, the mark gone. */
-enum { FR_CUT_HOLE, FR_CUT_IN, FR_CUT_OUT };
+   alone, which is cleared first; or all are drawn again, the mark gone.
+   Or they lie on what is drawn before them (draw.h's dr_lay): their word
+   where that is at their depth, as near as draw.c's lay_tri asks, its
+   texel and depth left; or they are drawn as ever again. */
+enum { FR_CUT_HOLE, FR_CUT_IN, FR_CUT_OUT, FR_CUT_LAY, FR_CUT_DRAW };
 struct fr_cut { uint32_t at; int32_t kind; };
 
 /* what a frame drew that a list does not hold: */
 #define FR_LACKS_ROOM     1            /* a polygon past its room */
 #define FR_LACKS_FINISH   2            /* the dither, the flat finish, the roll, colours of their own */
 #define FR_LACKS_MATERIAL 4            /* tex.h's materials */
-#define FR_LACKS_LAID     8            /* dr_lay, dr_decal, dr_soft */
+#define FR_LACKS_LAID     8            /* dr_decal, dr_soft */
 #define FR_LACKS_SLANT    16           /* dr_img_aniso's taps */
 #define FR_LACKS_TINT     32           /* DR_TINT */
 #define FR_LACKS_READ     64           /* dr_mark or dr_nbuf, which the game reads back */
@@ -94,7 +99,7 @@ struct fr_list {
     uint32_t nv, ntri, nimg;           /* how many: ntri counts corners, three a triangle */
     uint32_t lacks;                    /* FR_LACKS_ bits */
     const uint32_t *lut;               /* the clean finish's colours: [FR_RAMPS][256], 0x00RRGGBB */
-    const uint32_t *sky;               /* the sky, finished, w x h, 0x00RRGGBB; 0: it is all in sky_row and the rest */
+    const uint32_t *sky;               /* the sky, finished, w x h, 0xLLRRGGBB, L its level under any overlay; 0: it is all in sky_row and the rest */
     int32_t img_dark;                  /* frame.h's fr_img_dark: an image's light at level 0, of 256 */
     int32_t w, h, f;                   /* the picture's size, and VW_F */
     const struct fr_op *op;            /* the passes: */
@@ -106,7 +111,7 @@ struct fr_list {
     /* sky_draw's sky, sky.c's sums with its terms by name: at (x, y), lit = h * gh >> 16, the level
        base + lit, a cloud's over it by how much it covers; behind what is drawn, the fog's
        colour, base + lit / 2; and sky_tone of the level. sky_row 0: sky_draw was not called,
-       and the fog's colour is sky's. */
+       and the fog's colour is sky_tone of sky's top byte. */
     const uint32_t *sky_row;           /* h times two: base | cw << 8 | cj << 16; h */
     const uint32_t *sky_col;           /* w times two: gh; the four streaks, a byte each */
     const uint32_t *sky_tone;          /* 256 levels' colours, 0x00RRGGBB */
@@ -119,9 +124,9 @@ extern struct fr_list fr_list;
 extern int fr_listing;                 /* set from fr_clear to fr_finish of a listed frame */
 void fr_list_arm(int on);              /* list the frames from the next fr_clear on (1), or draw them (0) */
 /* draw.c's, while fr_listing: room for a polygon's n corners, its
-   triangles made, or 0; and an image's place in im's terms */
+   triangles made, lying on what is drawn (lay) or not, or 0; and an image's place in im's terms */
 struct dr_img;
-struct fr_lv *fr_list_poly(int n);
+struct fr_lv *fr_list_poly(int n, int lay);
 uint32_t fr_list_img(const struct dr_img *img);
 /* pass.c's: a pass kept, to be filled, or 0 with no room; a cut, and the last one taken back */
 struct fr_op *fr_list_op(int kind, int x0, int y0, int x1, int y1);

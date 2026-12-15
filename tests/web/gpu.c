@@ -6,9 +6,10 @@
    image is made again every half second; and every pass of render/pass.h:
    shadows under the posts, breath on a pane of glass, a hole in the end
    wall with a place of its own behind it, the glow of what is bright, the
-   picture dimmed but for what is spared and drawn towards a colour; behind
-   it all, a sky with a sun's glow and streaks of cloud, and by turns stars,
-   which the core draws itself; over
+   picture dimmed but for what is spared and drawn towards a colour; patches
+   that lie on the floor and the walls (draw.h's dr_lay); behind it all, a
+   sky with a sun's glow and streaks of cloud, and by turns stars, which the
+   core draws itself, and one of the place's own, its glow an overlay; over
    it, a bar, a card that lets some of the picture through and its drop
    shadow, and a frame. The eye walks and turns on its own, and by a key.
 
@@ -122,6 +123,15 @@ static void face(const int32_t p[4][3], int32_t us, int32_t vs, const struct dr_
     dr_img = 0;
 }
 
+/* a sky that is not sky.c's: its level lends the fog of what is drawn, the glow over it does not */
+static void own_sky(void)
+{
+    for (int i = 0; i < FR_W * FR_H; i++) {
+        uint32_t l = (uint32_t)(i / FR_W) * 220 / FR_H + 20, x = (uint32_t)(i % FR_W) * 255 / FR_W;
+        fr_g[i] = fr_z[i] ? (fr_g[i] & 0xffffffu) | l << 24 : FR_WORD(RP_SKY, l, 5, x) | 230u << 24;
+    }
+}
+
 #define M(x) ((int32_t)((x) * FX_M))
 static void box(int32_t x, int32_t z, int32_t w, int32_t h, int ramp, int32_t light)
 {
@@ -190,6 +200,17 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
             box(side * M(3), M(4 * i + 2), M(0.2), M(2), i % 4 == 3 ? 5 : 4, 220);
             fr_shadow(&vw, side * M(3), 0, M(4 * i + 2), M(0.9), 160);
         }
+    dr_lay = 1;                        /* a line down the floor's middle and a patch to each side, over it; bills on the walls */
+    for (int i = 0; i < 10; i++) {
+        const int32_t a = M(5 * i);
+        const int32_t line[4][3] = { { M(-0.2), 0, a + M(3) }, { M(0.2), 0, a + M(3) }, { M(0.2), 0, a }, { M(-0.2), 0, a } };
+        const int32_t patch[4][3] = { { M(-1.5), 0, a + M(2) }, { M(1.5), 0, a + M(2.4) }, { M(1.8), 0, a + M(1) }, { M(-1.2), 0, a + M(1.2) } };
+        const int32_t bill[4][3] = { { M(-6), M(2), a + M(1) }, { M(-6), M(2), a + M(2.5) }, { M(-6), M(0.5), a + M(2.5) }, { M(-6), M(0.5), a + M(1) } };
+        face(line, 0, 0, 0, 6, 250);
+        face(patch, 0, 0, 0, 7, 90);
+        face(bill, 0, 0, 0, 5, 220);
+    }
+    dr_lay = 0;
     fog(t);
     fr_lay(&vw, &(struct fr_laid){ .p = { M(4.53), M(1.23), s.walk * 60 % (uint32_t)M(20) + M(6) }, .axis = 2, .r = M(1.9), .depth = M(3), .img = breath, .side = 64,
                                    .light = 170, .pane = t / 40 & 1, .at = (int32_t)(s.walk * 60 % (uint32_t)M(20)) + M(4) });
@@ -219,7 +240,10 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
         if (fr_z[i] > FR_ZK / M(8))
             fr_g[i] -= (fr_g[i] >> 9 & 127) << 8;
     pl.sky.stars = t % 60 < 20 ? 60 : 0;
-    sky_draw(&vw);
+    if (t % 80 < 60)
+        sky_draw(&vw);
+    else
+        own_sky();
     fr_finish(pixels);
     fr_glow(pixels, (struct fr_glow){ .over = 150, .warm_under = 110, .warm = 12, .cool = 2, .warm_by = { 1, 2, 8 }, .cool_by = { 3, 1, 2 } });
     if (t % 50 > 25)

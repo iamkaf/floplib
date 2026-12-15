@@ -640,6 +640,7 @@ static uint32_t list_sky[FR_MAX_W * FR_MAX_H];
 static struct fr_op list_op[FR_LIST_OPS];
 static struct fr_cut list_cut[FR_LIST_CUTS];
 static uint32_t seg_from;              /* the corners when the segment began */
+static int list_lay;                   /* the triangles now lie on what is drawn */
 static int list_armed;
 int fr_listing;
 struct fr_list fr_list;
@@ -649,8 +650,18 @@ void fr_list_arm(int on)
     list_armed = on != 0;
 }
 
-struct fr_lv *fr_list_poly(int n)
+static void list_cut_at(int kind)
 {
+    if (fr_list.ncut == FR_LIST_CUTS)
+        fr_list.lacks |= FR_LACKS_ROOM;
+    else
+        list_cut[fr_list.ncut++] = (struct fr_cut){ fr_list.ntri, kind };
+}
+
+struct fr_lv *fr_list_poly(int n, int lay)
+{
+    if (lay != list_lay)
+        list_lay = lay, list_cut_at(lay ? FR_CUT_LAY : FR_CUT_DRAW);
     if (fr_list.nv + (uint32_t)n > FR_LIST_VERTS) {
         fr_list.lacks |= FR_LACKS_ROOM;
         return 0;
@@ -700,10 +711,9 @@ struct fr_op *fr_list_op(int kind, int x0, int y0, int x1, int y1)
 
 void fr_list_cut(int kind)
 {
-    if (fr_list.ncut == FR_LIST_CUTS)
-        fr_list.lacks |= FR_LACKS_ROOM;
-    else
-        list_cut[fr_list.ncut++] = (struct fr_cut){ fr_list.ntri, kind };
+    if (list_lay)
+        list_lay = 0, list_cut_at(FR_CUT_DRAW);
+    list_cut_at(kind);
 }
 
 void fr_list_uncut(void)
@@ -720,10 +730,10 @@ static void list_begin(void)
     fr_list = (struct fr_list){ .v = list_v, .tri = list_tri, .img = list_img, .sky = list_sky, .op = list_op, .cut = list_cut,
                                 .w = FR_W, .h = FR_H, .f = VW_F, .kept = fr_list.kept };
 #if RD_CLEAN
-    fr_list.lut = &lut[0][0];
+    fr_list.lut = &lut[0][0], fr_list.sky_tone = lut[RP_SKY];
 #endif
     __builtin_memset(list_at, 0, sizeof list_at);
-    seg_from = 0;
+    seg_from = 0, list_lay = 0;
 }
 
 /* the sky alone, where its picture is wanted, and the game's own pixels clear */
@@ -739,8 +749,11 @@ static void list_end(uint32_t *pixels)
     if (!RD_CLEAN || flat || fr_roll || nobox || ntrect)
         fr_list.lacks |= FR_LACKS_FINISH;
     fr_listing = 0;
-    if (fr_list.sky)
+    if (fr_list.sky) {
         fr_finish(list_sky);
+        for (int k = 0; k < FR_W * FR_H; k++)
+            list_sky[k] |= fr_g[k] >> 8 << 24;
+    }
     for (int k = 0; k < FR_W * FR_H; k++)
         pixels[k] = FR_CLEAR;
     fr_list.listed = 1;
