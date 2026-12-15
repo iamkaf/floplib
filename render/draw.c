@@ -1989,7 +1989,7 @@ static int grown(const struct sv *s, int n, uint8_t *at, uint8_t *by, i64 slope[
    (list.h). An image's coordinates keep their place in the repeat the
    first corner lies in: whole repeats change no texel. A material's are
    texture()'s. */
-static void list_poly(const struct dv *v, const struct sv *s, int n, int ramp, int cull, const struct dr_state *st, const struct tp *tx)
+static void list_poly(const struct dv *v, const struct sv *s, int n, int ramp, const struct dr_state *st, const struct tp *tx)
 {
     const struct dr_img *img = MORE ? st->img : 0;
     struct fr_lv *o;
@@ -1997,10 +1997,6 @@ static void list_poly(const struct dv *v, const struct sv *s, int n, int ramp, i
     fr_list.lacks |= (!img && st->soft ? FR_LACKS_LAID : 0)
         | (img && st->aniso > 1 && img->mips && !img->cutoff ? FR_LACKS_SLANT : 0) | (dr_mark || dr_nbuf ? FR_LACKS_READ : 0)
         | (st->on && share(st, ramp) == 255 ? FR_LACKS_SHADOW : 0) | (tx && !img && flat ? FR_LACKS_FINISH : 0);
-#if RD_TINT && !RD_BANDS
-    fr_list.lacks |= cull & DR_TINT ? FR_LACKS_TINT : 0;
-#endif
-    (void)cull;
     const int shade = st->decal && !img && !st->lay, lay = st->lay && !img;
     uint8_t at[GROWN], by[GROWN];
     i64 slope[2];
@@ -2155,7 +2151,7 @@ static int setup(const struct dv *in, int n, int ramp, int cull, int any, const 
         *tx = glow || (cull & DR_FLAT) || st->decal || st->lay ? 0 : texture(tp, v, n, ramp, s);
 #if RD_LIST
     if (fr_listing)                    /* kept for a back end of its own (list.h), not filled */
-        list_poly(v, s, n, ramp, cull, st, *tx);
+        list_poly(v, s, n, ramp, st, *tx);
 #endif
     return n;
 }

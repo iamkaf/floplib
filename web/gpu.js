@@ -46,13 +46,15 @@
 //   Last, the picture kept for the next (fr_hold), or that one over this
 //   (fr_held).
 //
+// In a build with RD_TINT the polygons' program is made another way (TINT) at
+// the first list: red and blue are lit apart, each by its own level.
+//
 // A sized picture's (frame.h's bands) is as large as the window, and filtered,
 // blended and smoothed by the core, so its programs are made another way
 // (SIZED) at its first list:
 //
 // - A texel is mixed from its neighbours and its two nearest levels, as
-//   draw.c's img_smooth mixes them, lit red and blue apart where it is
-//   tinted.
+//   draw.c's img_smooth mixes them.
 // - Where the depths are brought nearer (frame.h's fr_near), those there were
 //   are kept aside for what asks them of what was drawn before.
 // - What is blended over (decal.c, particle.c, list.h's fr_list_veil) is a box
@@ -1253,6 +1255,7 @@ function flopGpu(X, any = false) {
       stride, has, isSized, empty, wx0, wy0, wx1, wy1, tilted, , , , , , laid, fades] = u32.subarray(L, L + 49);
     const [skySeg, ...hard] = u32.subarray(L + 61, L + 67);   /* sky_seg; flat, haze, hazemax, tones */
     if (isSized) sized(has & 2);
+    else if (has & 2 && !R.tinted) R.poly = program(POLY_V, POLY_F, ["bytes", "words", "images", "under"], "TINT"), R.tinted = true;
     size(w, h);
     corners(stride, has);
     if (u32[L + 25] !== drawn) fresh(R.bytes.rows, R.words.rows), R.laidHeld = null, R.lastHeld = false, R.holds = 0;   /* the memory is another time's: every image again */

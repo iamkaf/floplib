@@ -20,6 +20,10 @@
    -DLACK=1 draws a soft edge (draw.h's dr_soft) after a second, which the list
    says it lacks, so the page goes back to the core's own picture.
 
+   With -DRD_TINT=1 every image on a face is lit by two colours (draw.h's
+   DR_TINT); and -DPALE=1 then keeps the tint from the list, its corners
+   saying there is none, for the check to fail.
+
    At its end, what web/tape.mjs asks of a game's harness, exported when the
    module is linked for it (web/build --link). */
 #include "floplib.h"
@@ -37,6 +41,9 @@
 #endif
 #ifndef LACK
 #define LACK 0
+#endif
+#ifndef PALE
+#define PALE 0
 #endif
 struct rd_place pl;
 const struct rd_place *place = &pl;
@@ -124,9 +131,16 @@ static void face(const int32_t p[4][3], int32_t us, int32_t vs, const struct dr_
         d[i].l = light - 40 * (i >> 1);
         d[i].f = dr_fog(d[i].c);
         d[i].u = i == 1 || i == 2 ? us : 0, d[i].v = i >> 1 ? vs : 0;
+#if RD_TINT                            /* an image's, lit by two colours, from one side to the other and from top to bottom */
+        d[i].rg = (int16_t)(i == 1 || i == 2 ? 56 : -64), d[i].bg = (int16_t)(i >> 1 ? -60 : 40);
+#endif
     }
     dr_img = im;
+#if RD_TINT
+    dr_poly(d, 4, ramp, DR_FLAT | DR_TINT);
+#else
     dr_poly(d, 4, ramp, DR_FLAT);
+#endif
     dr_img = 0;
 }
 
@@ -258,6 +272,10 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
     else
         own_sky();
     fr_finish(pixels);
+#if PALE
+    for (uint32_t i = 0; fr_list.listed && i < fr_list.nv; i++)
+        ((struct fr_lv *)(uintptr_t)fr_list.v)[i].tint = 68 | 68 << 8;
+#endif
     fr_glow(pixels, (struct fr_glow){ .over = 150, .warm_under = 110, .warm = 12, .cool = 2, .warm_by = { 1, 2, 8 }, .cool_by = { 3, 1, 2 } });
     if (t % 90 > 45) {
         const struct fr_lamp lamp[3] = { { M(-2), M(1.5), vw.z + M(6), M(5), { 250, 120, 40 } }, { M(3), M(0.4), vw.z + M(4), M(3), { 30, 90, 230 } },

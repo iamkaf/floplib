@@ -195,7 +195,6 @@ struct fr_sun {
 #define FR_LACKS_FINISH   2            /* the dither, the flat finish of a picture of one size or a material on it, the roll, colours of their own */
 #define FR_LACKS_LAID     8            /* dr_soft */
 #define FR_LACKS_SLANT    16           /* dr_img_aniso's taps */
-#define FR_LACKS_TINT     32           /* DR_TINT on a picture of one size */
 #define FR_LACKS_READ     64           /* dr_mark or dr_nbuf, which the game reads back */
 #define FR_LACKS_SHADOW   128          /* a town's (place.h's city), a painted card's, a part's own by sh_area (shadow.h), or sh_light past FR_LIST_SUNS */
 #define FR_LACKS_DRAWN    256          /* something that filled fr_z by itself, not through dr_poly */
