@@ -1893,6 +1893,13 @@ static const struct tp *texture(struct tp *tp, const struct dv *v, int n, int ra
     for (i = 0; i < n; i++) {
         s[i].s = (axis(gu, u0, o, vw.x + w[i][0], vw.y + w[i][1], vw.z + w[i][2], sh) - os) * s[i].z >> 8;
         s[i].t = (axis(gv, v0, o, vw.x + w[i][0], vw.y + w[i][1], vw.z + w[i][2], sh) - ot) * s[i].z >> 8;
+#if RD_LIST
+        if (fr_listing) {              /* as they are, not over the depth; a stretched axis from where the stretch is anchored (span) */
+            const i64 wrap = ((i64)TX_SIZE << 8 << 10) - 1;
+            s[i].s = (axis(gu, u0, o, vw.x + w[i][0], vw.y + w[i][1], vw.z + w[i][2], sh) - os + (tp->ku ? os & wrap : 0)) >> tp->ku;
+            s[i].t = (axis(gv, v0, o, vw.x + w[i][0], vw.y + w[i][1], vw.z + w[i][2], sh) - ot + (tp->kv ? ot & wrap : 0)) >> tp->kv;
+        }
+#endif
     }
     return tp;
 }
@@ -1930,13 +1937,14 @@ static uint32_t share(const struct dr_state *st, int ramp);
 
 /* The polygon set up, v and s its corners, kept in the frame's list
    (list.h). An image's coordinates keep their place in the repeat the
-   first corner lies in: whole repeats change no texel. */
+   first corner lies in: whole repeats change no texel. A material's are
+   texture()'s. */
 static void list_poly(const struct dv *v, const struct sv *s, int n, int ramp, int cull, const struct dr_state *st, const struct tp *tx)
 {
     const struct dr_img *img = MORE ? st->img : 0;
     struct fr_lv *o;
 
-    fr_list.lacks |= (tx && !img ? FR_LACKS_MATERIAL : 0) | (!img && st->soft ? FR_LACKS_LAID : 0)
+    fr_list.lacks |= (!img && st->soft ? FR_LACKS_LAID : 0)
         | (img && st->aniso > 1 && img->mips && !img->cutoff ? FR_LACKS_SLANT : 0) | (dr_mark || dr_nbuf ? FR_LACKS_READ : 0)
         | (st->on && share(st, ramp) == 255 ? FR_LACKS_SHADOW : 0);
 #if RD_TINT
@@ -1947,13 +1955,18 @@ static void list_poly(const struct dv *v, const struct sv *s, int n, int ramp, i
     if (!(o = fr_list_poly(n, shade ? FR_CUT_SHADE : st->lay && !img ? FR_CUT_LAY : FR_CUT_DRAW)))
         return;
     uint32_t im = img ? fr_list_img(img) | (uint32_t)(st->lod < 0 ? 0 : st->lod > 15 ? 15 : st->lod) << 16 : 0;
+    if (tx && !img) {
+        const uint32_t m = (uint32_t)(tx->tile - tx_tile[0]) / TX_BYTES;
+        im = (uint32_t)-tx->lod | (uint32_t)(tx->ku | tx->kv ? 1 : 0) << 15 | (m + 1) << 20;
+        fr_list.tiles = tx_tile[0], fr_list.mats = &tx_mat[0].sh, fr_list.tiles_made = tx_made;
+    }
     im |= fr_list.seg << 24;
     const uint32_t lit = shade ? 0 : share(st, ramp) << 24;
     ramp = shade ? st->decal : ramp;
     int32_t u = img ? v->u & ~0xffff : 0, t = img ? v->v & ~0xffff : 0;
     for (int i = 0; i < n; i++)
         o[i] = (struct fr_lv){ v[i].c.r, v[i].c.u, v[i].c.a < VW_NEAR ? VW_NEAR : v[i].c.a,
-                               FR_WORD(ramp, s[i].l >> 16, 0, s[i].f >> 16) | lit, img ? v[i].u - u : 0, img ? v[i].v - t : 0, im };
+                               FR_WORD(ramp, s[i].l >> 16, 0, s[i].f >> 16) | lit, img ? v[i].u - u : tx ? (int32_t)s[i].s : 0, img ? v[i].v - t : tx ? (int32_t)s[i].t : 0, im };
 }
 #endif
 

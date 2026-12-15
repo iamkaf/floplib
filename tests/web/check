@@ -260,8 +260,8 @@ chmod +x "$g/core-build"
 printf '[{"tick": 60, "key": "KeyW", "down": true}, {"tick": 100, "key": "KeyW", "down": false}]\n' > "$g/steps.json"
 # And the same place over a tape of 300 ticks, the walk given by it, by
 # web/tape.mjs: the place as it is passes, and the sign not said fails. And
-# tests/web/shade.c's, with every shadow the renderer casts: as it is it
-# passes; its levels made again and not said, it fails; and a shadow the
+# tests/web/shade.c's, with every shadow the renderer casts and its
+# materials: as it is it passes; its levels made again and not said, it fails; and a shadow the
 # list does not hold is named.
 cat > "$g/tape.mjs" <<'EOF'
 import { readFileSync, writeFileSync } from "node:fs";

@@ -7,7 +7,10 @@
    fall on the ground, on walls and on each other; one whose shadow is laid on the
    ground (cs_flat); a shadow a part lays itself (sh_decal); a plant that
    shades itself (SH_SELF); and a patch that lies on the road. The eye walks
-   round it and the sun goes from low to high.
+   round it and the sun goes from low to high. What has a material
+   (render/tex.h) shows it, by the world, the walkers by themselves
+   (dr_tex), and for a while stretched as the eye's travel has it
+   (tex_motion).
 
    Broken on purpose, for the check to fail: -DSTILL=1 does not say that the
    levels were made again; -DAREA=1 has a part ask its own shadow (sh_area),
@@ -20,6 +23,7 @@
 #include "render/place.h"
 #include "render/scene.h"
 #include "render/shadow.h"
+#include "render/tex.h"
 
 #ifndef STILL
 #define STILL 0
@@ -152,8 +156,11 @@ static void walker(int32_t x, int32_t z, uint32_t yaw, uint32_t t, int cast)
         const int32_t side = i == 2 ? M(0.15) : i == 3 ? M(-0.15) : 0, on = i > 1 ? (i == 2 ? fx_sin(t * 900) : -fx_sin(t * 900)) / 12 : 0;
         const int32_t o[3] = { x + (int32_t)(((i64)side * ax[0] + (i64)on * az[0]) >> 14), y + (i == 0 ? M(0.8) : i == 1 ? M(1.5) : 0),
                                z + (int32_t)(((i64)side * ax[2] + (i64)on * az[2]) >> 14) };
+        const struct dr_tex worn = { .mat = i == 1 ? TX_ROOF : TX_WALL, .u = { ax[0] * 4, 0, ax[2] * 4 }, .v = { 0, 65536, 0 }, .o = { x, y, z } };
+        dr_tex = cast ? 0 : &worn;
         box(o, yaw, i == 0 ? M(0.3) : i == 1 ? M(0.15) : M(0.09), i == 0 ? M(0.18) : i == 1 ? M(0.15) : M(0.09), i == 0 ? M(0.7) : i == 1 ? M(0.3) : M(0.8),
             RP_ROOF, RP_STONE, 0, cast);
+        dr_tex = 0;
     }
 }
 
@@ -186,6 +193,7 @@ void flop_saved(int where) { (void)where; }
 void flop_init(void)
 {
     s = (__typeof__(s)){ 0 };
+    tex_make();
     pl.far = M(420), pl.shade = 110, pl.glow = 1u << RP_LIGHT;
     static const uint32_t to[16] = { 0xb8d8f0, 0x6fa84c, 0xa08c70, 0xc0a878, 0xe0c8a0, 0x9cb8c8, 0xb85038, 0xa8a498, 0x988c80, 0xffe080,
                                      0xffffff, 0xd0c0b0, 0x908070, 0x607080, 0x405060, 0x202838 };
@@ -231,6 +239,8 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
     fr_img_dark(60);
     fr_clear();
     dr_begin();
+    tex_view(&vw);
+    tex_motion[0] = t % 150 >= 100 ? M(0.05) : 0, tex_motion[2] = t % 150 >= 100 ? M(0.6) : 0;
     sh_begin();
     ground();
     {                                  /* on the road, lit as it is */

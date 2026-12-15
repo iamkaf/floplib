@@ -23,6 +23,9 @@
 //   through the image's own colours; far off, from the image's own smaller
 //   copies, the level picked per pixel with draw.c's ordered pattern.
 //   Nothing is filtered.
+// - A material (tex.h) moves a pixel's level by its tile's bytes, its two
+//   nearest smaller copies mixed by how far off the pixel is, as draw.c's
+//   span does, but asked at each pixel where the span asks at every eighth.
 // - The shadows of the light (shadow.h, cast.h) are asked of each pixel as
 //   the core asks, of what was drawn before them, into a buffer of their
 //   own: which are dark. What stands in place, by one pass over the
@@ -67,6 +70,7 @@ function flopGpu(X, any = false) {
     out vec2 lf; out vec2 uv;
     flat out uint lit;                             /* the light's share of the level */
     flat out uint ramp; flat out uvec4 img; flat out uint top; flat out uint seg;
+    flat out uint mat;                             /* a material's: im, or 0 */
     void main() {
       /* where it lands, 1/256 pixel, cut to whole ones as setup() does; row 0, the picture's top, is the first */
       vec2 p = trunc(at3.xy * view.z * 256.0 / at3.z) * vec2(1, -1);
@@ -77,8 +81,9 @@ function flopGpu(X, any = false) {
       seg = image >> 24;
       lit = word >> 24;
       uint i = image & 0xffffu;
-      img = uvec4(0); top = 0u; uv = vec2(0);
-      if (i != 0u) {
+      img = uvec4(0); top = 0u; uv = vec2(0); mat = 0u;
+      if ((image >> 20 & 15u) != 0u) mat = image, uv = st;
+      else if (i != 0u) {
         img = texelFetch(images, ivec2(i - 1u, 0), 0);
         top = min(img.w >> 24, image >> 16 & 15u);
         uv = st / 65536.0 * vec2(1u << (img.w & 255u), 1u << (img.w >> 8 & 255u));
@@ -86,14 +91,36 @@ function flopGpu(X, any = false) {
     }`;
   const POLY_F = `${HEAD}
     in vec2 lf; in vec2 uv;
-    flat in uint lit; flat in uint ramp; flat in uvec4 img; flat in uint top; flat in uint seg;   /* img: its texels, its smaller copies, its colours; w: wlog, hlog, cutoff, mips */
+    flat in uint lit; flat in uint ramp; flat in uvec4 img; flat in uint top; flat in uint seg; flat in uint mat;   /* img: its texels, its smaller copies, its colours; w: wlog, hlog, cutoff, mips */
     uniform usampler2D bytes, words;
     uniform sampler2D under; uniform float slack;  /* the depth these lie on; how near it they must be, beside their slope's share: 0, they do not lie */
     layout(location = 0) out uint word; layout(location = 1) out uint texel; layout(location = 2) out uint share;
+    uniform uint tiles; uniform uint mats[9];      /* where tex.h's tiles are in bytes, and each one's contrast */
+    /* a material's texel at t, 1/256 texel, of its smaller copy m */
+    int tile(uint a, ivec2 t, int m) {
+      ivec2 c = t >> (8 + m) & (127 >> m);
+      return int(at(bytes, a + uint((16384 - (16384 >> 2 * m)) * 4 / 3 + (c.y << (7 - m)) + c.x)));
+    }
+    int lg8(int x) { return (floatBitsToInt(float(x)) >> 15) - 32512; }
+    /* draw.c's span: the level l moved by the material */
+    int moved(int l) {
+      int a = int(1.0 / gl_FragCoord.w), which = int(mat >> 20 & 15u) - 1, lod8 = (3 * lg8(a) - int(mat & 32767u)) >> 1, lod = lod8 >> 6;
+      int fine = lod > -4 || (mat & 32768u) != 0u ? 0 : lod < -8 ? 128 : (-4 - lod) * 32;
+      int amp = (a < 122880 ? 256 : a >= 655360 ? 0 : (655360 - a) * 31 >> 16) * int(mats[which]);   /* TX_NEAR, TX_FAR */
+      if (amp == 0) return l;
+      lod8 = clamp(lod8, 0, 1792);
+      int m = lod8 >> 8, fr = m < 7 ? lod8 & 255 : 0;
+      uint from = tiles + uint(which * 21846);     /* TX_BYTES */
+      ivec2 t = ivec2(floor(uv));
+      int c = ((tile(from, t, m) * (256 - fr) + (fr != 0 ? tile(from, t, m + 1) * fr : 0)) >> 8) - 128;
+      if (fine != 0) c += (int(at(bytes, tiles + uint(6 * 21846 + ((t.y >> 5 & 127) << 7 | t.x >> 5 & 127)))) - 128) * fine >> 8;   /* TX_GRAIN */
+      return clamp(l + ((c * amp >> 16) * (l + 64) >> 8), 0, 255);
+    }
     const uint bayer[16] = uint[16](0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u);
     void main() {
       uvec2 q = uvec2(clamp(floor(lf * gl_FragCoord.w + 0.5), 0.0, 255.0));
       vec2 dx = dFdx(uv) * 65536.0, dy = dFdy(uv) * 65536.0;
+      if (mat != 0u) q.x = uint(moved(int(q.x)));
       word = ramp | q.x << 8 | q.y << 16 | seg << 24;
       texel = 0u, share = lit;
       if (slack > 0.0) {                           /* draw.c's lay_tri */
@@ -405,6 +432,7 @@ function flopGpu(X, any = false) {
         }
       } };
   }
+  const TILES = 9 * 21846;                         /* TX_TILES of TX_BYTES (render/tex.h) */
   const LIMG = 5;                                  /* struct fr_limg's words: px, pal, mip, {wlog, hlog, cutoff, mips}, changed */
   const held = new Map();                          /* by px, pal, mip and shape: its place in each store, and the change it was copied at */
   const table = new Uint32Array(4 * 1024);
@@ -449,6 +477,19 @@ function flopGpu(X, any = false) {
     gl.bindTexture(gl.TEXTURE_2D, R.table);
     if (n) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, n, 1, gl.RGBA_INTEGER, gl.UNSIGNED_INT, table);
     return true;
+  }
+
+  /* tex.h's tiles, in the bytes' store: where they are, or -1 with no room */
+  function tiles(p, made) {
+    if (!p) return 0;
+    let e = held.get("tiles");
+    if (!e) {
+      e = { at: R.bytes.take(TILES, true), made: -1 };
+      if (e.at < 0) return -1;
+      held.set("tiles", e);
+    }
+    if (e.made !== made) e.made = made, R.bytes.put(e.at, p, TILES);
+    return e.at;
   }
 
   /* ---- what the context holds ---- */
@@ -626,11 +667,17 @@ function flopGpu(X, any = false) {
     if (!R || gl.isContextLost()) return false;
     if (!u8 || u8.buffer !== mem.buffer) u8 = new Uint8Array(mem.buffer), u32 = new Uint32Array(mem.buffer), i16 = new Int16Array(mem.buffer);
     /* struct fr_list */
-    const L = X.web_list() >> 2, [v, tri, img, nv, ntri, nimg, , lut, sky, dark, w, h, f, op, nop, finished, cut, ncut, , , row, col, tone, clouds, cloud, , cells, ncells, sun] = u32.subarray(L, L + 29);
+    const L = X.web_list() >> 2, [v, tri, img, nv, ntri, nimg, , lut, sky, dark, w, h, f, op, nop, finished, cut, ncut, , , row, col, tone, clouds, cloud, , cells, ncells, sun, tile, mats, made] = u32.subarray(L, L + 32);
     size(w, h);
     if (u32[L + 25] !== drawn) fresh(R.bytes.rows, R.words.rows);   /* the memory is another time's: every image again */
+    let at;                                        /* the tiles' */
     for (;;) {
       if (!images(img, nimg)) return false;
+      if ((at = tiles(tile, made)) < 0) {
+        if (R.bytes.rows >= most) return false;
+        fresh(Math.min(most, 2 * R.bytes.rows), R.words.rows);
+        continue;
+      }
       if (passes(op, nop, finished)) break;
       if (R.words.rows >= most) return false;
       fresh(R.bytes.rows, Math.min(most, 2 * R.words.rows));
@@ -654,6 +701,10 @@ function flopGpu(X, any = false) {
     gl.clearBufferfi(gl.DEPTH_STENCIL, 0, 0, 0);
     use(R.poly, [R.bytes.t, R.words.t, R.table, R.under]);
     gl.uniform3f(R.poly.at.view, w, h, f);
+    if (tile) {
+      gl.uniform1ui(R.poly.at.tiles, at);
+      gl.uniform1uiv(R.poly.at["mats[0]"], Uint32Array.from({ length: 9 }, (_, i) => u8[mats + 2 * i + 1]));
+    }
     gl.bindVertexArray(R.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, R.verts);
     gl.bufferData(gl.ARRAY_BUFFER, u8, gl.STREAM_DRAW, v, 28 * nv);

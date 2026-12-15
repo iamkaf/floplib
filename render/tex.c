@@ -154,9 +154,17 @@ static int gen(int m, int u, int v)
     return t < 0 ? 0 : t > 255 ? 255 : t;
 }
 
+#if RD_LIST
+uint32_t tx_made;
+#endif
+
 void tex_make(void)
 {
     int m, l, u, v;
+
+#if RD_LIST
+    tx_made++;
+#endif
 
     for (m = 0; m < TX_TILES; m++) {
         uint8_t *t = tx_tile[m];

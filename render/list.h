@@ -68,7 +68,10 @@
    where on its polygon's image (Q16 of it, whole repeats taken off); and
    im, which image, 1 + its place in img, or 0 for the ramp's tones, with
    the least detail it is drawn at (draw.h's dr_img_lod, 0 .. 15) from bit
-   16, and its segment from bit 24. */
+   16, and its segment from bit 24. Or of a material (tex.h): where on its
+   tile, in 1/256 texel; im's bits 20 to 23, 1 + which, 0 to 14, less
+   draw.c's lod (struct tp), and 15, set where its texture is stretched by
+   the eye's travel and has no grain. */
 struct fr_lv { int32_t r, u, a; uint32_t w; int32_t s, t; uint32_t im; };
 /* An image of this frame's: draw.h's struct dr_img as it was, its texels
    and colours where the game keeps them. What it names is as it was the
@@ -116,7 +119,6 @@ struct fr_sun {
 /* what a frame drew that a list does not hold: */
 #define FR_LACKS_ROOM     1            /* a polygon past its room */
 #define FR_LACKS_FINISH   2            /* the dither, the flat finish, the roll, colours of their own */
-#define FR_LACKS_MATERIAL 4            /* tex.h's materials */
 #define FR_LACKS_LAID     8            /* dr_soft */
 #define FR_LACKS_SLANT    16           /* dr_img_aniso's taps */
 #define FR_LACKS_TINT     32           /* DR_TINT */
@@ -153,6 +155,9 @@ struct fr_list {
     const uint8_t *cells;              /* the casts' masks, */
     uint32_t ncells;                   /* how many bytes */
     const struct fr_sun *sun;          /* or 0: sh_light was not called, or had no light */
+    const uint8_t *tiles;              /* tex.h's tx_tile, or 0: no material was drawn; */
+    const uint8_t *mats;               /* tx_mat, two bytes each, the second its contrast; */
+    uint32_t tiles_made;               /* and another when tex_make has made the tiles again */
 };
 extern struct fr_list fr_list;
 extern int fr_listing;                 /* set from fr_clear to fr_finish of a listed frame */

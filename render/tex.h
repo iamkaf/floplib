@@ -60,6 +60,9 @@ extern uint8_t tx_tile[TX_TILES][TX_BYTES];    /* mip 0, then 1 .. TX_LOG; then 
 extern const struct tex tx_mat[TX_TILES];
 extern const int8_t tx_of[FR_RAMPS];   /* each ramp's material, or -1 */
 extern const int8_t tx_flat[FR_RAMPS]; /* the same, in a city's finish */
+#if RD_LIST
+extern uint32_t tx_made;               /* another each time tex_make is done (list.h) */
+#endif
 extern int tex_off;                    /* set, draw.c draws every surface without its texture: for a check that tells the pattern apart */
 
 void tex_make(void);
