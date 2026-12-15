@@ -57,6 +57,13 @@ printf '\001\002\003\004' > "$b/begun.bin"
 cp "$b/session.txt" "$o/plain.txt"
 { head -2 "$o/plain.txt"; printf 'save begun.bin\nscreen 3\nsize 0 640 360\nsize 2 333 400\n'; tail -n +3 "$o/plain.txt"; } > "$b/session.txt"
 "$o/begun" -p "$b/session.txt" -f 1,2 -o "$b" > "$o/begun.txt"
+# a tick not drawn: the one before's picture, its state its own
+sed 's/^size 2 /bands 1 0\nbands 2 1\n&/' "$b/session.txt" > "$b/bands.txt"
+"$o/begun" -p "$b/bands.txt" | awk '$1 != 1' > "$o/bands.txt"
+awk '$1 != 1' "$o/begun.txt" | cmp -s - "$o/bands.txt" && "$o/begun" -p "$b/bands.txt" | awk '
+    NR == FNR { state[$1] = $4; next } { picture[$1] = $2; if (state[$1] != $4) bad = 1 }
+    END { exit bad || picture[0] != picture[1] }' "$o/begun.txt" - ||
+    { echo "FAIL replay: a session's tick not drawn is drawn, or plays otherwise"; exit 1; }
 python3 - "$b" "$o/begun.txt" <<'PY' || exit 1
 import struct, sys
 state, folded = 0x811c9dc5, []
@@ -82,4 +89,4 @@ fi
 if "$o/begun" -p "$b/session.txt" > /dev/null 2>&1; then
     echo "FAIL replay: a picture larger than the game draws was not refused"; exit 1
 fi
-echo "ok   a session begins with its save and its screen, its pictures the sizes it had"
+echo "ok   a session begins with its save and its screen, its pictures the sizes it had, a tick not drawn not drawn"

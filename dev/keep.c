@@ -38,6 +38,10 @@
        screen <most>          what flop_screen was told
        size <tick> <w> <h>    the picture's size from that tick on (a sized
                               game's, GAME_MAX_W; also among the ticks)
+       bands <tick> <0 or 1>  whether its ticks from that one on were drawn
+                              (also among the ticks): a page behind its clock
+                              leaves out all but the last's, and what a
+                              picture keeps from the one before shows it
 
    dir/hashes.bin: each tick's picture, sound and state, 12 bytes,
    little-endian. A session lost to a crash keeps what was written up to

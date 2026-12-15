@@ -85,8 +85,9 @@ struct line { uint32_t tick; struct flop_input in; int typed_once; };
 struct tline { uint32_t tick; struct flop_time t; };   /* a session's flop_time, its "t" lines */
 static struct tline *tlines;
 static size_t ntlines;
-static struct size { uint32_t tick, w, h; } *sizes;    /* a sized game's, its "size" lines */
+static struct size { uint32_t tick, w, h; } *sizes;    /* a sized game's, its "size" lines, and its "bands" ones, h 0 */
 static size_t nsizes, size_now;
+static int undrawn;                                    /* this tick's bands were left out */
 static unsigned char *kept_save;                       /* what the session began with: the save, the screen */
 static size_t kept_save_size;
 static uint32_t kept_screen;
@@ -270,12 +271,13 @@ static struct line *read_session(const char *path, size_t *count, uint32_t *tick
             kept_screen = (uint32_t)w;
             continue;
         }
-        if (sscanf(buf, "size %lu %lu %lu", &tick, &w, &h) == 3) {
-            if (w < 16 || h < 16 || w > FLOP_MAX_W || h > FLOP_MAX_H || (!FLOP_SIZED && (w != FLOP_W || h != FLOP_H)))
+        int sized = sscanf(buf, "size %lu %lu %lu", &tick, &w, &h) == 3;
+        if (sized || sscanf(buf, "bands %lu %lu", &tick, &w) == 2) {
+            if (sized && (w < 16 || h < 16 || w > FLOP_MAX_W || h > FLOP_MAX_H || (!FLOP_SIZED && (w != FLOP_W || h != FLOP_H))))
                 die("a picture's size the game does not draw at", path);
             if (!(nsizes & (nsizes + 1)) && !(sizes = realloc(sizes, (2 * nsizes + 1) * sizeof *sizes)))
                 die("out of memory", 0);
-            sizes[nsizes++] = (struct size){ (uint32_t)tick, (uint32_t)w, (uint32_t)h };
+            sizes[nsizes++] = (struct size){ (uint32_t)tick, (uint32_t)w, sized ? (uint32_t)h : 0 };
             continue;
         }
         if (sscanf(buf, "t %lu %990s", &tick, hex) == 2) {   /* a timed game's flop_time */
@@ -471,7 +473,7 @@ static void begin(void)
         flop_keep(kept_save, (uint32_t)kept_save_size);
     if (kept_screen && flop_screen)
         flop_screen(kept_screen);
-    size_now = 0, width = FLOP_W, height = FLOP_H;
+    size_now = 0, undrawn = 0, width = FLOP_W, height = FLOP_H;
     flop_init();
 }
 
@@ -489,8 +491,11 @@ static uint32_t picture_hash(void)
    same pixels in any order, on any thread. */
 static int tick(const struct flop_input *in, const struct flop_time *tm, uint32_t t)
 {
-    while (size_now < nsizes && sizes[size_now].tick <= t)
-        width = sizes[size_now].w, height = sizes[size_now].h, size_now++;
+    for (; size_now < nsizes && sizes[size_now].tick <= t; size_now++)
+        if (sizes[size_now].h)
+            width = sizes[size_now].w, height = sizes[size_now].h;
+        else
+            undrawn = !sizes[size_now].w;
 #if FLOP_TIMED
     flop_time(tm);
 #else
@@ -499,7 +504,7 @@ static int tick(const struct flop_input *in, const struct flop_time *tm, uint32_
 #if FLOP_SIZED
     flop_size(width, height);
     int quit = flop_tick(in, pixels, audio);
-    for (uint32_t s = 0; s < FLOP_STAGES; s++)
+    for (uint32_t s = 0; s < FLOP_STAGES && !undrawn; s++)
         for (uint32_t b = 0; b < FLOP_BANDS(height); b++)
             flop_band(pixels, b, s);
     return quit;
