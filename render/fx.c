@@ -7,6 +7,12 @@
 #define Q12 (FX_FINE * 1000 / FX_M)    /* fx_bit.p's units in 1/4096 m: 225000 */
 #define PACE(v) ((i64)(v) * 15000 / 64)   /* Q16 m/s in fx_bit.v's units a tick */
 
+#define FAR (1 << 29)                  /* Q12 m from the eye, 131 km: past it vw_cam's sums would not hold */
+#define WIDEST ((1 << 23) - 1)         /* Q12 m, a radius, 2 km: past it particle.c's would not */
+
+/* v, held to -most .. most */
+static i64 within(i64 v, i64 most) { return v > most ? most : v < -most ? -most : v; }
+
 /* ---- the rows ---- */
 
 struct rd { const uint8_t *p, *end; int bad; };
@@ -188,6 +194,7 @@ void fx_init(struct fx_pool *f, const struct fx_table *t, struct fx_bit *bit, in
 {
     __builtin_memset(f, 0, sizeof *f);
     f->t = t, f->bit = bit, f->n = n;
+    f->most[FX_MOST_STREAK] = 25, f->most[FX_MOST_RIBBON] = 200, f->most[FX_MOST_BALL] = 500;
     for (int i = 0; i < n; i++)
         bit[i].life = 0;
 }
@@ -294,7 +301,7 @@ int fx_start(struct fx_pool *f, int e, const struct fx_mount *m, uint32_t play, 
             continue;
         __builtin_memset(r, 0, sizeof *r);
         r->on = r->going = 1, r->effect = (uint8_t)e, r->play = last + 1;
-        r->m = *m, r->size = (uint16_t)size;
+        r->m = *m, r->size = size;
         r->seed = fx_hash(f->t->effect[e].seed, play);
         for (int k = 0; k < FX_EACH; k++)
             r->e[k].tail = -1;
@@ -348,7 +355,8 @@ static void way(i64 o[3], const int16_t d[3], int spread, uint32_t key)
         o[c] = (d[c] * (FX_ONE - w) + (i64)t[c] * cs + (i64)b[c] * sn) >> 14;
 }
 
-static void emits(struct fx_pool *f, int run, int which)
+/* A birth of an emitter's, `back` of the n it gives now before the last of them: that share of the mount's way since it last gave any */
+static void emits(struct fx_pool *f, int run, int which, int back, int n)
 {
     struct fx_run *r = f->run + run;
     const struct fx_emit *a = f->t->emit + f->t->effect[r->effect].first + which;
@@ -363,7 +371,8 @@ static void emits(struct fx_pool *f, int run, int which)
     if (!a->local) {
         turned(p, &r->m), turned(v, &r->m);
         for (int c = 0; c < 3; c++)
-            p[c] += (i64)r->m.at[c] * Q12, v[c] += PACE(r->m.v[c]) * a->inherit / 1000;
+            p[c] += (i64)r->m.at[c] * Q12 - PACE(r->m.v[c]) * a->every * (1000 - a->inherit) / 1000 * back / n,
+            v[c] += PACE(r->m.v[c]) * a->inherit / 1000;
     }
     born(f, a->kind, p, v, key, 65536, run, a->local, -2 - (run * FX_EACH + which));
 }
@@ -375,15 +384,17 @@ static void runs(struct fx_pool *f, int run)
     int n = f->t->effect[r->effect].n, loop = f->t->effect[r->effect].loop, left = 0, k;
 
     for (k = 0; r->going && k < n; k++, a++) {
-        int32_t t = (int32_t)r->tick - a->at;
+        int32_t t = (int32_t)r->tick - a->at, births;
         left |= t < a->span;
         if (!r->m.amount || (loop && !r->tick && (a->at || a->span != loop)))
-            breaks(f, &r->e[k].tail);
+            breaks(f, &r->e[k].tail), r->e[k].joined = 0;
         if (t < 0 || (t && t >= a->span) || t % a->every)
             continue;
         r->e[k].credit += (uint32_t)a->count * (uint32_t)r->m.amount;
-        for (; r->e[k].credit >= 1000; r->e[k].credit -= 1000)
-            emits(f, run, k);
+        births = (int)(r->e[k].credit / 1000), r->e[k].credit %= 1000;
+        for (int i = births; i--;)
+            emits(f, run, k, r->e[k].joined ? i : 0, births);
+        r->e[k].joined = r->m.amount != 0;
     }
     r->tick++;
     if (loop)
@@ -413,7 +424,8 @@ void fx_tick(struct fx_pool *f)
         for (int c = 0; c < 3; c++) {
             if (t->drag)
                 b->v[c] = b->v[c] * (1000 - t->drag) / 1000;
-            b->p[c] += b->v[c] + (b->local ? 0 : PACE(f->wind[c]) * t->wind / 1000);
+            /* held, as a minute's fall a hundred times its size, and what it becomes, and what that does, would pass 63 bits */
+            b->p[c] = within(b->p[c] + b->v[c] + (b->local ? 0 : PACE(f->wind[c]) * t->wind / 1000), 1ll << 62);
         }
         b->turn = (uint16_t)(b->turn + b->spin);
         if (++b->age >= b->life) {
@@ -466,7 +478,7 @@ static int32_t looks(const struct fx_pool *f, const struct fx_bit *b, uint32_t *
     *rgb = mix(c[0], c[1], p & 255);
     *fade = age > from ? (int32_t)((age - from) * 255 / (65536 - from)) : 0;
     i64 r = ((i64)t->r[0] << 16) + ((i64)t->r[1] - t->r[0]) * g;   /* Q16 mm, then times the play's size, thousandths */
-    return (int32_t)((r * f->run[b->run].size / 16000000) * b->size >> 16);
+    return (int32_t)within((r * f->run[b->run].size / 16000000) * b->size >> 16, WIDEST);
 }
 
 /* the way from a to b on the picture added to o, Q14: 0 if it has none */
@@ -510,34 +522,44 @@ static void piece(struct fx_pool *f, const struct view *v, const struct end e[2]
     dr_poly_any(d, 4, ramp, DR_OWN, any);
 }
 
-static struct cam seen(const struct view *v, const i64 p[3])
+/* p as the eye has it, and in Q12 m, held to FAR from it */
+static struct cam seen(const struct view *v, const i64 p[3], int32_t q[3])
 {
-    return vw_cam(v, (int32_t)(p[0] / Q12), (int32_t)(p[1] / Q12), (int32_t)(p[2] / Q12));
+    const int32_t eye[3] = { v->x, v->y, v->z };
+
+    for (int c = 0; c < 3; c++)
+        q[c] = eye[c] + (int32_t)within(p[c] / Q12 - eye[c], FAR);
+    return vw_cam(v, q[0], q[1], q[2]);
+}
+
+/* the radius r, Q12 m, no more than a pool's `most` of the picture lets it be drawn a from the eye, nor than half of a */
+static int32_t narrow(const struct view *v, int32_t r, int32_t a, int most)
+{
+    i64 w = (i64)a * most * (FR_H * 16) / ((i64)VW_F * v->zoom * 125);
+
+    w = w < a / 2 ? w : a / 2;
+    return r < w ? r : (int32_t)w;
 }
 
 static struct cam eyed(const struct fx_pool *f, const struct view *v, const struct fx_bit *b)
 {
     i64 p[3], u[3];
+    int32_t q[3];
 
     in_world(f, b, p, u);
-    return seen(v, p);
+    return seen(v, p, q);
 }
 
 /* a knot: its way is its two pieces', halved */
 static int knot(const struct fx_pool *f, const struct view *v, const struct fx_bit *b, struct end *e, uint32_t *rgb)
 {
-    int32_t near;
-
     e->c = eyed(f, v, b), e->way[0] = e->way[1] = 0, e->l = 255;
-    e->w = looks(f, b, rgb, &e->fade);
+    e->w = narrow(v, looks(f, b, rgb, &e->fade), e->c.a, f->most[FX_MOST_RIBBON]);
     if (b->older >= 0)
         heads(e->way, eyed(f, v, f->bit + b->older), e->c);
     if (b->newer >= 0)
         heads(e->way, e->c, eyed(f, v, f->bit + b->newer));
-    near = e->w * 24;                  /* narrowing away by the eye, as particle.c's */
-    if (e->c.a < near)
-        e->w = (int32_t)((i64)e->w * (e->c.a - near / 3) / (near - near / 3));
-    return e->c.a >= VW_NEAR && e->c.a >= near / 3;
+    return e->c.a >= VW_NEAR;
 }
 
 void fx_draw(struct fx_pool *f, const struct view *v, int32_t far, int ramp)
@@ -552,7 +574,8 @@ void fx_draw(struct fx_pool *f, const struct view *v, int32_t far, int ramp)
         struct end e[2];
         uint32_t rgb;
         i64 p[3], u[3];
-        int32_t r = 0, fade;
+        struct cam eye = { 0 };
+        int32_t r = 0, fade, q[3];
         if (!b->life)
             continue;
         if (t->shape == FX_RIBBON) {
@@ -563,31 +586,30 @@ void fx_draw(struct fx_pool *f, const struct view *v, int32_t far, int ramp)
         } else {
             r = looks(f, b, &b->rgb, &fade);
             in_world(f, b, p, u);
+            eye = seen(v, p, q);
+            if (r < 1 || eye.a > far)
+                continue;
         }
         dr_img = &b->img, dr_img_changed(&b->img);
         dr_s = t->shape == FX_BALL || t->shape == FX_SHARD ? share : 0;   /* what gives light takes no shadow */
         if (t->shape == FX_RIBBON)
             piece(f, v, e, ramp);
-        else if (r < 1)
-            continue;
         else if (t->shape == FX_STREAK) {   /* back along the way it goes in the world, its drift on the wind too */
-            e[0] = (struct end){ seen(v, p), { 0, 0 }, r, 255, fade };
-            if (e[0].c.a > far)
-                continue;
+            e[0] = (struct end){ eye, { 0, 0 }, narrow(v, r, eye.a, f->most[FX_MOST_STREAK]), 255, fade };
             for (int c = 0; c < 3; c++)
                 p[c] -= (u[c] + (b->local ? 0 : PACE(f->wind[c]) * t->wind / 1000)) * t->stretch;
-            e[1] = (struct end){ seen(v, p), { 0, 0 }, r, 128, fade };
+            eye = seen(v, p, q);
+            e[1] = (struct end){ eye, { 0, 0 }, narrow(v, r, eye.a, f->most[FX_MOST_STREAK]), 128, fade };
             if (heads(e[0].way, e[1].c, e[0].c)) {
                 e[1].way[0] = e[0].way[0], e[1].way[1] = e[0].way[1];
                 piece(f, v, e, ramp);
             }
         } else {                       /* particle.c's, as a pool of one, its age what its fade is there */
-            struct pt_kind k = { .shape = t->shape == FX_BALL ? PT_BALL : t->shape == FX_GLOW ? PT_GLOW : PT_SHARD, .ramp = (uint8_t)ramp,
+            r = narrow(v, r, eye.a, f->most[FX_MOST_BALL]);
+            struct pt_kind k = { .shape = t->shape == FX_BALL ? PT_GIVEN : t->shape == FX_GLOW ? PT_GLOW : PT_SHARD, .ramp = (uint8_t)ramp,
                                  .l0 = 255, .l1 = 255, .fade = 1, .r0 = r, .r1 = r };
-            struct pt_bit q = { .age = (uint16_t)(fade + 1), .life = 256, .turn = b->turn, .size = 256, .seed = b->seed };
-            struct pt_pool one = { .bit = &q, .n = 1, .kind = &k, .nkinds = 1 };
-            for (int c = 0; c < 3; c++)
-                q.p[c] = (int32_t)(p[c] / Q12);
+            struct pt_bit s = { .p = { q[0], q[1], q[2] }, .age = (uint16_t)(fade + 1), .life = 256, .turn = b->turn, .size = 256, .seed = b->seed };
+            struct pt_pool one = { .bit = &s, .n = 1, .kind = &k, .nkinds = 1 };
             pt_draw(&one, v, far);
             f->drawn += one.drawn;
         }

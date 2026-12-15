@@ -8,12 +8,16 @@
      and no life.
    - the pulse and the motion, tick by tick: where each must be.
    - becoming and leaving, riding a mount, out of it into the world.
+   - births along the way of a mount that moves: the format's table, its
+     turns, what breaks them, and whose do not spread.
    - the play's number, its size, its tint as it was at each birth.
+   - the largest numbers a file may have, at the largest size.
    - chance: ranges reach both ends, a cone is filled evenly.
    - strips: what joins, what breaks, knots that die in the middle.
    - a long fall against doubles.
    - a pool far too small, every effect at once, its links whole all along.
-   - drawn: the colours, the widths, how far a streak goes back.
+   - drawn: the colours, the widths, how far a streak goes back, and how
+     wide a streak, a ribbon and a ball are by the eye.
 
    It says what fails. fx_test gives the hash of every particle and picture
    it made. Hosted, it has a main; for the web, tests/fx.mjs is it. */
@@ -39,7 +43,7 @@ static void tell(const char *what, double a, double b) { printf("FAIL tests/fx.c
 #endif
 
 /* the kinds, as the files have them */
-enum { SEVEN, RANGE, FIRST, SECOND, STRIP, PARENT, FREE, KNOT, CRUMB, MOTE, DISC, EVEN, SOON, THEN, DASH, DOT, DUST, DRIFT };
+enum { SEVEN, RANGE, FIRST, SECOND, STRIP, PARENT, FREE, KNOT, CRUMB, MOTE, DISC, EVEN, SOON, THEN, DASH, DOT, DUST, DRIFT, SPECK, VAST };
 #define N 2048
 static struct fx_table t;
 static struct fx_bit bits[N];
@@ -238,6 +242,124 @@ static void pulse(void)
     check(gap(mm(bits + i, 2), 1) < 1e-3, "motion: z", mm(bits + i, 2), 1);
 }
 
+/* the births of kind k this tick, in their order: where along c, mm */
+static int where(int k, int c, double at[16])
+{
+    int n = 0;
+    for (int i = 0; i < N; i++)
+        if (bits[i].life && bits[i].kind == k && !bits[i].age && bits[i].odd == (pool.tick & 1) && n < 16)
+            at[n++] = mm(bits + i, c);
+    return n;
+}
+
+/* a mount going 9 m/s along x, 150 mm a tick, at `amount`, as tick i begins */
+static void goes(int run, int i, int amount)
+{
+    o.at[0] = (i * 150 * FX_M + 500) / 1000, o.v[0] = 9 * 65536, o.amount = amount;
+    if (run >= 0)
+        fx_move(&pool, run, &o);
+}
+
+static int begins_going(int e, int amount)
+{
+    go(e, amount), goes(-1, 0, amount);
+    return play(e, 0, 1000);
+}
+
+/* a tick's births of kind k are these, along x from the mount's start, n of them */
+static void are(int k, int i, int n, const double *want, const char *what)
+{
+    double at[16];
+    int got = where(k, 0, at);
+
+    check(got == n, what, i, got);
+    for (int j = 0; j < n && j < got; j++)
+        check(gap(at[j], want[j]) < .2, what, at[j], want[j]);
+}
+
+static void paths(void)
+{
+    /* the format's table: births at an amount of 500, 5 at a time, so 2 and 3 in turn */
+    static const struct { int e; struct { int n; double at[3]; } tick[6]; } table[4] = {
+        { EFFECT_PATH, { { 2, { 0, 0 } }, { 3, { 50, 100, 150 } }, { 2, { 225, 300 } }, { 3, { 350, 400, 450 } }, { 2, { 525, 600 } }, { 3, { 650, 700, 750 } } } },
+        { EFFECT_PATH_EVERY, { { 2, { 0, 0 } }, { 0 }, { 3, { 100, 200, 300 } }, { 0 }, { 2, { 450, 600 } }, { 0 } } },
+        { EFFECT_PATH_INHERIT, { { 2, { 0, 0 } }, { 3, { 150, 150, 150 } }, { 2, { 300, 300 } }, { 3, { 450, 450, 450 } }, { 2, { 600, 600 } }, { 3, { 750, 750, 750 } } } },
+        { EFFECT_PATH_FOR, { { 2, { 0, 0 } }, { 3, { 50, 100, 150 } }, { 2, { 225, 300 } }, { 0 }, { 3, { 600, 600, 600 } }, { 2, { 675, 750 } } } },
+    };
+    static const double still[5] = { 0 };
+    double at[16], was[2] = { 0 };
+    int run, i;
+
+    for (int k = 0; k < 4; k++) {
+        run = begins_going(table[k].e, 500);
+        for (i = 0; i < 6; i++) {
+            goes(run, i, 500), tick();
+            are(SPECK, i, table[k].tick[i].n, table[k].tick[i].at, "path: births at a tick of the format's table");
+        }
+    }
+
+    run = begins_going(EFFECT_PATH, 1000);   /* a first tick on the move gives all five at the mount; each after goes on, round a corner too */
+    for (i = 0; i < 12; i++) {
+        double x[16], z[16];
+        if (i)
+            o.at[i < 6 ? 0 : 2] += 600, o.v[0] = i < 6 ? 600 * 960 : 0, o.v[2] = i < 6 ? 0 : 600 * 960;   /* 600/4096 m a tick */
+        else
+            o.at[0] = 0, o.v[0] = 600 * 960;
+        fx_move(&pool, run, &o), tick();
+        check(where(SPECK, 0, x) == 5 && where(SPECK, 2, z) == 5, "corner: births at a tick", i, where(SPECK, 0, x));
+        for (int j = 0; j < 5; j++) {
+            double dx = x[j] - was[0], dz = z[j] - was[1], step = i ? 600 / 4.096 / 5 : 0;
+            check(gap(dx, i < 6 ? step : 0) < 1e-2 && gap(dz, i < 6 ? 0 : step) < 1e-2, "corner: a birth, on from the one before it", dx, dz);
+            was[0] = x[j], was[1] = z[j];
+        }
+    }
+
+    run = begins_going(EFFECT_PATH, 1000);   /* an amount of 0 breaks it, as it does a strip */
+    for (i = 0; i < 5; i++) {
+        static const double broken[5] = { 450, 450, 450, 450, 450 }, on[5] = { 480, 510, 540, 570, 600 };
+        goes(run, i, i == 2 ? 0 : 1000), tick();
+        if (i > 1)
+            are(SPECK, i, i == 2 ? 0 : 5, i == 3 ? broken : on, "path: after an amount of 0, at a tick");
+    }
+    run = begins_going(EFFECT_PATH_EVERY, 1000);   /* and so between its births */
+    for (i = 0; i < 3; i++) {
+        static const double broken[5] = { 300, 300, 300, 300, 300 };
+        goes(run, i, i == 1 ? 0 : 1000), tick();
+        if (i == 2)
+            are(SPECK, i, 5, broken, "path: after an amount of 0 between births, at a tick");
+    }
+    run = begins_going(EFFECT_PATH, 100);    /* half a birth first: none, and the next still go on from there */
+    tick();
+    are(SPECK, 0, 0, still, "path: half a birth, at a tick");
+    goes(run, 1, 1000), tick();
+    {
+        static const double on[5] = { 30, 60, 90, 120, 150 };
+        are(SPECK, 1, 5, on, "path: after half a birth, at a tick");
+    }
+    run = begins_going(EFFECT_PATH_DOTS, 1000);   /* what one leaves as it is born is where it was born */
+    tick(), goes(run, 1, 1000), tick();
+    {
+        static const double on[5] = { 30, 60, 90, 120, 150 };
+        double last = -1;
+        are(DOT, 1, 5, on, "path: those that leave others");
+        for (i = where(DUST, 0, at); i--;)
+            for (int j = 0; j < 5; j++)
+                last += gap(at[i], on[j]) < .2;
+        check(last == 4, "path: left at births", last, 4);
+    }
+    run = begins_going(EFFECT_PATH_BURST, 1000);   /* bursts keep together, and what rides its mount rides it */
+    for (i = 0; i < 8; i++) {
+        double here[5];
+        for (int j = 0; j < 5; j++)
+            here[j] = i * 150;
+        goes(run, i, 1000), tick();
+        are(SPECK, i, i & 1 ? 0 : 5, here, "path: a burst, at a tick");
+    }
+    run = begins_going(EFFECT_PATH_LOCAL, 1000);
+    for (i = 0; i < 4; i++)
+        goes(run, i, 1000), tick(), are(SPECK, i, 5, still, "path: on its mount, at a tick");
+}
+
 static void children(void)
 {
     double y = 0, v = 3000, x = 0;
@@ -301,7 +423,7 @@ static void children(void)
 static void plays(void)
 {
     static uint32_t key[3][120];
-    static int32_t most[3];
+    static int32_t most[4];
     int i, run, same = 0;
 
     for (int s = 0; s < 3; s++) {      /* a number gives a play, and a loop's births are none of the last one's */
@@ -320,8 +442,8 @@ static void plays(void)
     }
     check(!same, "births alike that should not be", same, 0);
 
-    for (int s = 0; s < 3; s++) {      /* a size scales where, how fast, the rise and the width, once, a child's too */
-        static const int size[3] = { 1000, 250, 10000 };
+    for (int s = 0; s < 4; s++) {      /* a size scales where, how fast, the rise and the width, once, a child's too */
+        static const int size[4] = { 1000, 250, 10000, 100000 };
         go(EFFECT_RIDER, 1000);
         play(EFFECT_RIDER, 0, size[s]);
         for (i = 0; i < 9; i++)
@@ -330,7 +452,8 @@ static void plays(void)
         check(gap(mm(bits + i, 0), -size[s]) < 1e-2, "size: the offset", mm(bits + i, 0), size[s]);
         most[s] = (int32_t)(bits[i].p[1] / size[s]);
     }
-    check(gap(most[0], most[1]) <= most[0] / 1e5 && gap(most[0], most[2]) <= most[0] / 1e5, "size: the way gone", most[1], most[2]);
+    check(gap(most[0], most[1]) <= most[0] / 1e5 && gap(most[0], most[2]) <= most[0] / 1e5 && gap(most[0], most[3]) <= most[0] / 1e5,
+          "size: the way gone", most[1], most[2]);
     go(EFFECT_FALL, 1000);             /* what the mount gives is not scaled, nor the wind */
     o.v[0] = 10 * 65536;
     play(EFFECT_FALL, 0, 0);
@@ -513,12 +636,13 @@ static void crowded(void)
 
 static int low, high, first, last;     /* the rows and columns drawn on, the last time */
 
-static int drawn(void)                 /* the pixels covered, from 8 m back, level with the mount */
+static int seen(int32_t far, int32_t zoom)   /* the pixels covered, from so far (Q12 m) back, level with the mount */
 {
     struct view vw;
     int n = 0;
 
-    vw_set(&vw, 0, 0, -8 * FX_M, 0, 0);
+    vw_set(&vw, 0, 0, -far, 0, 0);
+    vw_zoom(&vw, zoom);
     fr_clear();
     dr_begin();
     fx_draw(&pool, &vw, 100 * FX_M, 0);
@@ -531,6 +655,16 @@ static int drawn(void)                 /* the pixels covered, from 8 m back, lev
         n++, low = i / FR_W < low ? i / FR_W : low, high = i / FR_W;
         first = i % FR_W < first ? i % FR_W : first, last = i % FR_W > last ? i % FR_W : last;
     }
+    return n;
+}
+
+static int drawn(void) { return seen(8 * FX_M, 256); }
+
+static int tall(int x)                 /* the pixels covered in a column */
+{
+    int n = 0;
+    for (int i = 0; i < FR_H; i++)
+        n += fr_z[i * FR_W + x] != 0;
     return n;
 }
 
@@ -634,6 +768,94 @@ static void pictures(void)
     }
 }
 
+/* near the eye: each no wider than its share of the picture, FR_H 360, an end of a streak and a knot by itself */
+static void close_by(void)
+{
+    static const int ball[2] = { EFFECT_EDGE, EFFECT_DISC };
+    int i, run;
+
+    for (int k = 0; k < 2; k++) {      /* smoke 0.2 m wide and a glow 2 m wide: half the picture, by fx_init */
+        static const int32_t far[3] = { FX_M * 3 / 10, FX_M * 15 / 100, FX_M * 12 / 100 };
+        go(ball[k], 1000);
+        for (i = 0; i < 3; i++)
+            tick();
+        for (i = 0; i < 3; i++) {      /* the nearest nearer than 3 of the smoke's radii, and with the view narrowed too */
+            seen(far[i] * (k ? 10 : 1), i == 1 ? 512 : 256);
+            check(gap(high - low + 1, 180) < 24 && gap(last - first + 1, 180) < 24, "by the eye: a ball's height and width, for 180", high - low + 1,
+                  last - first + 1);
+        }
+        seen(far[0] * (k ? 10 : 1) * 4, 256);
+        check(gap(high - low + 1, 53) < 9, "by the eye: a ball under its limit, for 53", high - low + 1, k);
+        pool.most[FX_MOST_BALL] = 100;
+        seen(far[0] * (k ? 10 : 1), 256);
+        check(gap(high - low + 1, 36) < 6, "by the eye: a ball, the game's limit, for 36", high - low + 1, k);
+    }
+
+    run = go(EFFECT_DASH, 1000);       /* 0.2 m wide, its head 1 m off, its tail 12 m: 25 thousandths, and its own 5 */
+    o.at[0] = FX_M * 3 / 10, o.v[2] = -110 * 65536;
+    fx_move(&pool, run, &o), tick();
+    for (i = 0; i < 2; i++) {          /* and then the game's, 100: 36 */
+        seen(FX_M, 256);
+        check(gap(tall(last - 3), i ? 36 : 9) < 3 && gap(tall(first + 3), 5.5) < 2, "by the eye: a streak's head and tail", tall(last - 3), tall(first + 3));
+        pool.most[FX_MOST_STREAK] = 100;
+    }
+
+    run = go(EFFECT_STRIPS, 1000);     /* 0.2 m wide, a knot 0.5 m off and the next at 6 m: 200 thousandths, and its own 10 */
+    o.at[0] = -FX_M / 5;
+    fx_move(&pool, run, &o), tick(), tick();
+    o.at[0] = FX_M * 19 / 10, o.at[2] = FX_M * 11 / 2;
+    fx_move(&pool, run, &o), tick();
+    for (i = 0; i < 2; i++) {          /* and then the game's, 50: 18 */
+        seen(FX_M / 2, 256);
+        check(gap(tall(first + 1), i ? 18 : 72) < 4 && gap(tall(last - 1), 10.6) < 3, "by the eye: a ribbon's knots", tall(first + 1), tall(last - 1));
+        pool.most[FX_MOST_RIBBON] = 50;
+    }
+}
+
+/* the most a file may say and a mount may do, at the largest size: nothing past its type (the sanitizers' to say), and
+   what falls for a minute where doubles have it */
+static void vast(void)
+{
+    double y, v;
+    int i, run;
+
+    go(EFFECT_VAST, 1000);
+    run = play(EFFECT_VAST, 0, 100000);
+    tick();
+    for (i = 0; bits[i].kind != VAST || !bits[i].local; i++)
+        ;
+    y = mm(bits + i, 1), v = 5e6;
+    check(gap(y, 1e6) < 1 && gap(mm(bits + i, 0), -1e6) < 1, "vast: its offset a hundred times over", y, 1e6);
+    for (int k = 1; k < 3600; k++) {
+        tick(), v += 3e6 / 60, y += v / 60;
+        if (k % 100 == 1)
+            seen(4000 * FX_M, 256), seen(FX_M, 256);
+    }
+    check(gap(mm(bits + i, 1), y) < y * 1e-6, "vast: a minute up, at 100 times its size", mm(bits + i, 1), y);
+    o.v[0] = o.v[2] = 0x7fffffff, o.v[1] = -0x7fffffff - 1, o.at[0] = -0x7fffffff - 1, o.at[1] = 0x7fffffff;
+    run = play(EFFECT_VAST, 0, 100000);
+    pool.wind[0] = 0x7fffffff;
+    for (int k = 0; k < 3600; k++) {
+        tick();
+        if (k % 100 == 1)
+            seen(4000 * FX_M, 256), seen(FX_M, 256);
+    }
+    check(fx_live(&pool) > 100, "vast: alive", fx_live(&pool), run);
+    {                                  /* and one that becomes another sixty times over, a minute each: held, not wrapped */
+        static struct fx_table line;
+        line.nkinds = 60, line.neffects = 1, line.effect[0].n = 1, line.emit[0].every = line.emit[0].count = 1;
+        for (i = 0; i < 60; i++)
+            line.kind[i] = (struct fx_kind){ .shape = FX_GLOW, .ncol = 2, .life = { 3600, 3600 }, .every = 1, .rise = 30000,
+                                             .next = (int16_t)(i < 59 ? i + 1 : -1), .child = -1 };
+        go(0, 1000);
+        fx_init(&pool, &line, bits, 1);
+        run = fx_start(&pool, 0, &o, 0, 100000);
+        for (i = 0; i < 60 * 3600; i++)
+            fx_tick(&pool);
+        check(fx_live(&pool) == 1 && bits[0].kind == 59 && bits[0].p[1] == 1ll << 62, "vast: an hour up", bits[0].kind, (double)bits[0].p[1]);
+    }
+}
+
 /* rows of n bytes at fx_rows: the trace, or 0 and what failed told */
 uint32_t fx_test(int n)
 {
@@ -642,7 +864,7 @@ uint32_t fx_test(int n)
     check(fx_load(&t, fx_rows, n) == 0, "the rows were not read", n, 0);
     if (fails)
         return 0;
-    births(), pulse(), children(), plays(), widths(), cones(), ribbons(), fall(), crowded(), pictures();
+    births(), pulse(), paths(), children(), plays(), widths(), cones(), ribbons(), fall(), crowded(), pictures(), close_by(), vast();
     return fails ? 0 : trace;
 }
 

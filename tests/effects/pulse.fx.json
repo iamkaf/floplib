@@ -4,10 +4,25 @@
   "kinds": {
     "dot": { "shape": "glow", "colors": ["FFFFFF", "000000"], "life": [2, 2], "radius": [10, 0], "leaves": { "kind": "dust", "every": 1 }, "becomes": "dust" },
     "dust": { "shape": "ball", "colors": ["888888", "tint"], "life": [2, 2], "radius": [5, 5] },
-    "drift": { "shape": "glow", "colors": ["FFFFFF", "000000"], "life": [2, 2], "radius": [10, 0], "rise": 3600, "drag": 500, "wind": 500 }
+    "drift": { "shape": "glow", "colors": ["FFFFFF", "000000"], "life": [2, 2], "radius": [10, 0], "rise": 3600, "drag": 500, "wind": 500 },
+    "speck": { "shape": "glow", "colors": ["FFFFFF", "000000"], "life": [2, 2], "radius": [10, 0] },
+    "vast": { "shape": "ball", "colors": ["FFFFFF", "000000"], "life": [3600, 3600], "radius": [10000, 10000], "vary": 500, "rise": 30000, "becomes": "shard", "leaves": { "kind": "shard", "every": 600 } },
+    "shard": { "shape": "shard", "colors": ["FFFFFF", "000000"], "life": [3600, 3600], "radius": [10000, 10000], "vary": 500, "rise": 30000, "wind": 1000 },
+    "beam": { "shape": "streak", "colors": ["FFFFFF", "000000"], "life": [3600, 3600], "radius": [10000, 10000], "rise": 30000, "stretch": 30 },
+    "sash": { "shape": "ribbon", "colors": ["FFFFFF", "000000"], "life": [3600, 3600], "radius": [10000, 10000], "rise": -30000 }
   },
   "effects": {
     "pulse": { "loop": 4, "emit": [{ "kind": "dot", "for": 4, "every": 2, "speed": [600, 600] }] },
-    "motion": { "loop": 4, "emit": [{ "kind": "drift", "for": 4, "every": 2, "speed": [600, 600], "inherit": 500 }] }
+    "motion": { "loop": 4, "emit": [{ "kind": "drift", "for": 4, "every": 2, "speed": [600, 600], "inherit": 500 }] },
+    "path": { "loop": 4, "emit": [{ "kind": "speck", "for": 4, "count": 5, "speed": [600, 600] }] },
+    "path_every": { "loop": 4, "emit": [{ "kind": "speck", "for": 4, "every": 2, "count": 5, "speed": [600, 600] }] },
+    "path_inherit": { "loop": 4, "emit": [{ "kind": "speck", "for": 4, "count": 5, "speed": [600, 600], "inherit": 1000 }] },
+    "path_for": { "loop": 4, "emit": [{ "kind": "speck", "for": 3, "count": 5, "speed": [600, 600] }] },
+    "path_burst": { "loop": 4, "emit": [{ "kind": "speck", "count": 5 }, { "kind": "speck", "at": 2, "count": 5 }] },
+    "path_local": { "loop": 4, "emit": [{ "kind": "speck", "for": 4, "count": 5, "space": "local" }] },
+    "path_dots": { "loop": 4, "emit": [{ "kind": "dot", "for": 4, "count": 5 }] },
+    "vast": { "emit": [{ "kind": "vast", "for": 3600, "every": 600, "count": 3, "offset": [10000, 10000, 10000], "area": [10000, 10000, 10000], "speed": [50000, 50000], "spread": 180 },
+      { "kind": "vast", "offset": [10000, 10000, -10000], "speed": [50000, 50000], "space": "local" }, { "kind": "beam", "speed": [50000, 50000], "inherit": 1000 },
+      { "kind": "sash", "for": 3600, "every": 60, "speed": [50000, 50000], "dir": [0, -1, 0] }] }
   }
 }

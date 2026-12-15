@@ -41,6 +41,19 @@
    breaks, its next knot beginning another, when the amount is 0 and at
    the loop's end, unless it runs the whole loop.
 
+   A mount that goes fast goes metres in a tick. So where an emitter's strip
+   would be unbroken, whatever its kind, the births of one tick spread back
+   along the mount's way since the last, the last of them at the mount, less
+   what they inherit of its velocity. A burst's do not, nor a local
+   emitter's: puffs apart from a moving mount are bursts.
+
+   By the eye a particle would fill the picture, and a spark be a plank. So
+   each is drawn no wider than a share of the picture's height, whatever
+   the zoom: `most`, in the pool, the game's to set after fx_init, one for
+   streaks, one for ribbons, and one for balls, glows and shards. A
+   streak's ends and a ribbon's knots are each held to it by themselves,
+   and a length is never changed. Nothing is drawn wider than it is far.
+
    Each particle is drawn in a colour of its own, as an image of one texel
    (draw.h's dr_img), so not in a build without images on faces. What fades
    thins into the fog's colour, as particle.h's does. Integers only, the
@@ -125,12 +138,14 @@ struct fx_bit {
 
 struct fx_run {
     uint8_t on, going, effect, play;   /* on: taken, until its last particle ends; going: its emitters run */
-    uint16_t size;
+    int32_t size;                      /* thousandths */
     uint32_t tick, seed;
     int32_t alive;
     struct fx_mount m;
-    struct { uint32_t credit, births; int16_t tail; } e[FX_EACH];
+    struct { uint32_t credit, births; int16_t tail, joined; } e[FX_EACH];   /* joined: its next births go on from its last */
 };
+
+enum { FX_MOST_STREAK, FX_MOST_RIBBON, FX_MOST_BALL, FX_MOSTS };
 
 struct fx_pool {
     const struct fx_table *t;
@@ -138,6 +153,8 @@ struct fx_pool {
     int n, next;
     uint32_t tick;
     int32_t wind[3];                   /* Q16 m/s, the world's: the game's to set */
+    uint16_t most[FX_MOSTS];           /* the widest drawn, thousandths of the picture's height: the game's to set;
+                                          fx_init's are 25, 200, 500 */
     struct fx_run run[FX_RUNS];
     uint32_t born, lost;               /* births so far, and particles ended early for room */
     uint32_t drawn;                    /* polygons fx_draw drew, last time */
@@ -148,7 +165,7 @@ void fx_init(struct fx_pool *f, const struct fx_table *t, struct fx_bit *bit, in
 /* Effect e on a mount, its first births in the next fx_tick: what names it
    to the calls below, or -1 if there is no such effect or no room. play:
    a number of the game's, a play the same for the same one and not alike
-   for others. size: thousandths, 0 .. 10000; 1000 as it was made. */
+   for others. size: thousandths, 0 .. 100000; 1000 as it was made. */
 int  fx_start(struct fx_pool *f, int e, const struct fx_mount *m, uint32_t play, int size);
 /* These do nothing once it is over, so a game may keep a name too long. */
 void fx_move(struct fx_pool *f, int run, const struct fx_mount *m);

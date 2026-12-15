@@ -57,7 +57,8 @@
 #include "../base/fix.h"
 #include "view.h"
 
-enum { PT_BALL, PT_GLOW, PT_SPARK, PT_SHARD, PT_RIBBON, PT_MIST };
+enum { PT_BALL, PT_GLOW, PT_SPARK, PT_SHARD, PT_RIBBON, PT_MIST,
+       PT_GIVEN };                     /* a ball whose radius its caller has limited by the eye (fx.c): as PT_BALL, never shrunk here */
 
 struct pt_kind {
     uint8_t shape;                     /* PT_* */
