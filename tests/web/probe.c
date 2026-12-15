@@ -6,7 +6,8 @@
    -DLOOK=1, it turns a view by the mouse (FLOP_WANT_MOUSE), which the
    page captures, and the motion turns it; with -DQUIT=1 too, Escape ends
    it. -DSHY=1 sounds only for Q, a
-   key the check's tries never press, so its sound is the steps'. Two more
+   key the check's tries never press, so its sound is the steps'. -DGOAL=1
+   tells two goals (flop_goal), at the first press and at the third. Two more
    are broken on purpose, for the check to fail: -DFORGET=1 never takes
    its save back, -DDEAF=1 makes no sound. Its manifest is probe.h. */
 #include "../../floplib.h"
@@ -62,6 +63,9 @@ uint32_t flop_pointer(uint32_t *px)
 }
 uint32_t flop_want(void) { return 1u << 8 | FLOP_WANT_WINDOW | (LOOK ? FLOP_WANT_MOUSE : FLOP_WANT_POINTER); }
 uint32_t flop_hash(void) { return s.count * 2654435761u ^ s.turn * 40503u ^ s.sounding; }
+#if GOAL
+const char *flop_goal(void) { return s.count > 2 ? "third-press" : s.count ? "first-press" : 0; }
+#endif
 void flop_feel(uint32_t pad, struct flop_feel *f) { (void)pad; *f = (struct flop_feel){ 0 }; }
 void flop_touch(const struct flop_touch *t)
 {

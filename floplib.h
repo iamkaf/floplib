@@ -503,6 +503,26 @@ void        flop_touch(const struct flop_touch *t);
      #define GAME_TOUCH "stick arrows; button Space 'Jump'; button KeyX; small Escape 'II'"
 */
 
+/* ---- goals: what the player has done, for whatever holds the page ---- */
+
+/* A game may tell the page that holds it what its player has done: a level
+   finished, a thing found. The web shell (web/) calls flop_goal after each
+   tick, if the core defines it: the name of a goal the player has reached,
+   or 0 for none. The core may go on returning the name: the page tells each
+   one once, until it is opened again. A core with two to tell gives one
+   after one tick and the other after the next. A name is a string that
+   stays as it is, of lower-case letters, digits and hyphens, 32 at most.
+   - Like flop_hash it only reads the core's state, so a game plays the same
+     whether it is called or not. A core that works it out from what it
+     keeps anyway puts nothing in its native builds, which never call it
+     and leave it out.
+   - The page posts { flop: "goal", game: GAME_ID, goal: NAME } to
+     window.parent: the page whose frame the game is in, or the game's own.
+     What a goal gives, and whether it was reached on another day, is the
+     listener's to say; it should take the message only from the frame it
+     opened, and only a name it knows. */
+const char *flop_goal(void);
+
 /* ---- time: what the player heard, for a game that keeps time to its sound ---- */
 
 /* A game with GAME_TIME 1 defines flop_time, and every shell, the harness

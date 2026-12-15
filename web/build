@@ -127,7 +127,7 @@ else
     clang $FLAGS -std=c11 -O2 -Wall -Wextra -Werror -include "$manifest" -c "$fl/web/main.c" -o "$o/main.o"
 fi
 
-# The exports the page calls; flop_touch, flop_size and flop_band where the
+# The exports the page calls; flop_touch, flop_goal, flop_size and flop_band where the
 # core has them. 8 MB of stack, below the module's own memory; the
 # memory grows as the page puts the data file after it.
 EXPORTS=
@@ -142,7 +142,7 @@ for f in away asked waits give begin_here slice_here ready_here kept_here; do AW
 wasm-ld --no-entry --gc-sections --strip-all -z stack-size=8388608 --stack-first \
     --max-memory=1073741824 --export=__heap_base $EXPORTS \
     --export-if-defined=web_arm --export-if-defined=web_listed --export-if-defined=web_list \
-    $AWAY --export-if-defined=flop_touch --export-if-defined=flop_time --export-if-defined=flop_size --export-if-defined=flop_band \
+    $AWAY --export-if-defined=flop_touch --export-if-defined=flop_goal --export-if-defined=flop_time --export-if-defined=flop_size --export-if-defined=flop_band \
     -o "$o/$id.wasm" "$o/main.o" $core $link
 
 # The credits: a comment in the head, and the file beside the page.

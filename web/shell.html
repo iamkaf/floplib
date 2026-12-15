@@ -833,6 +833,18 @@ function musicReady() {
   return true;
 }
 
+/* the core's goals (floplib.h's flop_goal), each told once to the page that holds this one */
+const hasGoal = typeof X.flop_goal === "function", goals = new Set();
+let goalAt = 0;
+function goal() {
+  const at = X.flop_goal();
+  if (!at || at === goalAt) return;
+  const name = cstr(goalAt = at);
+  if (goals.has(name)) return;
+  goals.add(name);
+  window.parent.postMessage({ flop: "goal", game: ID, goal: name }, "*");
+}
+
 let ended = false;
 const times = [];
 function tick(skip) {
@@ -845,6 +857,7 @@ function tick(skip) {
   times.push(performance.now() - t0);
   if (times.length > 120) times.shift();
   if (music) music.ask();
+  if (hasGoal) goal();
   sound();
   poll(0);
   const was = want;

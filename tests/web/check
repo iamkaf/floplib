@@ -18,7 +18,8 @@
 # the stick moves the square; and web/check.mjs, a game's check of its web
 # build, on the example, on tests/web/probe.c built by web/build --game
 # (with on-screen controls too), and on three probes broken on purpose,
-# which it fails; and the same of tests/web/gpu.c, drawn on the GPU
+# which it fails; a core's goals, told to the page that holds the game
+# (tests/web/goal.mjs); and the same of tests/web/gpu.c, drawn on the GPU
 # (web/build --gpu). Run from floplib's root, after example/build.
 set -eu
 o=build/web
@@ -192,6 +193,7 @@ printf '#include "manifest.h"\n#define LOOK 1\n' > "$p/game/web.h"
 printf '#include "manifest.h"\n#define GAME_TOUCH "%s"\n' "stick dpad; button Space; button KeyZ+PadB 'ZB'; small Escape 'II' at 0.5,0.1" \
     > "$p/game/touch.h"
 printf '#include "manifest.h"\n#define GAME_TOUCH "button Space; button PadLT"\n' > "$p/game/dead.h"
+printf '#include "%s/tests/web/probe.h"\n#define GAME_LINUX "PROBE.COM"\n#define GAME_WINDOWS "PROBE.EXE"\n#define GAME_ENV "PROBE"\n' "$fl" > "$p/native.h"
 {
     echo '#!/bin/sh'
     echo '# a core'"'"'s build as a game'"'"'s: x86-64'"'"'s flags, its objects for a harness'
@@ -223,6 +225,24 @@ chk "$p/game/touch/web" --needs keys,touch,pad,controls,sound,save --steps "$p/c
 chk "$p/game/dead/web" --needs keys,controls && { cat "$o/check.txt"; echo "FAIL web check: passed a control that does nothing"; exit 1; }
 grep -q '^FAIL controls: a finger on LT changed nothing' "$o/check.txt" ||
     { cat "$o/check.txt"; echo "FAIL web check: a control that does nothing not failed as controls"; exit 1; }
+# The goals (flop_goal): each told once to the page whose frame the game is
+# in, and to its own page in none (tests/web/goal.mjs); a core without it
+# tells nothing; and the Linux build is the same, byte for byte, with it or
+# without.
+# shellcheck disable=SC2046
+clang $(web/build --flags) -std=c11 -O2 -DGOAL=1 -include tests/web/probe.h -c tests/web/probe.c -o "$p/goal.o"
+web/build --core "$p/goal.o $p/game/out/web/core/rt.o" --data "$p/game/PROBE.DAT" tests/web/probe.h "$p/goal" >/dev/null
+node tests/web/goal.mjs "$p/goal/web" "$p/game/out/web"
+for goal in 0 1; do
+    mkdir -p "$p/native$goal"
+    for f in tests/web/probe base/rt; do
+        gcc -std=c11 -Os -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -DGOAL=$goal \
+            -include tests/web/probe.h -c "$f.c" -o "$p/native$goal/${f##*/}.o"
+    done
+    linux/build --core "$p/native$goal/probe.o $p/native$goal/rt.o" "$p/native.h" "$p/native$goal" >/dev/null
+done
+cmp "$p/native0/PROBE.COM" "$p/native1/PROBE.COM" || { echo "FAIL web goals: the Linux build carries flop_goal"; exit 1; }
+echo "ok web goals: none of it in the Linux build"
 for broken in FORGET:save DEAF:sound; do
     # shellcheck disable=SC2046
     clang $(web/build --flags) -std=c11 -O2 -D"${broken%:*}"=1 -include tests/web/probe.h -c tests/web/probe.c -o "$p/broken.o"

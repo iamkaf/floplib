@@ -123,7 +123,24 @@ The page:
 - keeps the save in `localStorage`, and opens from a plain folder or straight from disk;
 - goes full screen on Alt+Enter, or when a core that defines `flop_touch` sets `FLOP_WANT_FULL` (a button it draws on a phone);
 - gives a game played by keys or a pad on-screen controls on a phone from one manifest line, `GAME_TOUCH` (`"stick arrows; button Space 'Jump'; button KeyX"`): a stick and buttons drawn over the picture that press the game's own keys or a pad's, shown on a phone and hidden by a key or a pad; `floplib.h` says how to place them;
-- gives a timed game (`GAME_TIME`) `flop_time` as on the desktop, from the audio context's output timestamp and each event's own `timeStamp`.
+- gives a timed game (`GAME_TIME`) `flop_time` as on the desktop, from the audio context's output timestamp and each event's own `timeStamp`;
+- tells the page that holds it what the player has done, for a core that defines `flop_goal` (below).
+
+**Goals, for a page that holds the game.** A core can name what its player has done, and a page with the game in a frame can do something about it. `flop_goal` returns a goal's name once it is reached, and 0 until then:
+
+```c
+const char *flop_goal(void) { return level > 3 ? "third-level" : 0; }
+```
+
+The web page calls it after each tick and posts each name once to its parent, `{ flop: "goal", game: GAME_ID, goal: "third-level" }`:
+
+```js
+addEventListener("message", e => {
+  if (e.source === frame.contentWindow && e.data?.flop === "goal") reached(e.data.game, e.data.goal);
+});
+```
+
+The Linux and Windows builds never call it, and leave it out. `floplib.h` has the rules.
 
 A manifest may include the game's own and change `GAME_W` and `GAME_H` (and `RD_W` and `RD_H`, for a game drawn by the renderer), for a picture stood upright on a phone. `GAME_COLOR` (`"#29385d"`) colours the browser's bar and the installed page. Beside the page goes:
 
