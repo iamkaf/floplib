@@ -2190,7 +2190,7 @@ static int glb_main(int argc, char **argv)
 {
     const char *in = 0, *outp = 0;
     uint8_t *d, *bin = 0;
-    size_t n, binlen = 0, total = 0;
+    size_t n, binlen = 0, total = 0, made;
     struct mesh_out *mo;
     struct buf file;
     int i, nm, ai;
@@ -2329,6 +2329,7 @@ static int glb_main(int argc, char **argv)
     for (i = 0; i < S_COUNT; i++)
         if (sec[i].n)
             put(&file, sec[i].d, sec[i].n);
+    made = file.n;
     if (!version2) {                   /* version 3, from the version 2 just made */
         struct buf v3;
         memset(&v3, 0, sizeof v3);
@@ -2355,7 +2356,10 @@ static int glb_main(int argc, char **argv)
     if (rests_left)
         say("%d animation channels held their node's rest value, left out", (int)rests_left);
     for (i = 0; i < S_COUNT; i++) total += sec[i].n;
-    say("%s: %z bytes (%z of streams, %z of header)", outp, file.n, total, file.n - total);
+    if (version2)
+        say("%s: %z bytes (%z of streams, %z of header)", outp, made, total, made - total);
+    else
+        say("%s: %z bytes, from %z of version 2 (%z of streams, %z of header)", outp, file.n, made, total, made - total);
     if (!quiet) {
         char line[512];
         int ln = 0;

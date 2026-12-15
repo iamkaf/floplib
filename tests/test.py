@@ -400,7 +400,8 @@ def court():
 def check_packed(name, glb, flags=()):
     """versions 3 and 4, as glb writes them, against version 2, as glb -2 writes it: the bytes tests/reference.py's
     pack3 and pack4 make of it, from gcc and clang; and back, by the reader built by gcc and by clang, to the version 2
-    file, byte for byte, or, with the roundings (flags -n 2 -k 10), to the bytes the reference's unpack3 makes.
+    file, byte for byte, or, with the roundings (flags -n 2 -k 10), to the bytes the reference's unpack3 makes. And the
+    sizes glb says each has.
     Returns the version 2, 3 and 4 files."""
     tag = "".join(flags)
     v2p = f"{OUT}/{name}.v2.flm"
@@ -420,6 +421,13 @@ def check_packed(name, glb, flags=()):
         fail(f"{name}{' rounded' if flags else ''}: version 3 is not tests/reference.py's pack3")
     if v4 != reference.pack4(v3):
         fail(f"{name}{' rounded' if flags else ''}: version 4 is not tests/reference.py's pack4")
+    if not flags:                      # what it says of their sizes
+        for made_by, body in ((["-2"], v2), (["-3"], v3), ([], v4)):
+            said = run(f"{OUT}/glb-gcc", *made_by, glb, v2p + ".said", cwd=ROOT, text=True).stderr
+            took = f"{len(v2) - 84} of streams, 84 of header)"
+            line = f"{len(v2)} bytes ({took}" if made_by == ["-2"] else f"{len(body)} bytes, from {len(v2)} of version 2 ({took}"
+            if line not in said:
+                fail(f"{name}: glb {' '.join(made_by)} does not say \"{line}\": {said}")
     want = v2 if not flags else reference.unpack3(v3)
     if reference.unpack(v4) != want:
         fail(f"{name}{' rounded' if flags else ''}: tests/reference.py's unpack4 does not give version 3 back")
