@@ -1,6 +1,6 @@
 /* dev/dev.c: the dev tools of a game that has none of its own: every
    session a dev build plays is kept (keep.c), without anyone asking, and
-   Tab marks a moment of it with words for whoever reads them next
+   Tab, or L3 and R3 on a pad, marks a moment of it with words for whoever reads them next
    (mark.c). Link it, keep.c and mark.c into a shell built with FLOP_DEV:
    linux/build --dev does.
 

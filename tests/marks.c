@@ -4,7 +4,10 @@
    Enter do what they say, the keys still down when the mark ends reach
    the game only once let go, Escape drops one, and what is kept is the
    mark's line, its picture as the game drew it, and a session of the
-   ticks alone. tests/marks runs it, then replays the session. The
+   ticks alone. A pad does the same: both sticks pressed (L3 and R3)
+   hold the game, B drops the mark, A keeps it with "(pad mark)" for
+   words when none were typed, and the buttons still down reach the game
+   only once let go. tests/marks runs it, then replays the session. The
    session goes to $FLOP_SESSIONS; the picture of the marked tick, raw,
    to argv[1]; argv[2] is the data file. */
 
@@ -19,7 +22,7 @@
 static uint32_t px[FLOP_W * FLOP_H], game[FLOP_W * FLOP_H], clean[FLOP_W * FLOP_H];
 static int16_t audio[FLOP_SAMPLES * FLOP_CHANNELS];
 static struct flop_input in;
-static int fails, ticks;
+static int fails, ticks, padtick;
 
 const char *flop_dev_env(const char *name) { return getenv(name); }
 const char *flop_dev_exe(void) { return "./"; }
@@ -114,7 +117,39 @@ int main(int argc, char **argv)
     CHECK(frame("dropped\x1b"), "Escape's frame was not held");
     for (i = 0; i < 20; i++)
         CHECK(!frame(""), "a frame after Escape was held");
+    in.pads = 1;
+    in.pad[0].kind = FLOP_KIND_GENERIC;
+    in.pad[0].buttons = FLOP_PAD_LS;         /* one stick alone: no mark */
+    CHECK(!frame(""), "L3 alone held the game");
+    in.pad[0].buttons = FLOP_PAD_LS | FLOP_PAD_RS;
+    CHECK(frame(""), "L3 and R3 did not hold the game");
+    in.pad[0].buttons = 0;
+    CHECK(frame(""), "the pad's mark was not held");
+    in.pad[0].buttons = FLOP_PAD_B;
+    CHECK(frame(""), "B's frame was not held");
+    CHECK(!frame("") && !(in.pad[0].buttons & FLOP_PAD_B), "B down when the mark was dropped reached the game");
+    in.pad[0].buttons = 0;
+    for (i = 0; i < 5; i++)
+        CHECK(!frame(""), "a frame after B was held");
+    in.pad[0].buttons = FLOP_PAD_RS;
+    CHECK(!frame(""), "R3 alone held the game");
+    padtick = ticks - 1;                     /* the picture on the screen as the mark opens */
+    in.pad[0].buttons = FLOP_PAD_RS | FLOP_PAD_LS;
+    CHECK(frame(""), "R3 then L3 did not hold the game");
+    CHECK(frame(""), "the pad's mark was not held");
+    in.pad[0].buttons = FLOP_PAD_RS | FLOP_PAD_LS | FLOP_PAD_A;
+    CHECK(frame(""), "A's frame was not held");
+    CHECK(!frame("") && !in.pad[0].buttons, "buttons down when the mark was kept reached the game");
+    in.pad[0].buttons = FLOP_PAD_A;          /* the sticks let go, A still down */
+    CHECK(!frame("") && !in.pad[0].buttons, "A held from the mark reached the game");
+    in.pad[0].buttons = 0;
+    CHECK(!frame(""), "a frame after the pad's mark was held");
+    in.pad[0].buttons = FLOP_PAD_A;
+    CHECK(!frame("") && in.pad[0].buttons == FLOP_PAD_A, "A pressed again did not reach the game");
+    in.pad[0].buttons = 0;
+    for (i = 0; i < 10; i++)
+        CHECK(!frame(""), "a frame after the pad's mark was held");
     flop_dev_end();
-    printf("%d ticks\n", ticks);
+    printf("%d ticks %d\n", ticks, padtick);
     return fails != 0;
 }

@@ -1,7 +1,8 @@
-"""tests/marks.py SESSION CLEAN TICKS: what tests/marks.c kept: one mark,
-"the square is red", at tick 29, its picture the game's own (CLEAN, raw
-RGB), and a session that ended whole with TICKS ticks, Tab never among
-its inputs."""
+"""tests/marks.py SESSION CLEAN TICKS PADTICK: what tests/marks.c kept:
+a mark, "the square is red", at tick 29, its picture the game's own
+(CLEAN, raw RGB); a second, made from the pad, "(pad mark)" at tick
+PADTICK; and a session that ended whole with TICKS ticks, Tab never
+among its inputs."""
 
 import os
 import sys
@@ -9,7 +10,7 @@ import sys
 from PIL import Image
 
 sys.dont_write_bytecode = True
-session, clean, ticks = sys.argv[1], sys.argv[2], int(sys.argv[3])
+session, clean, ticks, padtick = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
 
 
 def fail(what):
@@ -18,11 +19,16 @@ def fail(what):
 
 with open(os.path.join(session, "marks.txt"), encoding="cp1252") as f:
     lines = f.read().splitlines()
-if len(lines) != 1:
-    fail(f"{len(lines)} marks kept, not 1: {lines}")
+if len(lines) != 2:
+    fail(f"{len(lines)} marks kept, not 2: {lines}")
 w = lines[0].split(" ", 4)
 if w[0] != "mark" or w[1] != "1" or w[2] != "29" or w[4] != "the square is red":
     fail(f"the mark's line is {lines[0]!r}")
+w = lines[1].split(" ", 4)
+if w[0] != "mark" or w[1] != "2" or w[2] != str(padtick) or w[4] != "(pad mark)":
+    fail(f"the pad's mark's line is {lines[1]!r}")
+if not os.path.getsize(os.path.join(session, "mark-2.png")):
+    fail("the pad's mark kept no picture")
 with Image.open(os.path.join(session, "mark-1.png")) as im:
     got = im.convert("RGB").tobytes()
 with open(clean, "rb") as f:

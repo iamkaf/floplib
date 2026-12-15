@@ -2,7 +2,10 @@
    names, GAME_MARK_KEY, with GAME_MARK_NAME to show, where its own
    controls use Tab) holds the game and takes up to
    four lines of words over the picture as it stands; Enter keeps them,
-   with the picture, in the session (keep.c), and Escape drops them. The
+   with the picture, in the session (keep.c), and Escape drops them. A
+   pad does the same: both sticks pressed together (L3 and R3) on any pad
+   open a mark, A keeps it and B drops it; words typed meanwhile are
+   its, and a mark kept from the pad with none says "(pad mark)". The
    dev build says so in a corner all the time, and plainly for its first
    15 seconds. Whoever reads a mark can play the session again to its tick
    (check/replay/replay show SESSION TICK) and see the same moment.
@@ -23,9 +26,10 @@
                                      the game left it: 1 holds the game (a
                                      mark is taking its words, or has just
                                      been kept or dropped), and what was
-                                     typed is the mark's. Keys and buttons
-                                     still down when a mark ends reach the
-                                     game only once let go.
+                                     typed is the mark's. Keys, mouse
+                                     and pad buttons still down when a
+                                     mark ends reach the game only once
+                                     let go.
        flop_mark_after(pixels)       after each tick, or each frame held:
                                      the words, or the corner's note, drawn
                                      over the picture */
@@ -51,6 +55,7 @@ uint32_t    flop_keep_ticks(void);
 #define GAME_MARK_KEY  FLOP_KEY_TAB      /* the key that marks */
 #define GAME_MARK_NAME "Tab"
 #endif
+#define CHORD   (FLOP_PAD_LS | FLOP_PAD_RS) /* both sticks pressed: the pad's mark */
 #define BUTTONS (FLOP_MOUSE_LEFT | FLOP_MOUSE_RIGHT | FLOP_MOUSE_MIDDLE)
 #define LEFT    (FLOP_W / 16)            /* the box's margin */
 #define WRAP    ((FLOP_W - 2 * LEFT) / 6) /* letters a line of it holds */
@@ -63,6 +68,7 @@ static uint32_t marks, tick, frames, until;
 static const char *said;
 static char saying[64];
 static uint8_t keys[32], buttons;        /* still down from a mark: not the game's until let go */
+static uint16_t pad[FLOP_PADS], was_pad[FLOP_PADS]; /* the same of each pad's; each pad's last frame */
 
 /* ---- words */
 
@@ -201,7 +207,7 @@ static void keep(const uint32_t *px, const char *dir)
 int flop_mark_before(struct flop_input *in, const uint32_t *pixels)
 {
     const char *dir = flop_keep_dir();
-    int was = tab, held = typing;
+    int was = tab, held = typing, chord = 0, keep_pad = 0, drop_pad = 0;
 
     for (int i = 0; i < 32; i++) {               /* down since a mark: let go, then the game's */
         keys[i] &= in->keys[i];
@@ -209,7 +215,16 @@ int flop_mark_before(struct flop_input *in, const uint32_t *pixels)
     }
     buttons &= in->mouse;
     in->mouse &= (uint8_t)~buttons;
-    tab = flop_key(in, GAME_MARK_KEY);
+    for (int i = 0; i < FLOP_PADS; i++) {
+        uint16_t b = in->pad[i].buttons, now = (uint16_t)(b & ~was_pad[i]);
+        chord |= (b & CHORD) == CHORD && (now & CHORD);
+        keep_pad |= !!(now & FLOP_PAD_A);
+        drop_pad |= !!(now & FLOP_PAD_B);
+        was_pad[i] = b;
+        pad[i] &= b;
+        in->pad[i].buttons &= (uint16_t)~pad[i];
+    }
+    tab = flop_key(in, GAME_MARK_KEY) || chord;
     if (!typing && tab && !was) {
         if (!dir)
             say("Marks are not kept: the session could not be written", 3);
@@ -234,11 +249,23 @@ int flop_mark_before(struct flop_input *in, const uint32_t *pixels)
             words[n++] = (char)c;
         words[n] = 0;
     }
+    if (typing && (keep_pad || drop_pad)) {
+        typing = 0;
+        if (drop_pad)
+            say("No mark", 2);
+        else {
+            if (!n)
+                put(words, "(pad mark)");
+            keep(pixels, dir);
+        }
+    }
     in->ntyped = 0;
     __builtin_memset(in->typed, 0, sizeof in->typed);
     if (!typing) {                               /* ended: what is down now stays the mark's */
         __builtin_memcpy(keys, in->keys, sizeof keys);
         buttons = in->mouse & BUTTONS;
+        for (int i = 0; i < FLOP_PADS; i++)
+            pad[i] = in->pad[i].buttons;
     }
     return 1;
 }
@@ -277,7 +304,7 @@ void flop_mark_after(uint32_t *px)
             lines++;
         y = FLOP_H - 3 * LEFT - lines * 10;
         shade(px, LEFT / 2, y - 8, FLOP_W - LEFT, 24 + lines * 10);
-        put(dec(put(b, "Mark "), marks + 1), ": enter keeps it, esc drops it");
+        put(dec(put(b, "Mark "), marks + 1), ": enter or A keeps it, esc or B drops it");
         tx_text(px, LEFT, y, b, 1, GOLD);
         for (s = words, y += 14; lines--; s = cut, y += 10) {
             int x;
@@ -299,7 +326,7 @@ void flop_mark_after(uint32_t *px)
     }
     if (frames < 15 * FLOP_HZ) {
         shade(px, 0, 4, FLOP_W, 15);
-        tx_centre(px, FLOP_W / 2, 8, "Press " GAME_MARK_NAME " to mark this moment for the agents", 1, GOLD);
+        tx_centre(px, FLOP_W / 2, 8, "Press " GAME_MARK_NAME " or L3+R3 to mark this moment", 1, GOLD);
     }
-    tx_text(px, 4, FLOP_H - 11, GAME_MARK_NAME ": mark", 1, GOLD);
+    tx_text(px, 4, FLOP_H - 11, GAME_MARK_NAME ", L3+R3: mark", 1, GOLD);
 }
