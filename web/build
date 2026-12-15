@@ -3,7 +3,7 @@
 # from, with the core in WebAssembly and the data file inside it. Run from
 # the game's root.
 #
-#   floplib/web/build --game [--gpu] [--data FILE] [--icons DIR] [--credits TEXT] [MANIFEST [OUT]]
+#   floplib/web/build --game [--gpu] [--link ARGS] [--data FILE] [--icons DIR] [--credits TEXT] [MANIFEST [OUT]]
 #   floplib/web/build --core "OBJECTS" [--data FILE] [--icons DIR] [--credits TEXT] [MANIFEST [OUT]]
 #   floplib/web/build --flags
 #
@@ -30,6 +30,9 @@
 # and it does from the first frame that holds what a list cannot. For a game
 # that draws with floplib's renderer, a picture of one size, RD_CLEAN;
 # hold it with check.mjs --needs gpu.
+#
+# ARGS, for a harness of the game's own, go to the module's link after
+# the core: what else it exports (--export=NAME), its objects, --wrap.
 #
 # TEXT, if given, is the game's credits and notices, a plain text file
 # (pack/credits makes it): copied beside the page as OUT/web/credits.txt,
@@ -65,13 +68,14 @@ set -eu
 fl=$(cd "$(dirname "$0")/.." && pwd)
 FLAGS="--target=wasm32 -msimd128 -mbulk-memory -mnontrapping-fptoint -ffreestanding -nostdlib
        -fno-stack-protector -ffunction-sections -fdata-sections"
-core= data= icons= credits= game= gpu=
+core= data= icons= credits= game= gpu= link=
 while :; do
     case ${1-} in
     --flags) echo $FLAGS; exit 0 ;;
     --game) game=1; shift ;;
     --gpu) gpu=1; shift ;;
     --core) core=$2; shift 2 ;;
+    --link) link=$2; shift 2 ;;
     --data) data=$2; shift 2 ;;
     --icons) icons=$2; shift 2 ;;
     --credits) credits=$2; shift 2 ;;
@@ -139,7 +143,7 @@ wasm-ld --no-entry --gc-sections --strip-all -z stack-size=8388608 --stack-first
     --max-memory=1073741824 --export=__heap_base $EXPORTS \
     --export-if-defined=web_arm --export-if-defined=web_listed --export-if-defined=web_list \
     $AWAY --export-if-defined=flop_touch --export-if-defined=flop_time --export-if-defined=flop_size --export-if-defined=flop_band \
-    -o "$o/$id.wasm" "$o/main.o" $core
+    -o "$o/$id.wasm" "$o/main.o" $core $link
 
 # The credits: a comment in the head, and the file beside the page.
 head=
