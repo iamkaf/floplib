@@ -90,6 +90,8 @@ jobs:
         run: tests/save
       - run: example/build
       - run: example/check/check
+      - name: The game's gain
+        run: tests/gain
       - name: The song clock, and a timed game's sessions
         run: tests/clock
       - name: The store keeps no step whose input changed

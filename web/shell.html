@@ -92,6 +92,7 @@ const X = instance.exports, mem = X.memory;
 const info = k => X.web_info(k);
 const cstr = p => { const b = new Uint8Array(mem.buffer, p); let n = 0; while (b[n]) n++; return new TextDecoder().decode(b.subarray(0, n)); };
 const W = info(0), H = info(1), HZ = info(2), RATE = info(3), CH = info(4), SLOT = info(5);
+const GAIN = info(11) / 4096 / 32768;            /* a sample to -1..1, at the game's gain (GAME_GAIN) */
 const PW = info(6), PH = info(7), SIZED = info(8), MAXW = info(9), MAXH = info(10);
 const NAME = cstr(info(16)), ID = cstr(info(17)), SAVE = cstr(info(18));
 const SAMPLES = RATE / HZ;
@@ -311,7 +312,7 @@ function stampTick() {
 function sound() {
   if (!node || audio.state !== "running") return;
   const s = new Int16Array(mem.buffer, X.web_audio(), SAMPLES * CH), f = new Float32Array(s.length);
-  for (let i = 0; i < s.length; i++) f[i] = s[i] / 32768;
+  for (let i = 0; i < s.length; i++) f[i] = s[i] * GAIN;
   play(f, madeFrames - SAMPLES);
 }
 /* a tick's samples, CH to a frame from -1 to 1, to whichever path plays

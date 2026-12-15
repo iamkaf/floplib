@@ -29,6 +29,12 @@
                          flop_time (below), which every shell then calls;
                          unset or 0, no shell carries the clock
 
+   One more is a number in decibels, not a whole one: GAME_GAIN, from -24
+   to +12, what every shell turns the core's sound by on its way out, so
+   the game plays as loud as the others on floplib (base/gain.h;
+   tools/loud/mix measures the game and says what to set). The core's
+   samples, and every hash over them, are the same at any gain. Unset, 0.
+
    and, as strings, the names the shells use: GAME_NAME (the window's
    title, the messages, the folder a save falls back to on Windows),
    GAME_ID (the window's class, the folder under ~/.local/share), GAME_DATA

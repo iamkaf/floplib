@@ -53,6 +53,7 @@ tests/music
 tests/save
 example/build
 example/check/check
+tests/gain
 tests/clock
 check/memo/rehearsal
 tests/land
@@ -87,6 +88,7 @@ What each check holds:
 - `tests/music`: the music player (`sound/music.c`): layers on one clock, fades, rates, crossfades and cues, under the sanitizers and freestanding.
 - `tests/save`: the save in two slots (`base/save.h`): a write cut short survived, the newer slot taken, what the game cannot read refused; built freestanding for x86-64 and wasm32.
 - `example/build` and `example/check/check`: the example game for Linux and Windows, and its check: a script plays alike from gcc and clang, the keys work, a kept session plays again.
+- `tests/gain`: the game's gain (`base/gain.h`, `GAME_GAIN`): its multiplier held to 10^(dB/20) from -24 to +12 dB, every sample at five gains from gcc and clang, built freestanding for Linux, Windows and the web, and the example's harness at -6 dB, its hashes the core's and its WAV the core's sound at the gain.
 - `tests/clock`: the shells' song clock (`base/clock.h`, for `flop_time`) on made-up sound devices; a timed core's sessions played again; the timed shells and Linux's dev build built.
 - `check/memo/rehearsal`: the store never keeps a step one of whose inputs changed.
 - `tests/land`: rehearses the landing tool (`land/`) in a throwaway game with a bare origin: a landing and what runs after it, a landing never checked refused, the web check, lanes that break main backed out, and a full check that fails.

@@ -56,6 +56,7 @@
    its data's and its save's, and its picture's and sound's sizes. */
 #include "../floplib.h"
 #include "../base/keys.h"
+#include "../base/gain.h"
 #if FLOP_TIMED
 #include "../base/clock.h"
 #endif
@@ -1554,7 +1555,9 @@ static int tick(void)
     made += FLOP_SAMPLES;
     core_sound = 1;
 #endif
-    return flop_tick(&in, fr.px, au.s);
+    int done = flop_tick(&in, fr.px, au.s);
+    flop_gain(au.s);              /* the game's gain, GAME_GAIN (base/gain.h) */
+    return done;
 }
 
 /* Ready for a tick: 1, the devices gathered. Not in front: no grab and

@@ -38,6 +38,7 @@
                           result */
 
 #include "../floplib.h"
+#include "../base/gain.h"
 
 static struct flop_input input;
 static struct flop_touch touch;
@@ -89,7 +90,8 @@ WEB uint32_t *web_pointer_px(void) { return pointer; }
 
 /* k: 0 GAME_W, 1 GAME_H, 2 GAME_HZ, 3 GAME_RATE, 4 GAME_CHANNELS,
    5 FLOP_SLOT, 6 FLOP_POINTER_W, 7 FLOP_POINTER_H, 8 FLOP_SIZED,
-   9 FLOP_MAX_W, 10 FLOP_MAX_H; 16 GAME_NAME, 17 GAME_ID, 18 GAME_SAVE,
+   9 FLOP_MAX_W, 10 FLOP_MAX_H, 11 the game's gain (base/gain.h's
+   FLOP_GAIN_Q: 4096 is 0 dB, which the page plays the sound at); 16 GAME_NAME, 17 GAME_ID, 18 GAME_SAVE,
    19 GAME_DATA, 20 GAME_TOUCH (the on-screen controls, "" for none), each
    the address of its string, ended by a zero byte. */
 WEB uint32_t web_info(uint32_t k)
@@ -106,6 +108,7 @@ WEB uint32_t web_info(uint32_t k)
     case 8: return FLOP_SIZED;
     case 9: return FLOP_MAX_W;
     case 10: return FLOP_MAX_H;
+    case 11: return FLOP_GAIN_Q;
     case 16: return (uint32_t)(uintptr_t)GAME_NAME;
     case 17: return (uint32_t)(uintptr_t)GAME_ID;
     case 18: return (uint32_t)(uintptr_t)GAME_SAVE;

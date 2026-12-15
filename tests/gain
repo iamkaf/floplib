@@ -1,0 +1,45 @@
+#!/bin/sh
+# tests/gain: the game's gain (base/gain.h), by tests/gain.c at -24, -6.5,
+# 0, +3.2 and +12 dB, built by gcc and by clang; flop_gain built
+# freestanding, needing nothing; and the example's harness with a gain:
+# its hashes the core's own, its WAV the core's sound at the gain.
+# Run from the repository's root, after example/build; into build/gain/.
+set -eu
+out=build/gain
+mkdir -p "$out"
+for g in -24 -6.5 0 3.2 12; do
+    for cc in gcc clang; do
+        $cc -std=c11 -O2 -Wall -Wextra -Werror -include example/manifest.h -DGAME_GAIN="$g" -I . -o "$out/gain-$cc" tests/gain.c -lm
+        "$out/gain-$cc" > "$out/gain-$cc.txt" || { cat "$out/gain-$cc.txt"; exit 1; }
+    done
+    cmp -s "$out/gain-gcc.txt" "$out/gain-clang.txt" || { echo "FAIL tests/gain: gcc and clang differ at $g dB" >&2; exit 1; }
+    cat "$out/gain-gcc.txt"
+done
+printf '#include <stdint.h>\n#include "base/gain.h"\nvoid out(int16_t *s) { flop_gain(s); }\n' > "$out/free.c"
+flags="-std=c11 -ffreestanding -fno-builtin -nostdlib -O2 -Wall -Wextra -Werror -include example/manifest.h -DGAME_GAIN=-3 -I . -c"
+gcc $flags "$out/free.c" -o "$out/free-gcc.o"
+clang --target=x86_64-pc-windows-msvc $flags "$out/free.c" -o "$out/free-win.o"
+clang --target=wasm32 $flags "$out/free.c" -o "$out/free-wasm.o"
+for o in "$out/free-gcc.o" "$out/free-win.o" "$out/free-wasm.o"; do
+    und=$(llvm-nm -u "$o" | awk '{print $NF}')
+    [ -z "$und" ] || { echo "FAIL tests/gain: flop_gain needs $und ($o)" >&2; exit 1; }
+done
+core="example/core.c base/rt.c base/data.c heddle/unpack.c heddle/unsplit.c sound/sfx.c sound/place.c base/fix.c"
+# shellcheck disable=SC2086
+check/harness/build example/manifest.h "$out/harness-0" $core
+# shellcheck disable=SC2086
+check/harness/build example/manifest.h "$out/harness-6" $core -DGAME_GAIN=-6
+for g in 0 6; do
+    "$out/harness-$g" -d build/example/EXAMPLE.DAT -s example/check/script -n 240 -w "$out/sound-$g.wav" > "$out/hashes-$g.txt"
+done
+cmp -s "$out/hashes-0.txt" "$out/hashes-6.txt" || { echo "FAIL tests/gain: a gain changed the harness's hashes" >&2; exit 1; }
+python3 - "$out/sound-0.wav" "$out/sound-6.wav" <<'PY'
+import array, math, sys, wave
+a, b = (array.array("h", wave.open(f).readframes(1 << 30)) for f in sys.argv[1:])
+q = round(4096 * 10 ** (-6 / 20))
+want = [max(-32768, min(32767, math.floor(x * q / 4096 + 0.5))) for x in a]
+if len(a) != len(b) or list(b) != want or not any(a):
+    sys.exit("FAIL tests/gain: the harness's WAV is not the core's sound at -6 dB")
+print(f"the example at -6 dB: {len(a)} samples, its loudest {max(map(abs, a))} heard at {max(map(abs, b))}")
+PY
+echo "ok: tests/gain"

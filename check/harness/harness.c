@@ -19,7 +19,9 @@
                game's flop_time with it (GAME_TIME)
    -f list     ticks whose picture to write, as <dir>/frame-NNNNN.png
    -o dir      where they go (.)
-   -w file     the whole run's sound as a 16-bit WAV
+   -w file     the whole run's sound as a 16-bit WAV, as a player hears
+               it: at the game's gain, GAME_GAIN (base/gain.h); the sound's
+               hash is the core's own
    -q          no line a tick
    -b reps     a bench instead: the run reps times from flop_init, and a
                line a tick, "<tick> <instructions> <nanoseconds>", each the
@@ -68,6 +70,7 @@
 #include <unistd.h>
 #include "../../floplib.h"
 #include "kit.h"
+#include "../../base/gain.h"
 
 static uint32_t pixels[FLOP_W * FLOP_H];
 static int16_t audio[FLOP_SAMPLES * FLOP_CHANNELS];
@@ -569,11 +572,15 @@ int main(int argc, char **argv)
             if (flop_png(path, pixels, FLOP_W, FLOP_H))
                 die("cannot write", path);
         }
-        if (w)
-            for (size_t i = 0; i < sizeof audio / sizeof *audio; i++) {
-                fputc(audio[i] & 0xff, w);
-                fputc(audio[i] >> 8 & 0xff, w);
+        if (w) {                  /* as a player hears it: at the game's gain */
+            int16_t heard[sizeof audio / sizeof *audio];
+            memcpy(heard, audio, sizeof heard);
+            flop_gain(heard);
+            for (size_t i = 0; i < sizeof heard / sizeof *heard; i++) {
+                fputc(heard[i] & 0xff, w);
+                fputc(heard[i] >> 8 & 0xff, w);
             }
+        }
         if (quit) {
             printf("# quit %ld\n", t);
             break;

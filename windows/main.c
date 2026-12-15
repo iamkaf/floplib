@@ -31,6 +31,7 @@
    its data's and its save's, and its picture's and sound's sizes. */
 #include "../floplib.h"
 #include "../base/keys.h"
+#include "../base/gain.h"
 #if FLOP_TIMED
 #include "../base/clock.h"
 #endif
@@ -1310,7 +1311,9 @@ static int tick_core(int16_t *out)
     made += FLOP_SAMPLES;
     core_sound = 1;
 #endif
-    return flop_tick(&in, pixels, out);
+    int done = flop_tick(&in, pixels, out);
+    flop_gain(out);               /* the game's gain, GAME_GAIN (base/gain.h) */
+    return done;
 }
 
 /* After a tick: the save, the sound queued, and what the core asks for. */

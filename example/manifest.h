@@ -19,6 +19,9 @@
 #define GAME_TOUCH    "stick arrows; button Space 'Chime'; button Enter 'Knock'"   /* a phone's controls (web/) */
 /* GAME_TIME 1: the core keeps time to its sound (floplib.h's flop_time).
    The example does not; tests/clock builds it so. */
+/* GAME_GAIN -3.5: the dB the shells turn the sound by, so the game is as
+   loud as the others (base/gain.h; tools/loud/mix says what to set). The
+   example sets none; tests/gain builds it at -6. */
 
 /* sound/sfx.h's sizes are its own unless set here: SFX_VOICES (32 sounds
    at once), SFX_LAYERS (8 to a recipe) and SFX_ROOM (1, a room's echo,
