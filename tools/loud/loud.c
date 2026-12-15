@@ -3,7 +3,7 @@
        cc -O2 -o loud tools/loud/loud.c -lm
 
    loud FILE.wav                      the numbers, one line (loud.h says each)
-   loud FILE.wav CLASS [--loop] [--standard FILE]
+   loud FILE.wav CLASS [--loop] [--from SECS] [--standard FILE]
                                       the same, then PASS, or a FAIL line for
                                       each measure out of the class, by how
                                       much and which way to move it; exits 1
@@ -12,6 +12,9 @@
                                       by A takes its integrated loudness.
                                       FILE: standard.txt beside this source
                                       by default (the path it was built from)
+   --from SECS                        the recording from SECS on: what came
+                                      before (a game's title, before its
+                                      play) is not measured
 
    The WAV is 16-bit PCM, mono or stereo, at any rate. */
 
@@ -88,8 +91,8 @@ int main(int argc, char **argv)
 {
     const char *path = 0, *cls = 0, *std = beside();
     int loop = 0, channels = 1, set[8], bad = 0;
-    long frames = 0;
-    double rate = 0, v[8];
+    long frames = 0, skip;
+    double rate = 0, v[8], from = 0;
     char by;
     int16_t *s;
     struct loud m;
@@ -99,6 +102,8 @@ int main(int argc, char **argv)
             loop = 1;
         else if (!strcmp(argv[a], "--standard") && a + 1 < argc)
             std = argv[++a];
+        else if (!strcmp(argv[a], "--from") && a + 1 < argc)
+            from = atof(argv[++a]);
         else if (!path)
             path = argv[a];
         else if (!cls)
@@ -106,10 +111,12 @@ int main(int argc, char **argv)
         else
             path = 0, a = argc;
     if (!path)
-        return fprintf(stderr, "usage: loud FILE.wav [CLASS [--loop] [--standard FILE]]\n"), 2;
+        return fprintf(stderr, "usage: loud FILE.wav [CLASS [--loop] [--from SECS] [--standard FILE]]\n"), 2;
     if (!(s = read_wav(path, &frames, &channels, &rate)))
         return fprintf(stderr, "loud: cannot read %s\n", path), 2;
-    loud_measure(s, frames, channels, rate, &m);
+    skip = from > 0 ? (long)(from * rate) : 0;
+    skip = skip < frames ? skip : frames;
+    loud_measure(s + skip * channels, frames - skip, channels, rate, &m);
     loud_print(&m);
     if (!cls)
         return 0;

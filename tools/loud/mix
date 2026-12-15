@@ -1,0 +1,34 @@
+#!/bin/sh
+# tools/loud/mix [--from SECS] SCRIPT TICKS: a game's mix, as a player hears
+# it, held to the sound standard's mix class (standard.txt beside this):
+# -24 LUFS within 1.5 LU, its peak under -3 dBFS. Run from the game's root,
+# after its build has made build/GAME_DATA. Into build/loud/: the core's
+# objects (manifest.h's GAME_CORE, with --objects), a harness of them
+# (check/harness), and the meter (loud.c); the harness plays SCRIPT (its
+# input, as harness.c reads it) for TICKS headless and silent, writes the
+# sound at the game's gain (GAME_GAIN, base/gain.h) to build/loud/mix.wav,
+# and the meter measures it from SECS on (0), so a title can be passed
+# before play begins. Prints the meter's line, then PASS, or each FAIL
+# and the GAME_GAIN that would put the mix on its target; exits 1 on a
+# FAIL.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+from=0
+[ "${1-}" = --from ] && { from=$2; shift 2; }
+[ $# = 2 ] || { sed -n '2,13s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+script=$1 ticks=$2
+value() { sed -n "s/^#define $1 *\"\{0,1\}\([^\" ]*\)\"\{0,1\}.*/\1/p" manifest.h; }
+core=$(value GAME_CORE) data=build/$(value GAME_DATA) gain=$(value GAME_GAIN)
+[ -n "$core" ] || { echo "tools/loud/mix: manifest.h names no GAME_CORE" >&2; exit 2; }
+[ -f "$data" ] || { echo "tools/loud/mix: no $data: build the game first" >&2; exit 2; }
+out=build/loud
+mkdir -p "$out"
+nice -n 19 "$core" --objects "$out/core" >/dev/null
+nice -n 19 "$here/../../check/harness/build" manifest.h "$out/harness" "$out"/core/*.o -Wl,--gc-sections -lm
+[ "$out/meter" -nt "$here/loud.c" ] && [ "$out/meter" -nt "$here/loud.h" ] || cc -O2 -o "$out/meter" "$here/loud.c" -lm
+nice -n 19 "$out/harness" -d "$data" -s "$script" -n "$ticks" -q -w "$out/mix.wav" >/dev/null
+"$out/meter" "$out/mix.wav" mix --from "$from" --standard "$here/standard.txt" >"$out/mix.txt" && ok=1 || ok=0
+cat "$out/mix.txt"
+[ $ok = 1 ] && exit 0
+awk -v g="${gain:-0}" '$1 == "lufs" { printf "the mix: GAME_GAIN %.1f in manifest.h puts it on -24 (now %s)\n", g + (-24 - $2), g }' "$out/mix.txt"
+exit 1

@@ -62,6 +62,17 @@
 #     no louder than its loudness, still 14 LU or more under what hurt
 #     above, and handling the foley class, quieter than a shot and no limit
 #     on its top end, for it is all top end. A recording stays as recorded.
+#   - The mix: a game as it is played, everything at once, measured over a
+#     scripted stretch of play (tools/loud/mix), at -24 LUFS within 1.5
+#     LU, so that one game on floplib is as loud as the next and a player
+#     going from one to another never reaches for the volume knob. -24 is
+#     ASWG's session loudness and this standard's own anchor, the voice;
+#     the games measured when it was set played at -19.7 to -29.7, most
+#     within a decibel or two of it. A mix is set there by the game's
+#     gain (GAME_GAIN, base/gain.h), never by moving its sounds, which
+#     stay held to their classes; its peak stays under -3 dBFS, as above.
+#     A launcher that plays music between games keeps it 2 LU under, at
+#     -26: a place to wait, not a game.
 #   - Recorded music: a score of real instruments (a piano, strings, brass,
 #     drums), mastered, is brighter than music's ceilings, which were
 #     fitted to synthesized tunes: four such pieces a listener approved
@@ -86,6 +97,7 @@ class ui      M   -30   4    -    -12   -38   40   15     -
 class gun     A   -20   6    -     -6   -20   50   20    85
 class foley   A   -26   4    -     -6   -26    -    -     -
 class score   I   -30   3   -24    -9   -32   10    3     -
+class mix     I   -24   1.5  -     -3    -     -    -     -
 #
 #   voice  anyone speaking
 #   music  a piece, and anything composed that plays as one
@@ -103,6 +115,7 @@ class score   I   -30   3   -24    -9   -32   10    3     -
 #   foley  a recorded handling: a reload, dry fire, brass falling, a
 #          pickup, a ricochet
 #   score  recorded music: a piece of real instruments, as mastered
+#   mix    a game as played: everything at once, at its gain
 #
 # While someone speaks, each class gives way by so many dB, and no more,
 # down over 6 ticks (at 60 a second) as the voice starts, back over 40
