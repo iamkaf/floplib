@@ -33,6 +33,7 @@ python3 tests/makers.py
 mkdir -p build
 cc -O2 -I tests -I . -o build/image tests/image.c render/draw.c render/frame.c render/view.c render/tex.c base/fix.c -lm
 build/image
+tests/list
 tests/model
 tests/skin
 tests/cast
@@ -70,6 +71,7 @@ What each check holds:
 - `tests/pack.py`: holds the C packer to the Python, byte for byte: the data file, the core's section, and the shells' executables (`pack/exe.c` to `linux/pack.py` and `windows/pack.py`), the Windows one with an icon too, its resources read back as Explorer reads them. Reads every data file and stream back with the game's own loader (`base/data.c` and Heddle's decoder, `tests/pack/load.c`). Builds the example with no Python on PATH.
 - `tests/makers.py`: holds the makers in C (`pack/tunes.c`, `pack/words.c`, `pack/sounds.c`, `pack/icon.c`), built by gcc and by clang, to their Python (`tunes.py`, `words.py`, `sounds.py`, `icon.py`), byte for byte, on test inputs, random inputs and what both refuse; the icons to Pillow's reduction too, and `base/icon.h` to finding them. `--game DIR` holds them to a game's own music, cast, lines, recordings and icon.
 - `build/image`: the renderer's image on a face, against sums done in the test.
+- `tests/list`: a frame kept as a list for a GPU (`render/list.h`), drawn back in software: the picture, to the pixel; and a build without `RD_LIST` keeps nothing of it.
 - `tests/model`: draws the test kit's models with `render/model.c`, alike from gcc and clang.
 - `tests/skin`: a model bent on its skin by its clip (`MD_POSED`), every vertex and normal held to glTF's skinning in doubles.
 - `tests/cast`: a square's shadow on a floor, held to the square's outline.

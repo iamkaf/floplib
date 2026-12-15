@@ -1,0 +1,32 @@
+#!/bin/sh
+# tests/list: the frame kept as a list for a GPU (render/list.h), by
+# tests/list.c, built by gcc and by clang: a listed frame drawn back from
+# its list is the picture, and a build with the list in it, not asked for
+# one, draws what a build without it does. The renderer's files are also
+# built freestanding with it, as a web build's core is, and a build
+# without it is held to keep nothing of it. Run from the repository's
+# root; into build/list/.
+set -eu
+out=build/list
+mkdir -p "$out"
+files="render/draw.c render/frame.c render/view.c render/tex.c base/fix.c"
+for cc in gcc clang; do
+    for f in render/draw.c render/frame.c render/model.c render/sky.c; do
+        for list in 0 1; do
+            $cc -std=c11 -Os -ffreestanding -fno-builtin -Wall -Wextra -Werror -DRD_LIST=$list -DRD_CLEAN=1 \
+                -include example/manifest.h -I tests -I . -c "$f" -o "$out/$(basename "$f" .c)-$list.o"
+        done
+    done
+    if nm "$out/draw-0.o" "$out/frame-0.o" | grep -i ' [a-z] .*list'; then
+        echo "tests/list: $cc: a build without RD_LIST holds the list" >&2
+        exit 1
+    fi
+    for list in 0 1; do
+        # shellcheck disable=SC2086
+        $cc -O2 -Wall -Wextra -Werror -DRD_CLEAN=1 -DRD_LIST=$list -I tests -I . -o "$out/list-$list" tests/list.c $files -lm
+    done
+    without=$("$out/list-0")
+    with=$("$out/list-1") || { echo "$with"; exit 1; }
+    [ "$with" = "$without" ] || { echo "tests/list: $cc: $with with the list in the build, $without without" >&2; exit 1; }
+done
+echo "list: every frame drawn back from its list is the picture, gcc and clang"

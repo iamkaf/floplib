@@ -52,6 +52,8 @@ jobs:
             "$cc" -O2 -I tests -I . -o build/image tests/image.c render/draw.c render/frame.c render/view.c render/tex.c base/fix.c -lm
             build/image
           done
+      - name: A frame kept as a list for a GPU
+        run: tests/list
       - name: The renderer's models
         run: tests/model
       - name: A mesh on a skin

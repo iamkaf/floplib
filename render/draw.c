@@ -17,6 +17,7 @@
 #include "place.h"
 #include "tex.h"
 #include "shadow.h"
+#include "list.h"
 
 /* An image on a face (dr_img), a polygon's own texture axes (dr_tex) and
    the eye's travel (tex_motion), unless the game says it draws none of
@@ -35,6 +36,9 @@ static int32_t pave_step(int ramp);
 static int32_t pave_tab[FR_RAMPS];     /* pave_step of each ramp, this frame */
 int32_t dr_sun, dr_s;
 const struct dr_img *dr_img;
+#if RD_LIST
+uint32_t dr_img_changes;
+#endif
 int dr_img_lod = 15;
 int dr_img_aniso = 1;
 uint32_t dr_img_box[4] = { 0, 0, 0xffffffffu, 0xffffffffu };
@@ -1921,6 +1925,32 @@ static void poly_job(const void *arg, uint32_t *px, int y0, int y1)
 }
 #endif
 
+#if RD_LIST
+/* The polygon set up, v and s its corners, kept in the frame's list
+   (list.h). An image's coordinates keep their place in the repeat the
+   first corner lies in: whole repeats change no texel. */
+static void list_poly(const struct dv *v, const struct sv *s, int n, int ramp, int cull, const struct dr_state *st, const struct tp *tx)
+{
+    const struct dr_img *img = MORE ? st->img : 0;
+    struct fr_lv *o;
+
+    fr_list.lacks |= (tx && !img ? FR_LACKS_MATERIAL : 0) | (!img && (st->lay || st->decal || st->soft) ? FR_LACKS_LAID : 0)
+        | (img && st->aniso > 1 && img->mips && !img->cutoff ? FR_LACKS_SLANT : 0) | (dr_mark || dr_nbuf ? FR_LACKS_READ : 0)
+        | (st->on ? FR_LACKS_SHADOW : 0);
+#if RD_TINT
+    fr_list.lacks |= cull & DR_TINT ? FR_LACKS_TINT : 0;
+#endif
+    (void)cull;
+    if (!(o = fr_list_poly(n)))
+        return;
+    uint32_t im = img ? fr_list_img(img) | (uint32_t)(st->lod < 0 ? 0 : st->lod > 15 ? 15 : st->lod) << 16 : 0;
+    int32_t u = img ? v->u & ~0xffff : 0, t = img ? v->v & ~0xffff : 0;
+    for (int i = 0; i < n; i++)
+        o[i] = (struct fr_lv){ v[i].c.r, v[i].c.u, v[i].c.a < VW_NEAR ? VW_NEAR : v[i].c.a,
+                               FR_WORD(ramp, s[i].l >> 16, 0, s[i].f >> 16), img ? v[i].u - u : 0, img ? v[i].v - t : 0, im };
+}
+#endif
+
 /* A polygon clipped to the view, projected, culled and set up to fill:
    its corners in s and its texture's tile in tp (*tx, or 0 for none);
    with what it is drawn with read from st, never the globals, so an
@@ -2030,6 +2060,10 @@ static int setup(const struct dv *in, int n, int ramp, int cull, int any, const 
         }
     } else
         *tx = glow || (cull & DR_FLAT) || st->decal || st->lay ? 0 : texture(tp, v, n, ramp, s);
+#if RD_LIST
+    if (fr_listing)                    /* kept for a back end of its own (list.h), not filled */
+        list_poly(v, s, n, ramp, cull, st, *tx);
+#endif
     return n;
 }
 
@@ -2119,6 +2153,12 @@ void dr_poly_any(const struct dv *in, int n, int ramp, int cull, int any)
     n = setup(in, n, ramp, cull, any, &st, s, &tp, &tx);
     if (!n)
         return;
+#if RD_LIST
+    if (fr_listing) {                  /* kept by setup (list.h) */
+        dr_sun = DR_SOME;
+        return;
+    }
+#endif
 #if RD_BANDS
     {
         /* kept, with all it is drawn with, and drawn a band at a time */

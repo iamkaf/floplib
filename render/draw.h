@@ -104,8 +104,22 @@ struct dr_img {
     uint8_t wlog, hlog, cutoff;
     uint8_t mips;                      /* how many smaller images it has in mip (below); 0 none */
     const uint32_t *mip;               /* each half the last across and down, level 1 first, 0xAARRGGBB */
+#if RD_LIST
+    uint32_t changed;                  /* dr_img_changed's */
+#endif
 };
 extern const struct dr_img *dr_img;
+
+/* Say so whenever what an image holds is not what it was: its texels, its
+   colours or its mips made again in place. A GPU keeps its own copy of
+   each image and takes it again only then (list.h). In a floppy's build it
+   is nothing. An image that holds the same all through needs none. */
+#if RD_LIST
+extern uint32_t dr_img_changes;
+static inline void dr_img_changed(struct dr_img *img) { img->changed = ++dr_img_changes; }
+#else
+static inline void dr_img_changed(struct dr_img *img) { (void)img; }
+#endif
 
 /* Smaller images, so that a face far off is not noise. An image with mips
    is drawn, where a texel of it is smaller than a pixel, from the level

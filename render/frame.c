@@ -2,6 +2,7 @@
 
 #include "game.h"
 #include "frame.h"
+#include "list.h"
 #include "../base/fix.h"
 
 uint32_t fr_g[FR_MAX_W * FR_MAX_H];
@@ -626,10 +627,101 @@ void fr_look(const struct look *g)
     fr_img_dark((int)img_dark);
 }
 
+#if RD_LIST
+/* ---- the frame as a list (list.h) ---- */
+
+#include "draw.h"
+
+static struct fr_lv list_v[FR_LIST_VERTS];
+static uint32_t list_tri[3 * FR_LIST_VERTS];
+static struct fr_limg list_img[FR_LIST_IMGS];
+static uint16_t list_at[2 * FR_LIST_IMGS];   /* where each image is in list_img, 1 on, by its hash */
+static uint32_t list_sky[FR_MAX_W * FR_MAX_H];
+static int list_armed;
+int fr_listing;
+struct fr_list fr_list;
+
+void fr_list_arm(int on)
+{
+    list_armed = on != 0;
+}
+
+struct fr_lv *fr_list_poly(int n)
+{
+    if (fr_list.nv + (uint32_t)n > FR_LIST_VERTS) {
+        fr_list.lacks |= FR_LACKS_ROOM;
+        return 0;
+    }
+    for (int i = 1; i + 1 < n; i++) {  /* a fan, as dr_poly fills it */
+        list_tri[fr_list.ntri++] = fr_list.nv;
+        list_tri[fr_list.ntri++] = fr_list.nv + (uint32_t)i;
+        list_tri[fr_list.ntri++] = fr_list.nv + (uint32_t)i + 1;
+    }
+    fr_list.nv += (uint32_t)n;
+    return list_v + fr_list.nv - n;
+}
+
+/* An image by what it holds, not where its record is: a game makes one on
+   its stack and it is gone before the frame is drawn. */
+uint32_t fr_list_img(const struct dr_img *m)
+{
+    uint32_t k = fx_hash((uint32_t)(uintptr_t)m->px, (uint32_t)(uintptr_t)m->pal) % (2 * FR_LIST_IMGS);
+
+    for (;; k = (k + 1) % (2 * FR_LIST_IMGS)) {
+        const struct fr_limg *o = list_img + list_at[k] - 1;
+        if (!list_at[k]) {
+            if (fr_list.nimg == FR_LIST_IMGS) {
+                fr_list.lacks |= FR_LACKS_ROOM;
+                return 1;
+            }
+            list_img[fr_list.nimg] = (struct fr_limg){ m->px, m->pal, m->mip, m->wlog, m->hlog, m->cutoff, m->mips, m->changed };
+            return list_at[k] = (uint16_t)++fr_list.nimg;
+        }
+        if (o->px == m->px && o->pal == m->pal && o->mip == m->mip && o->wlog == m->wlog && o->hlog == m->hlog
+            && o->cutoff == m->cutoff && o->mips == m->mips && o->changed == m->changed)
+            return list_at[k];
+    }
+}
+
+static void list_begin(void)
+{
+    fr_listing = list_armed;
+    if (!fr_listing)
+        return;
+    fr_list = (struct fr_list){ .v = list_v, .tri = list_tri, .img = list_img, .sky = list_sky,
+                                .w = FR_W, .h = FR_H, .f = VW_F };
+#if RD_CLEAN
+    fr_list.lut = &lut[0][0];
+#endif
+    __builtin_memset(list_at, 0, sizeof list_at);
+}
+
+/* the sky alone, which is the fog's colour too, and the game's own pixels clear */
+static void list_end(uint32_t *pixels)
+{
+    int32_t drawn = 0;
+
+    for (int k = 0; k < FR_W * FR_H; k++)
+        drawn |= fr_z[k];
+    fr_list.lacks |= drawn ? FR_LACKS_DRAWN : 0;
+    fr_list.img_dark = (int32_t)img_dark;
+    if (!RD_CLEAN || flat || fr_roll || nobox || ntrect)
+        fr_list.lacks |= FR_LACKS_FINISH;
+    fr_listing = 0;
+    fr_finish(list_sky);
+    for (int k = 0; k < FR_W * FR_H; k++)
+        pixels[k] = FR_CLEAR;
+    fr_list.listed = 1;
+}
+#endif
+
 #if !RD_BANDS
 void fr_clear(void)
 {
     __builtin_memset(fr_z, 0, sizeof fr_z);
+#if RD_LIST
+    list_begin();
+#endif
 }
 
 void fr_near(int32_t z)
@@ -719,6 +811,14 @@ void fr_finish(uint32_t *pixels)
 {
     const uint32_t *g = fr_g;
     int x, y, k;
+
+#if RD_LIST
+    fr_list.listed = 0;
+    if (fr_listing) {
+        list_end(pixels);
+        return;
+    }
+#endif
 
     if (fr_roll) {
         finish_rolled(pixels, -fr_roll);
