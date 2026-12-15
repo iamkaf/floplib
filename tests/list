@@ -11,13 +11,13 @@ out=build/list
 mkdir -p "$out"
 files="render/draw.c render/frame.c render/view.c render/tex.c base/fix.c"
 for cc in gcc clang; do
-    for f in render/draw.c render/frame.c render/model.c render/sky.c render/pass.c; do
+    for f in render/draw.c render/frame.c render/model.c render/sky.c render/pass.c render/cast.c render/shadow.c; do
         for list in 0 1; do
             $cc -std=c11 -Os -ffreestanding -fno-builtin -Wall -Wextra -Werror -DRD_LIST=$list -DRD_CLEAN=1 \
-                -include example/manifest.h -I tests -I . -c "$f" -o "$out/$(basename "$f" .c)-$list.o"
+                -include example/manifest.h -I tests/web/shade -I tests -I . -c "$f" -o "$out/$(basename "$f" .c)-$list.o"
         done
     done
-    if nm "$out/draw-0.o" "$out/frame-0.o" "$out/pass-0.o" | grep -i ' [a-z] .*list'; then
+    if nm "$out/draw-0.o" "$out/frame-0.o" "$out/pass-0.o" "$out/cast-0.o" "$out/shadow-0.o" | grep -i ' [a-z] .*list'; then
         echo "tests/list: $cc: a build without RD_LIST holds the list" >&2
         exit 1
     fi

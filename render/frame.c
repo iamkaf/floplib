@@ -640,7 +640,8 @@ static uint32_t list_sky[FR_MAX_W * FR_MAX_H];
 static struct fr_op list_op[FR_LIST_OPS];
 static struct fr_cut list_cut[FR_LIST_CUTS];
 static uint32_t seg_from;              /* the corners when the segment began */
-static int list_lay;                   /* the triangles now lie on what is drawn */
+static int list_kind;                  /* FR_CUT_DRAW, _LAY or _SHADE: the triangles' now */
+static uint8_t list_cells[FR_LIST_CELLS];
 static int list_armed;
 int fr_listing;
 struct fr_list fr_list;
@@ -658,10 +659,32 @@ static void list_cut_at(int kind)
         list_cut[fr_list.ncut++] = (struct fr_cut){ fr_list.ntri, kind };
 }
 
-struct fr_lv *fr_list_poly(int n, int lay)
+uint32_t fr_list_seg(void)
 {
-    if (lay != list_lay)
-        list_lay = lay, list_cut_at(lay ? FR_CUT_LAY : FR_CUT_DRAW);
+    if (fr_list.nv != seg_from)
+        fr_list.seg++, seg_from = fr_list.nv;
+    if (fr_list.seg > 255)
+        fr_list.lacks |= FR_LACKS_ROOM;
+    return fr_list.seg;
+}
+
+uint8_t *fr_list_cells(uint32_t n)
+{
+    if (n > FR_LIST_CELLS - fr_list.ncells) {
+        fr_list.lacks |= FR_LACKS_ROOM;
+        return 0;
+    }
+    fr_list.ncells += n;
+    return list_cells + fr_list.ncells - n;
+}
+
+struct fr_lv *fr_list_poly(int n, int kind)
+{
+    if (kind != list_kind) {
+        list_kind = kind, list_cut_at(kind);
+        if (kind == FR_CUT_SHADE)
+            fr_list_seg();
+    }
     if (fr_list.nv + (uint32_t)n > FR_LIST_VERTS) {
         fr_list.lacks |= FR_LACKS_ROOM;
         return 0;
@@ -699,8 +722,8 @@ uint32_t fr_list_img(const struct dr_img *m)
 
 struct fr_op *fr_list_op(int kind, int x0, int y0, int x1, int y1)
 {
-    if (fr_listing && fr_list.nv != seg_from)   /* what was drawn since the last pass, before this one */
-        fr_list.seg++, seg_from = fr_list.nv;
+    if (fr_listing)                    /* what was drawn since the last pass, before this one */
+        fr_list_seg();
     if (fr_list.nop == FR_LIST_OPS || fr_list.seg > 255) {
         fr_list.lacks |= FR_LACKS_ROOM;
         return 0;
@@ -711,8 +734,8 @@ struct fr_op *fr_list_op(int kind, int x0, int y0, int x1, int y1)
 
 void fr_list_cut(int kind)
 {
-    if (list_lay)
-        list_lay = 0, list_cut_at(FR_CUT_DRAW);
+    if (list_kind != FR_CUT_DRAW)
+        list_kind = FR_CUT_DRAW, list_cut_at(FR_CUT_DRAW);
     list_cut_at(kind);
 }
 
@@ -727,13 +750,13 @@ static void list_begin(void)
     fr_listing = list_armed;
     if (!fr_listing)
         return;
-    fr_list = (struct fr_list){ .v = list_v, .tri = list_tri, .img = list_img, .sky = list_sky, .op = list_op, .cut = list_cut,
+    fr_list = (struct fr_list){ .v = list_v, .tri = list_tri, .img = list_img, .sky = list_sky, .op = list_op, .cut = list_cut, .cells = list_cells,
                                 .w = FR_W, .h = FR_H, .f = VW_F, .kept = fr_list.kept };
 #if RD_CLEAN
     fr_list.lut = &lut[0][0], fr_list.sky_tone = lut[RP_SKY];
 #endif
     __builtin_memset(list_at, 0, sizeof list_at);
-    seg_from = 0, list_lay = 0;
+    seg_from = 0, list_kind = FR_CUT_DRAW;
 }
 
 /* the sky alone, where its picture is wanted, and the game's own pixels clear */

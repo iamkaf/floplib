@@ -1,7 +1,8 @@
 /* list.c: the frame kept as a list (render/list.h) is the picture. Frames
    of random polygons, walls and floors near and far, through every edge of
    the view and behind the eye, plain, glowing, fogged, with images that
-   repeat, cut out and have mips, and patches lying on them, are drawn; then listed; then the list is
+   repeat, cut out and have mips, the sun's share in some, and patches and
+   shadows lying on them, are drawn; then listed; then the list is
    drawn back through dr_poly, its corners as they are in it. The picture
    drawn back is the one drawn, to the pixel. A listed frame leaves the
    game's pixels clear, gives the sky as the finish has it, and says what
@@ -18,9 +19,14 @@
 
 struct rd_place pl;
 const struct rd_place *place = &pl;
-int sh_on;
+int sh_on = 1;
 void sh_dir(int32_t d[3]) { d[0] = 0, d[1] = 16384, d[2] = 0; }
-void sh_dark(uint32_t *g) { (void)g; }
+void sh_dark(uint32_t *g)                /* shadow.c's rule, the levels of a ramp aside */
+{
+    const uint32_t of = *g >> 24, l = *g >> 8 & 255;
+    if (of && of < 254)
+        *g = (*g & 0xff00ffu) | (l > of ? l - of : 0) << 8;
+}
 
 #define FRAMES 60
 #define POLYS  400
@@ -79,15 +85,17 @@ static void poly(void)
         dr_img = img + kind % 3;
         dr_img_lod = kind == 3 ? 1 : 15;
     }
+    dr_s = kind & 1 ? (int32_t)rnd(160) : -1;
     dr_poly(d, n, ramp, (int)rnd(2) | DR_FLAT | (kind == 7 ? DR_FOG : 0) | (kind == 6 ? DR_OWN : 0));
     dr_img = 0;
     dr_img_lod = 15;
-    if (kind == 5) {                   /* a patch on it, from corner to middle */
+    dr_s = -1;
+    if (kind == 5 || kind == 2) {      /* a patch on it, or a shadow, from corner to middle */
         for (int i = 1; i < n; i++)
             d[i].c.r = (d[i].c.r + d[0].c.r) / 2, d[i].c.u = (d[i].c.u + d[0].c.u) / 2, d[i].c.a = (d[i].c.a + d[0].c.a) / 2;
-        dr_lay = 1;
+        dr_lay = kind == 5, dr_decal = kind == 5 ? 0 : 5;
         dr_poly(d, n, ramp % 6 + 1, DR_FLAT);
-        dr_lay = 0;
+        dr_lay = dr_decal = 0;
     }
 }
 
@@ -124,13 +132,13 @@ static void draw_back(void)
 
     fr_clear();
     dr_begin();
-    for (uint32_t i = 0, c = 0; i < l->ntri; i += 3) {
+    for (uint32_t i = 0, c = 0, shade = 0; i < l->ntri; i += 3) {
         struct dv d[3];
         struct dr_img m;
         const struct fr_lv *o = l->v + l->tri[i];
         int ramp = (int)(o->w & 15);
         for (; c < l->ncut && l->cut[c].at <= i; c++)
-            dr_lay = l->cut[c].kind == FR_CUT_LAY;
+            dr_lay = l->cut[c].kind == FR_CUT_LAY, shade = l->cut[c].kind == FR_CUT_SHADE;
         for (int k = 0; k < 3; k++) {
             o = l->v + l->tri[i + (uint32_t)k];
             d[k] = (struct dv){ .c = { o->r, o->u, o->a }, .l = (int32_t)(o->w >> 8 & 255),
@@ -142,7 +150,10 @@ static void draw_back(void)
             dr_img = &m;
             dr_img_lod = (int)(o->im >> 16 & 15);
         }
+        dr_decal = shade ? ramp : 0;   /* its ramp's bits say how near */
+        dr_s = (int32_t)(o->w >> 24);
         dr_poly_any(d, 3, ramp, DR_OWN | DR_FLAT, 0);
+        dr_decal = 0, dr_s = -1;
         dr_img = 0;
         dr_img_lod = 15;
     }
@@ -203,12 +214,12 @@ int main(void)
     seed = 1;
     fr_clear();
     dr_begin();
-    dr_decal = 4;
+    dr_soft = 12;
     while (!fr_list.lacks)
         poly();
-    dr_decal = 0;
+    dr_soft = 0;
     if (fr_list.lacks != FR_LACKS_LAID)
-        printf("FAIL a decal: lacks %x\n", fr_list.lacks), fails++;
+        printf("FAIL a soft edge: lacks %x\n", fr_list.lacks), fails++;
     fr_list.lacks = 0;
     while (!fr_list.lacks)
         poly();

@@ -18,6 +18,10 @@
    pass.h has such passes that are kept too, as `op`s done to what is drawn
    when they come (its segment says what that is) or to the finished
    picture, and as `cut`s where the triangles change where they land.
+   The shadows of the light (shadow.h, cast.h) are kept too: the share of
+   each polygon's level the light gives, with its corners; each body's
+   shadow, an `op` with its mask; what a part lays itself, `cut`s; and
+   what stands in place, `sun`, with the levels it is asked of.
    sky_draw gives the sky as what it is made of, a word or two for each
    row and each column, and draws no pixel of it, unless something hangs
    in it (stars, a body, a ring). Then, or where a game draws a sky of its
@@ -50,13 +54,17 @@
 #ifndef FR_LIST_OPS
 #define FR_LIST_OPS 256
 #endif
+#ifndef FR_LIST_CELLS
+#define FR_LIST_CELLS (1 << 20)
+#endif
 #ifndef FR_LIST_CUTS
-#define FR_LIST_CUTS 128
+#define FR_LIST_CUTS 512
 #endif
 #define FR_CLEAR 0xff000000u           /* a pixel the game has not laid anything on: its top byte, how much of the picture shows through */
 
 /* A corner: where, in the eye's frame (Q12 metres); w, its polygon's ramp
-   and its own level and fog as fr_g has them (FR_WORD(ramp, l, 0, f));
+   and its own level and fog as fr_g has them (FR_WORD(ramp, l, 0, f)),
+   and in its top byte the light's share of the level (shadow.h);
    where on its polygon's image (Q16 of it, whole repeats taken off); and
    im, which image, 1 + its place in img, or 0 for the ramp's tones, with
    the least detail it is drawn at (draw.h's dr_img_lod, 0 .. 15) from bit
@@ -71,26 +79,49 @@ struct fr_limg { const uint8_t *px; const uint32_t *pal, *mip; uint8_t wlog, hlo
    on the pixels from (x0, y0) to before (x1, y1) whose triangle's segment
    is before its own; or, from `finished` on, on the finished picture, in
    order. */
-enum { FR_OP_LAY, FR_OP_SHADOW, FR_OP_DIM, FR_OP_TOWARD, FR_OP_GLOW };
+enum { FR_OP_LAY, FR_OP_SHADOW, FR_OP_DIM, FR_OP_TOWARD, FR_OP_GLOW, FR_OP_CAST };
 struct fr_op { int32_t kind, seg, x0, y0, x1, y1; const uint32_t *img; int32_t v[17]; };
 /* From triangle corner `at` of tri on: the triangles are a hole's shape,
    not drawn but marked where they show; those after are drawn in the hole
    alone, which is cleared first; or all are drawn again, the mark gone.
    Or they lie on what is drawn before them (draw.h's dr_lay): their word
    where that is at their depth, as near as draw.c's lay_tri asks, its
-   texel and depth left; or they are drawn as ever again. */
-enum { FR_CUT_HOLE, FR_CUT_IN, FR_CUT_OUT, FR_CUT_LAY, FR_CUT_DRAW };
+   texel and depth left; or they are drawn as ever again. Or they are a
+   shadow on what is drawn before their segment (draw.h's dr_decal): the
+   light's share off it where it is within 1 / 2^ramp of their depth. */
+enum { FR_CUT_HOLE, FR_CUT_IN, FR_CUT_OUT, FR_CUT_LAY, FR_CUT_DRAW, FR_CUT_SHADE };
 struct fr_cut { uint32_t at; int32_t kind; };
+
+/* An FR_OP_CAST (cast.c's cs_end): img is where its mask's filled cells
+   start in `cells`, a byte each, and v, from 0: each pixel's ray across the
+   mask, up it and towards the light, r0, its steps right, rx, and down, ry;
+   the eye, likewise; the filled cells, mu0 | mu1 << 8 | mw0 << 16 |
+   mw1 << 24; and reach << 4 | csh. cast.c's shaded says what is in it. */
+enum { FR_CAST_R0 = 0, FR_CAST_RX = 3, FR_CAST_RY = 6, FR_CAST_EYE = 9, FR_CAST_BOX = 12, FR_CAST_FAR };
+
+/* What stands in place between the light and what is drawn (shadow.c's
+   sh_light): its three levels' grids S, B and T, each ni across and 384
+   down, another `made` when they are made again; and what its pass asks of
+   a pixel (shadow.c's P and struct level):
+     p[0] r0, the segment it falls on all before
+     p[1] rx, eu      p[2] ry, ev      p[3] vy, up
+   and for level k, p[4 + 3 k] u0, v0, csh, ni; then bu, by, lb, lw; then
+   jlo, jw. */
+struct fr_sun {
+    const int16_t *grid[3][3];
+    uint32_t made[3];
+    int32_t p[13][4];
+};
 
 /* what a frame drew that a list does not hold: */
 #define FR_LACKS_ROOM     1            /* a polygon past its room */
 #define FR_LACKS_FINISH   2            /* the dither, the flat finish, the roll, colours of their own */
 #define FR_LACKS_MATERIAL 4            /* tex.h's materials */
-#define FR_LACKS_LAID     8            /* dr_decal, dr_soft */
+#define FR_LACKS_LAID     8            /* dr_soft */
 #define FR_LACKS_SLANT    16           /* dr_img_aniso's taps */
 #define FR_LACKS_TINT     32           /* DR_TINT */
 #define FR_LACKS_READ     64           /* dr_mark or dr_nbuf, which the game reads back */
-#define FR_LACKS_SHADOW   128          /* shadow.h's, on what was drawn */
+#define FR_LACKS_SHADOW   128          /* a town's (place.h's city), a painted card's, or a part's own by sh_area (shadow.h) */
 #define FR_LACKS_DRAWN    256          /* something that filled fr_z by itself, not through dr_poly */
 struct fr_list {
     const struct fr_lv *v;             /* the corners, */
@@ -119,17 +150,23 @@ struct fr_list {
     uint32_t kept;                     /* the back end's own word, which nothing here writes: found other than
                                           it left it, the memory has been put back from another time (a kept
                                           moment), and no `changed` says what its copies of the images are */
+    const uint8_t *cells;              /* the casts' masks, */
+    uint32_t ncells;                   /* how many bytes */
+    const struct fr_sun *sun;          /* or 0: sh_light was not called, or had no light */
 };
 extern struct fr_list fr_list;
 extern int fr_listing;                 /* set from fr_clear to fr_finish of a listed frame */
 void fr_list_arm(int on);              /* list the frames from the next fr_clear on (1), or draw them (0) */
 /* draw.c's, while fr_listing: room for a polygon's n corners, its
-   triangles made, lying on what is drawn (lay) or not, or 0; and an image's place in im's terms */
+   triangles made, FR_CUT_DRAW, or FR_CUT_LAY or FR_CUT_SHADE on what is
+   drawn, or 0; and an image's place in im's terms */
 struct dr_img;
-struct fr_lv *fr_list_poly(int n, int lay);
+struct fr_lv *fr_list_poly(int n, int kind);
 uint32_t fr_list_img(const struct dr_img *img);
 /* pass.c's: a pass kept, to be filled, or 0 with no room; a cut, and the last one taken back */
 struct fr_op *fr_list_op(int kind, int x0, int y0, int x1, int y1);
+uint32_t fr_list_seg(void);            /* what is drawn from here on is apart from all before: its segment */
+uint8_t *fr_list_cells(uint32_t n);    /* cast.c's: room for n of a mask's cells, or 0 */
 void fr_list_cut(int kind);
 void fr_list_uncut(void);
 #endif

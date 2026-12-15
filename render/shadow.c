@@ -51,6 +51,7 @@
 #include "shadow.h"
 #include "draw.h"
 #include "frame.h"
+#include "list.h"
 #include "place.h"
 #include RD_CASTERS                    /* what casts, its declarations (game.h) */
 
@@ -370,8 +371,15 @@ static void begin(int k, int32_t x, int32_t z)
     job.reach = (int32_t)(((i64)(L->ni > NJ ? L->ni : NJ) * cell) * 3 / 4);
 }
 
+#if RD_LIST
+static uint32_t made[LEVELS];          /* each level's: another, its grids are others (list.h) */
+#endif
+
 static void publish(int k)
 {
+#if RD_LIST
+    made[k]++;
+#endif
     struct level old = lv[k];
     lv[k] = nx[k];
     nx[k] = old;
@@ -1636,6 +1644,30 @@ cut:
 
 static void tiles(int (*fn)(int x, int y));
 
+#if RD_LIST
+/* The pass kept in the frame's list, as what it asks of a pixel (list.h). */
+static void list_sun(void)
+{
+    static struct fr_sun s;
+    uint32_t seg = fr_list_seg();
+
+    if (fr_list.sun || place->city)
+        fr_list.lacks |= FR_LACKS_SHADOW;
+    for (int k = 0; k < 3; k++)
+        s.p[0][k] = P.r0[k], s.p[1][k] = P.rx[k], s.p[2][k] = P.ry[k];
+    s.p[0][3] = (int32_t)seg, s.p[1][3] = P.eu, s.p[2][3] = P.ev, s.p[3][0] = P.vy, s.p[3][1] = P.up;
+    for (int k = 0; k < LEVELS; k++) {
+        const struct level *l = lv + k;
+        const int32_t of[3][4] = { { l->u0, l->v0, l->csh, l->ni }, { P.bu[k], P.by[k], P.lb[k], (int32_t)P.lw[k] },
+                                   { P.jlo[k], (int32_t)P.jw[k], 0, 0 } };
+        __builtin_memcpy(s.p[4 + 3 * k], of, sizeof of);
+        __builtin_memcpy(s.grid[k], &l->S, sizeof s.grid[k]);   /* S, B, T */
+        s.made[k] = made[k];
+    }
+    fr_list.sun = &s;
+}
+#endif
+
 static void pass(const struct view *v)
 {
     int k;
@@ -1671,6 +1703,13 @@ static void pass(const struct view *v)
     P.ev = across(v->x, v->z);
     P.up = place->shade * 3 / 4;
     P.vy = v->y;
+#if RD_LIST
+    if (fr_listing) {
+        if (!sh_off)
+            list_sun();
+        return;
+    }
+#endif
     tiles(ask);
 }
 
@@ -1800,6 +1839,12 @@ void sh_area(int (*fn)(int x, int y), const struct sh_axis *axes, int n)
     int x, y, j;
     if (!sh_on || sh_off)
         return;
+#if RD_LIST
+    if (fr_listing) {
+        fr_list.lacks |= FR_LACKS_SHADOW;
+        return;
+    }
+#endif
     asker = fn;
     share_was = -1;
     __builtin_memset(sh_known, 0, sizeof sh_known);

@@ -16,7 +16,7 @@
    Broken on purpose, for the check to fail: -DSTALE=1 makes the sign's
    image again and does not say so (draw.h's dr_img_changed); -DOWN=1
    darkens the finished words of what stands near, which no list holds;
-   -DLACK=1 draws a decal (draw.h's dr_decal) after a second, which the list
+   -DLACK=1 draws a soft edge (draw.h's dr_soft) after a second, which the list
    says it lacks, so the page goes back to the core's own picture.
 
    At its end, what web/tape.mjs asks of a game's harness, exported when the
@@ -238,10 +238,10 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
     {
         const int32_t hung[4][3] = { { M(-1), M(2.4), M(26) }, { M(1), M(2.4), M(26) }, { M(1), M(0.8), M(26) }, { M(-1), M(0.8), M(26) } };
         face(hung, 65536, 65536, img + 3, 3, 255);
-        dr_decal = LACK && t > 60 ? 8 : 0;
-        if (dr_decal)
+        dr_soft = LACK && t > 60 ? 12 : 0;
+        if (dr_soft)
             face(hung, 0, 0, 0, 2, 60);
-        dr_decal = 0;
+        dr_soft = 0;
     }
     for (int i = 0; OWN && i < FR_W * FR_H; i++)
         if (fr_z[i] > FR_ZK / M(8))

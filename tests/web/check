@@ -241,8 +241,8 @@ chk "$p/shy/web" --needs keys,sound --steps "$p/shy.json" && grep -q '^ok   soun
 # The GPU (web/build --gpu, web/gpu.js): tests/web/gpu.c's place drawn by
 # WebGL as the core draws it, by the check's part gpu, and three of it
 # broken on purpose, which it fails: an image made again and not said, a
-# pass on the finished words that no list holds, and a decal, for which the
-# page goes back to the core's picture.
+# pass on the finished words that no list holds, and a soft edge, for which
+# the page goes back to the core's picture.
 g=$o/gpu
 mkdir -p "$g"
 printf gpu > "$g/GPU.DAT"
@@ -250,15 +250,19 @@ printf '#include "%s/tests/web/gpu.h"\n' "$fl" > "$g/manifest.h"
 {
     echo '#!/bin/sh'
     echo '[ "$1" = --objects ] || exit 2'
-    echo 'for f in tests/web/gpu render/draw render/frame render/pass render/sky render/view render/tex base/fix base/rt; do'
+    echo 'case "${BROKEN-}" in *SHADE*) own="tests/web/shade render/shadow render/cast" ;; *) own=tests/web/gpu ;; esac'
+    echo 'for f in $own render/draw render/frame render/pass render/sky render/view render/tex base/fix base/rt; do'
     echo "    \${CC:-gcc} -std=c11 -Os -ffreestanding -fno-stack-protector -fPIE -mno-red-zone -Wall -Wextra -Werror -march=x86-64-v2 \\"
-    echo "        \${BROKEN-} -I$fl/tests -I$fl -include manifest.h -c \"$fl/\$f.c\" -o \"\$2/\${f##*/}.o\" || exit 1"
+    echo "        \${BROKEN-} -I$fl/tests/web/shade -I$fl/tests -I$fl -include manifest.h -c \"$fl/\$f.c\" -o \"\$2/\${f##*/}.o\" || exit 1"
     echo 'done'
 } > "$g/core-build"
 chmod +x "$g/core-build"
 printf '[{"tick": 60, "key": "KeyW", "down": true}, {"tick": 100, "key": "KeyW", "down": false}]\n' > "$g/steps.json"
 # And the same place over a tape of 300 ticks, the walk given by it, by
-# web/tape.mjs: the place as it is passes, and the sign not said fails.
+# web/tape.mjs: the place as it is passes, and the sign not said fails. And
+# tests/web/shade.c's, with every shadow the renderer casts: as it is it
+# passes; its levels made again and not said, it fails; and a shadow the
+# list does not hold is named.
 cat > "$g/tape.mjs" <<'EOF'
 import { readFileSync, writeFileSync } from "node:fs";
 const X = (await WebAssembly.instantiate(readFileSync(process.argv[2]), {})).instance.exports, tape = [];
@@ -274,17 +278,16 @@ for (let t = 0; t < 300; t++) {
 writeFileSync(process.argv[3], Buffer.concat(tape));
 EOF
 asks=$(sed -n 's/^WEB .*\(gpu_[a-z]*\)(.*/--export=\1/p' tests/web/gpu.c | tr '\n' ' ')
-for broken in "" STALE; do
-    (cd "$g" && BROKEN=${broken:+-D$broken=1} "$fl/web/build" --game --gpu --link "$asks" --data GPU.DAT manifest.h "tape$broken" >/dev/null) ||
-        { echo "FAIL web check: web/build --gpu --link did not build tests/web/gpu.c"; exit 1; }
-    w=$(ls "$g/tape$broken/web/"*.wasm)
+for broken in "" -DSTALE=1 -DSHADE=1 "-DSHADE=1 -DSTILL=1" "-DSHADE=1 -DAREA=1"; do
+    case $broken in ""|-DSHADE=1) want='^ok gpu: 300 ticks alike' ;; *AREA*) want='^FAIL gpu: Error: tick 1: the frame lacks 128 ' ;; *) want='^FAIL gpu: 300 ticks alike' ;; esac
+    rm -rf "$g/tape"
+    (cd "$g" && BROKEN=$broken "$fl/web/build" --game --gpu --link "$asks" --data GPU.DAT manifest.h tape >/dev/null) ||
+        { echo "FAIL web check: web/build --gpu --link did not build the GPU's place with '$broken'"; exit 1; }
+    w=$(ls "$g/tape/web/"*.wasm)
     node "$g/tape.mjs" "$w" "$g/play.tape"
-    if node web/tape.mjs "$w" "$g/GPU.DAT" "$g/play.tape" "$g/tape$broken/worst" --every 41 > "$o/check.txt"; then
-        [ -z "$broken" ] || { cat "$o/check.txt"; echo "FAIL web check: web/tape.mjs passed the GPU's picture made with $broken"; exit 1; }
-        cat "$o/check.txt"
-    else
-        [ -n "$broken" ] && grep -q '^FAIL gpu: 300 ticks alike' "$o/check.txt" || { cat "$o/check.txt"; echo "FAIL web check: web/tape.mjs, the GPU's picture over a tape"; exit 1; }
-    fi
+    node web/tape.mjs "$w" "$g/GPU.DAT" "$g/play.tape" "$g/tape/worst" --every 41 > "$o/check.txt" 2>&1 || :
+    grep -q "$want" "$o/check.txt" || { cat "$o/check.txt"; echo "FAIL web check: web/tape.mjs, the GPU's picture over a tape, with '$broken', not $want"; exit 1; }
+    case $want in *ok*) cat "$o/check.txt" ;; esac
 done
 for broken in "" STALE OWN LACK; do
     (cd "$g" && BROKEN=${broken:+-D$broken=1} "$fl/web/build" --game --gpu --data GPU.DAT manifest.h "out$broken" >/dev/null) ||
@@ -298,5 +301,5 @@ for broken in "" STALE OWN LACK; do
     fi
 done
 grep -q '^FAIL gpu: drawn by the core, from tick 63: a frame lacks 8$' "$o/check.txt" ||
-    { cat "$o/check.txt"; echo "FAIL web check: a frame with a decal did not send the page back to the core's picture"; exit 1; }
+    { cat "$o/check.txt"; echo "FAIL web check: a frame with a soft edge did not send the page back to the core's picture"; exit 1; }
 echo "ok web check: the example; the probe built by --game, every part; its view turned by the mouse, captured, Escape when the browser takes it back; its on-screen controls; its sound in the steps alone; a save not taken, no sound and a control that does nothing, failed"

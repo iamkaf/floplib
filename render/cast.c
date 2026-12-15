@@ -20,6 +20,7 @@
 #include "shadow.h"
 #include "draw.h"
 #include "frame.h"
+#include "list.h"
 #include "place.h"
 
 #define MW   256                       /* the mask: cells across, */
@@ -357,6 +358,28 @@ static void cast_rows(const struct cast *c, int ry0, int ry1)
 #undef IN
 }
 
+#if RD_LIST
+/* The cast kept in the frame's list (list.h), with the mask's filled cells:
+   those round them are clear. */
+static void list_cast(const struct cast *c)
+{
+    const int32_t n = c->mu1 - c->mu0 + 1, h = c->mw1 - c->mw0 + 1;
+    struct fr_op *o = fr_list_op(FR_OP_CAST, c->bx, c->by, c->ex + 1, c->ey + 1);
+    uint8_t *to = o ? fr_list_cells((uint32_t)(n * h)) : 0;
+
+    if (!to)
+        return;
+    for (int32_t j = 0; j < h; j++)
+        __builtin_memcpy(to + j * n, mask[c->mw0 + j] + c->mu0, (uint32_t)n);
+    o->img = (const uint32_t *)(uintptr_t)(to - fr_list.cells);
+    for (int k = 0; k < 3; k++)
+        o->v[FR_CAST_R0 + k] = (int32_t)c->r0[k], o->v[FR_CAST_RX + k] = (int32_t)c->rx[k],
+        o->v[FR_CAST_RY + k] = (int32_t)c->ry[k], o->v[FR_CAST_EYE + k] = (int32_t)c->e[k];
+    o->v[FR_CAST_BOX] = (int32_t)((uint32_t)c->mu0 | (uint32_t)c->mu1 << 8 | (uint32_t)c->mw0 << 16 | (uint32_t)c->mw1 << 24);
+    o->v[FR_CAST_FAR] = c->reach << 4 | c->csh;
+}
+#endif
+
 #if RD_BANDS
 static void cast_job(const void *arg, uint32_t *px, int y0, int y1)
 {
@@ -667,6 +690,12 @@ void cs_end(const struct view *v)
     c->cu = 0, c->cw = 0, c->cn = MW, c->ch = MH;
     c->mask = &mask[0][0];
     c->ok = 1;
+#if RD_LIST
+    if (fr_listing) {
+        list_cast(c);
+        return;
+    }
+#endif
     cast_rows(c, 0, FR_H);
 #endif
 }
