@@ -21,7 +21,7 @@ floplib is an SDK for whole games that ship on one 1.44 MB floppy disk and run n
 
 ## How to check
 
-From the repository's root, the commands CI runs ([`CONTRIBUTING.md`](CONTRIBUTING.md) has them all, and what they need):
+From the repository's root, a quick check; [`CONTRIBUTING.md`](CONTRIBUTING.md) has every command CI runs, and what each needs:
 
 ```sh
 python3 tests/test.py
