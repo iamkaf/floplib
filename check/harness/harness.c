@@ -43,7 +43,9 @@
    pad.y, pad.lb, pad.rb, pad.start, pad.back, pad.up, pad.down,
    pad.left, pad.right), a stick or a trigger of pad 0 at a value
    (pad.lx=V, pad.ly=V, pad.rx=V, pad.ry=V, pad.lt=V, pad.rt=V), or what
-   is typed on that tick alone (type=TEXT).
+   is typed on that tick alone (type=TEXT). In TEXT, \n is Enter (10) and
+   \b Backspace (8), as the shells type them; \xHH any byte, such as a
+   space (\x20) or a comma (\x2c); \\ a backslash.
 
    A line a tick, after the tick ran:
 
@@ -60,6 +62,7 @@
    (a key, a mouse button, a pad's button), as a script has no times. */
 
 #define _DEFAULT_SOURCE
+#include <ctype.h>
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -129,10 +132,23 @@ static int held(struct flop_input *in, const char *w, int *once)
     if (!strcmp(w, "mmb"))
         return in->mouse |= FLOP_MOUSE_MIDDLE, 0;
     if (!strncmp(w, "type=", 5)) {
-        size_t n = strlen(w + 5);
-        if (n > FLOP_TYPED)
-            return -1;
-        memcpy(in->typed, w + 5, n);
+        size_t n = 0;
+        for (w += 5; *w; w++) {
+            unsigned c = (uint8_t)*w, x;
+            if (c == '\\') {
+                w++;
+                if (*w == 'n') c = 10;
+                else if (*w == 'b') c = 8;
+                else if (*w == '\\') c = '\\';
+                else if (*w == 'x' && isxdigit((uint8_t)w[1]) && isxdigit((uint8_t)w[2]) && sscanf(w + 1, "%2x", &x) == 1)
+                    c = x, w += 2;
+                else
+                    return -1;
+            }
+            if (n == FLOP_TYPED)
+                return -1;
+            in->typed[n++] = (char)c;
+        }
         in->ntyped = (uint8_t)n;
         *once = 1;
         return 0;

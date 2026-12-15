@@ -30,3 +30,15 @@ printf '0 type=a\n1 type=a\n' > "$o/type"
 grep -q '^2 .* 00006161$' "$o/typed.txt" ||
     { echo "FAIL replay: expected a, a, then no text"; exit 1; }
 check/replay/replay check "$o/repeated" --harness "$o/typed"
+
+# type= with the escapes: Enter and Backspace as the shells type them, any
+# byte by its hex, a backslash; a script that names one unknown is refused.
+printf '0 type=\\n\\b\n1 type=\\x2c\\\\\n' > "$o/escaped"
+"$o/typed" -n 2 -s "$o/escaped" > "$o/escaped.txt"
+grep -q '^1 .* 0a082c5c$' "$o/escaped.txt" ||
+    { echo "FAIL replay: type=\\n\\b then \\x2c\\\\ did not type 10, 8, 44, 92"; exit 1; }
+printf '0 type=\\q\n' > "$o/unknown"
+if "$o/typed" -n 1 -s "$o/unknown" > /dev/null 2>&1; then
+    echo "FAIL replay: type=\\q was not refused"; exit 1
+fi
+echo "ok   type= types Enter, Backspace, a byte by its hex and a backslash"
