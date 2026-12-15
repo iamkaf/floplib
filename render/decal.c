@@ -1,6 +1,7 @@
 /* decal.c: project a square of colour onto the depth buffer. */
 #include "decal.h"
 #include "frame.h"
+#include "list.h"
 
 struct stamp {
     struct vw_rays rays;
@@ -98,7 +99,11 @@ void decal_draw(const struct view *v, const int32_t p[3], int axis, int32_t r, i
     if (x1 > FR_W) x1 = FR_W;
     if (x0 >= x1)
         return;
+#if RD_LIST
+    struct stamp now, *s = fr_listing ? &now : fr_defer(paint, y0, y1, sizeof *s);
+#else
     struct stamp *s = fr_defer(paint, y0, y1, sizeof *s);
+#endif
     if (s) {
         vw_depth_rays(v, &s->rays);
         /* Normalize the rays once, starting at the first column.
@@ -112,5 +117,20 @@ void decal_draw(const struct view *v, const int32_t p[3], int axis, int32_t r, i
         s->offset[0] = v->x - p[0], s->offset[1] = v->y - p[1], s->offset[2] = v->z - p[2];
         s->x0 = x0, s->x1 = x1, s->r = r, s->depth = depth, s->axis = axis;
         s->side = side, s->turns = turns, s->image = image, s->opacity = opacity > 256 ? 256 : opacity;
+#if RD_LIST
+        if (fr_listing) {              /* kept (list.h's FR_OP_STAMP) */
+            const int to[3] = { axis == 0 ? 2 : 0, axis == 1 ? 2 : 1, axis };
+            y0 = y0 < 0 ? 0 : y0, y1 = y1 > FR_H ? FR_H : y1;
+            struct fr_op *o = y0 < y1 ? fr_list_op(FR_OP_STAMP, x0, y0, x1, y1) : 0;
+            if (!o)
+                return;
+            for (int k = 0; k < 3; k++)
+                o->v[k] = (int32_t)(s->rays.o[to[k]] >> 2), o->v[3 + k] = (int32_t)(s->rays.x[to[k]] >> 2),
+                o->v[6 + k] = (int32_t)(s->rays.y[to[k]] >> 2), o->v[9 + k] = s->offset[to[k]];
+            o->v[12] = r, o->v[13] = depth, o->v[14] = side;
+            o->v[15] = (turns & 3) | s->opacity << 2 | (to[1] == 1) << 12;
+            o->img = image;
+        }
+#endif
     }
 }

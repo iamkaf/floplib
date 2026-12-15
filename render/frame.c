@@ -58,6 +58,9 @@ static int flat;
 static uint16_t pos[FR_RAMPS][256];
 static uint16_t hz[256];
 static uint32_t hcol[4][FR_RAMPS][8];
+#if RD_LIST && RD_BANDS
+static uint32_t flat_lut[4][FR_RAMPS][256];   /* word_rgb's of each, for a list (list.h) */
+#endif
 
 static uint32_t nearest(const uint32_t *pal, int32_t r, int32_t g, int32_t b)
 {
@@ -624,6 +627,12 @@ void fr_look(const struct look *g)
         fig_haze(r);
     if (flat)
         flat_look(l);
+#if RD_LIST && RD_BANDS
+    for (int k = 0; flat && k < 4; k++)
+        for (r = 0; r < FR_RAMPS; r++)
+            for (i = 0; i < 256; i++)
+                flat_lut[k][r][i] = hcol[k][r][(pos[r][i] + 128) >> 8];
+#endif
     fr_img_dark((int)img_dark);
 }
 
@@ -636,15 +645,23 @@ static struct fr_lv list_v[FR_LIST_VERTS];
 static uint32_t list_tri[3 * FR_LIST_VERTS];
 static struct fr_limg list_img[FR_LIST_IMGS];
 static uint16_t list_at[2 * FR_LIST_IMGS];   /* where each image is in list_img, 1 on, by its hash */
+#if !RD_BANDS
 static uint32_t list_sky[FR_MAX_W * FR_MAX_H];
+#endif
 static struct fr_op list_op[FR_LIST_OPS];
 static struct fr_cut list_cut[FR_LIST_CUTS];
 static uint32_t seg_from;              /* the corners when the segment began */
+static int blended;                    /* the last pass blended a colour (FR_OP_STAMP .. FR_OP_VEIL) */
 static int list_kind;                  /* FR_CUT_DRAW, _LAY or _SHADE: the triangles' now */
 static uint8_t list_cells[FR_LIST_CELLS];
 static int list_armed;
 int fr_listing;
 struct fr_list fr_list;
+#ifdef RD_TINT
+#define RD_TINT_LIST (RD_TINT != 0)
+#else
+#define RD_TINT_LIST 0
+#endif
 
 void fr_list_arm(int on)
 {
@@ -656,13 +673,13 @@ static void list_cut_at(int kind)
     if (fr_list.ncut == FR_LIST_CUTS)
         fr_list.lacks |= FR_LACKS_ROOM;
     else
-        list_cut[fr_list.ncut++] = (struct fr_cut){ fr_list.ntri, kind };
+        list_cut[fr_list.ncut++] = (struct fr_cut){ .at = fr_list.ntri, .kind = kind };
 }
 
 uint32_t fr_list_seg(void)
 {
-    if (fr_list.nv != seg_from)
-        fr_list.seg++, seg_from = fr_list.nv;
+    if (fr_list.nv != seg_from || blended)   /* what was blended is apart from what comes, with nothing drawn between too */
+        fr_list.seg++, seg_from = fr_list.nv, blended = 0;
     if (fr_list.seg > 255)
         fr_list.lacks |= FR_LACKS_ROOM;
     return fr_list.seg;
@@ -682,8 +699,11 @@ struct fr_lv *fr_list_poly(int n, int kind)
 {
     if (kind != list_kind) {
         list_kind = kind, list_cut_at(kind);
-        if (kind == FR_CUT_SHADE)
-            fr_list_seg();
+        if (kind == FR_CUT_SHADE) {
+            const int32_t seg = (int32_t)fr_list_seg();
+            if (fr_list.ncut)
+                list_cut[fr_list.ncut - 1].seg = seg;
+        }
     }
     if (fr_list.nv + (uint32_t)n > FR_LIST_VERTS) {
         fr_list.lacks |= FR_LACKS_ROOM;
@@ -722,8 +742,10 @@ uint32_t fr_list_img(const struct dr_img *m)
 
 struct fr_op *fr_list_op(int kind, int x0, int y0, int x1, int y1)
 {
-    if (fr_listing)                    /* what was drawn since the last pass, before this one */
+    const int blends = kind >= FR_OP_STAMP && kind <= FR_OP_VEIL;
+    if (fr_listing && !(blends && blended && fr_list.nv == seg_from))   /* what was drawn since the last pass, before this one */
         fr_list_seg();
+    blended = fr_listing && blends;
     if (fr_list.nop == FR_LIST_OPS || fr_list.seg > 255) {
         fr_list.lacks |= FR_LACKS_ROOM;
         return 0;
@@ -750,15 +772,20 @@ static void list_begin(void)
     fr_listing = list_armed;
     if (!fr_listing)
         return;
-    fr_list = (struct fr_list){ .v = list_v, .tri = list_tri, .img = list_img, .sky = list_sky, .op = list_op, .cut = list_cut, .cells = list_cells,
-                                .w = FR_W, .h = FR_H, .f = VW_F, .kept = fr_list.kept };
+    fr_list = (struct fr_list){ .v = list_v, .tri = list_tri, .img = list_img, .op = list_op, .cut = list_cut, .cells = list_cells,
+                                .w = FR_W, .h = FR_H, .f = VW_F, .kept = fr_list.kept, .stride = sizeof(struct fr_lv),
+                                .has = (RD_BANDS ? FR_HAS_BOX : 0) | (RD_TINT_LIST ? FR_HAS_TINT : 0) };
+#if !RD_BANDS
+    fr_list.sky = list_sky;
+#endif
 #if RD_CLEAN
     fr_list.lut = &lut[0][0], fr_list.sky_tone = lut[RP_SKY];
 #endif
     __builtin_memset(list_at, 0, sizeof list_at);
-    seg_from = 0, list_kind = FR_CUT_DRAW;
+    seg_from = 0, list_kind = FR_CUT_DRAW, blended = 0;
 }
 
+#if !RD_BANDS
 /* the sky alone, where its picture is wanted, and the game's own pixels clear */
 static void list_end(uint32_t *pixels)
 {
@@ -781,6 +808,7 @@ static void list_end(uint32_t *pixels)
         pixels[k] = FR_CLEAR;
     fr_list.listed = 1;
 }
+#endif
 #endif
 
 #if !RD_BANDS
@@ -1051,11 +1079,49 @@ static struct list {
 static struct list *kept = lists, *drawn = lists + 1;   /* the list the tick keeps jobs in; the one the bands draw */
 static uint32_t cleared = ~0u;         /* the jobs kept when fr_clear's was (fr_cleared), or none this frame */
 uint16_t fr_ord[FR_MAX_W * FR_MAX_H];
+/* The window, and the saturation the finish gives each colour
+   (fr_tilt's): 256 as drawn. */
+struct window { int x0, y0, x1, y1, sat; };
 #if RD_TILT
 static struct fr_tilt tilt;            /* this frame's tilt-shift (fr_tilt), while tilting */
 static int tilting;
 #else
 #define tilting 0
+#endif
+
+#if RD_LIST
+/* What the jobs of a listed frame laid on it: a byte a band (list.h), and
+   whether its rows are clear in the picture, a frame's that the core drew
+   never. A band nothing is laid on is neither cleared again nor, in a
+   back end, taken again. */
+static uint8_t laid[(FR_MAX_H + FR_BAND - 1) / FR_BAND], clear_band[(FR_MAX_H + FR_BAND - 1) / FR_BAND];
+static int clear_w;                    /* the picture's width then */
+
+static void laid_band(uint32_t *px, int band, int y0, int y1)
+{
+    uint32_t i;
+
+    if (clear_w != fr_w) {
+        clear_w = fr_w;
+        __builtin_memset(clear_band, 0, sizeof clear_band);
+    }
+    if (!fr_list.listed) {
+        clear_band[band] = 0;
+        return;
+    }
+    for (i = 0; i < drawn->njob && (drawn->job[i].lo >= y1 || drawn->job[i].hi <= y0); i++)
+        ;
+    laid[band] = i < drawn->njob;
+    if (!clear_band[band])
+        for (uint32_t *p = px + y0 * fr_w, *e = px + y1 * fr_w; p < e; p++)
+            *p = FR_CLEAR;
+    clear_band[band] = !laid[band];
+}
+
+/* a job the game keeps of the world, which the list does not hold */
+#define LIST_LACKS() (fr_list.lacks |= fr_listing ? FR_LACKS_DRAWN : 0)
+#else
+#define LIST_LACKS() ((void)0)
 #endif
 
 void fr_size(int w, int h)
@@ -1075,6 +1141,13 @@ void fr_size(int w, int h)
 #if RD_TILT
     tilting = 0;
 #endif
+#if RD_LIST
+    list_begin();
+    if ((fr_list.listed = fr_listing)) {   /* a list from here on, its world from fr_clear to fr_finish */
+        fr_listing = 0;
+        fr_list.sized = fr_list.empty = 1, fr_list.laid = laid;
+    }
+#endif
 }
 
 void fr_window(int x0, int y0, int x1, int y1)
@@ -1090,6 +1163,7 @@ void *fr_defer(fr_job *fn, int lo, int hi, uint32_t size)
     struct list *l = kept;
     uint32_t need = 1 + (size + 7) / 8, at = l->used;
 
+    LIST_LACKS();
     lo = lo < 0 ? 0 : lo;
     hi = hi > fr_h ? fr_h : hi;
     if (lo >= hi)
@@ -1111,6 +1185,7 @@ void *fr_early(fr_job *fn, uint32_t size)
     struct list *l = kept;
     uint32_t need = 1 + (size + 7) / 8, at = l->used;
 
+    LIST_LACKS();
     if (l->nearly == EARLY || size > ROOM * 8 || need > ROOM - l->used) {
         fr_dropped++;
         return 0;
@@ -1158,6 +1233,10 @@ void fr_band(uint32_t *px, int band, int stage)
         }
         return;
     }
+#if RD_LIST
+    if (stage == 1)
+        laid_band(px, band, y0, y1);
+#endif
     if (--stage > l->stage_now)
         return;
     a = l->staged[stage];
@@ -1178,6 +1257,18 @@ static void clear_job(const void *arg, uint32_t *px, int y0, int y1)
 
 void fr_clear(void)
 {
+#if RD_LIST
+    if (fr_list.listed) {
+        fr_listing = 1, fr_list.empty = 0;
+        fr_list.flat = flat != 0, fr_list.haze = hazergb, fr_list.hazemax = hazemax, fr_list.tones[0] = fr_list.tones[1] = 0;
+        for (int r = 0; r < FR_RAMPS; r++)
+            fr_list.tones[r >> 3] |= (span[r] + 1) << 4 * (r & 7);
+#if RD_CLEAN
+        fr_list.lut = flat ? &flat_lut[0][0][0] : &lut[0][0];   /* a look given since fr_size is this frame's */
+#endif
+        return;
+    }
+#endif
     cleared = fr_defer(clear_job, 0, fr_h, 0) ? kept->njob : ~0u;
 }
 
@@ -1231,8 +1322,75 @@ static void near_job(const void *arg, uint32_t *px, int y0, int y1)
     }
 }
 
+#if RD_LIST
+/* ---- a sized game's own (list.h) ---- */
+
+void fr_list_far(int x0, int y0, int x1, int y1, uint32_t w)
+{
+    const i64 a = (i64)1 << 28;        /* 65 km ahead; each corner half a 256th of a pixel past its own place, which the cut to a whole one then gives */
+    struct fr_lv *o;
+
+    x0 = x0 < fr_wx0 ? fr_wx0 : x0, y0 = y0 < fr_wy0 ? fr_wy0 : y0;
+    x1 = x1 > fr_wx1 ? fr_wx1 : x1, y1 = y1 > fr_wy1 ? fr_wy1 : y1;
+    if (!fr_listing || x0 >= x1 || y0 >= y1 || !(o = fr_list_poly(4, FR_CUT_DRAW)))
+        return;
+    for (int k = 0; k < 4; k++) {
+        const i64 x = 2 * (k == 1 || k == 2 ? x1 : x0) - fr_w, y = fr_h - 2 * (k > 1 ? y1 : y0);   /* in half pixels */
+        o[k] = (struct fr_lv){ .r = (int32_t)((x * 256 + (x < 0 ? -1 : 1)) * a / (512 * VW_F)), .u = (int32_t)((y * 256 + (y < 0 ? -1 : 1)) * a / (512 * VW_F)),
+                               .a = (int32_t)a, .w = w & 0xffff0fu, .im = fr_list.seg << 24 };
+    }
+}
+
+void fr_list_veil(uint32_t rgb, int a)
+{
+    struct fr_op *o = fr_listing ? fr_list_op(FR_OP_VEIL, fr_wx0, fr_wy0, fr_wx1, fr_wy1) : 0;
+
+    if (o)
+        o->v[0] = (int32_t)rgb, o->v[1] = a;
+    if (fr_listing)
+        fr_near(1);
+}
+
+void fr_list_bend(int x, int y, int r, int width, int32_t z)
+{
+    const int y0 = y - r < 0 ? 0 : y - r, y1 = y + r > fr_h ? fr_h : y + r;
+    struct fr_op *o = fr_list.listed && !fr_listing && y0 < y1 ? fr_list_op(FR_OP_BEND, 0, y0, fr_w, y1) : 0;
+
+    if (o)
+        o->v[0] = x, o->v[1] = y, o->v[2] = r, o->v[3] = width, o->v[4] = z;
+}
+
+void fr_list_fade(const struct fr_fade *f)
+{
+    if (fr_list.listed)
+        fr_list.fade = *f, fr_list.fades = 1;
+}
+
+/* the world's end: its size and look, and from here on what the game lays over it */
+static void list_end(const struct window *wn)
+{
+    fr_list.img_dark = (int32_t)img_dark;
+    fr_list.finished = fr_list.nop;
+    if (!RD_CLEAN || fr_roll)
+        fr_list.lacks |= FR_LACKS_FINISH;
+    fr_list.wx0 = wn->x0, fr_list.wy0 = wn->y0, fr_list.wx1 = wn->x1, fr_list.wy1 = wn->y1;
+    fr_listing = 0;
+    kept->njob = 0;                    /* what was laid before the world is under it */
+    fr_stage();
+}
+#endif
+
 void fr_near(int32_t z)
 {
+#if RD_LIST
+    if (fr_listing) {
+        fr_list_seg();
+        fr_list_cut(FR_CUT_NEAR);
+        if (fr_list.ncut)
+            list_cut[fr_list.ncut - 1].z = z, list_cut[fr_list.ncut - 1].seg = (int32_t)fr_list.seg;
+        return;
+    }
+#endif
     int32_t *a = fr_defer(near_job, 0, fr_h, sizeof z);
     if (a)
         *a = z;
@@ -1283,10 +1441,6 @@ uint32_t fr_colour(int ramp, int level)
 {
     return lut[ramp][level];
 }
-
-/* The window, and the saturation the finish gives each colour
-   (fr_tilt's): 256 as drawn. */
-struct window { int x0, y0, x1, y1, sat; };
 
 #if RD_TILT
 /* c pushed from its lightness by s / 256 (frame.h's fr_tilt) */
@@ -1618,6 +1772,21 @@ void fr_finish(uint32_t *pixels)
 #if RD_TILT
     if (tilted)
         wn.sat = tilt.sat < 0 ? 0 : tilt.sat;
+#endif
+#if RD_LIST
+    if (fr_listing) {
+#if RD_TILT
+        if (tilted) {                  /* as below */
+            int64_t h = fr_h, most = (int64_t)tilt.blur * h >> 9;
+            fr_list.tilted = 1, fr_list.sat = wn.sat;
+            fr_list.top = (int32_t)(tilt.top * h >> 8), fr_list.bottom = (int32_t)(tilt.bottom * h >> 8);
+            fr_list.fall = (int32_t)(tilt.fall * h >> 8);
+            fr_list.most = (int32_t)(most < 0 ? 0 : most > 20 * 256 ? 20 * 256 : most);
+        }
+#endif
+        list_end(&wn);
+        return;
+    }
 #endif
     if ((a = fr_defer(finish_job, 0, fr_h, sizeof wn)))   /* every row: images let go outside the window */
         *a = wn;

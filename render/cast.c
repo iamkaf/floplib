@@ -364,13 +364,14 @@ static void cast_rows(const struct cast *c, int ry0, int ry1)
 static void list_cast(const struct cast *c)
 {
     const int32_t n = c->mu1 - c->mu0 + 1, h = c->mw1 - c->mw0 + 1;
-    struct fr_op *o = fr_list_op(FR_OP_CAST, c->bx, c->by, c->ex + 1, c->ey + 1);
+    const int x1 = c->ex < (FR_W & ~3) ? c->ex + 1 : FR_W & ~3, y1 = c->ey < (FR_H & ~3) ? c->ey + 1 : FR_H & ~3;   /* whole blocks, as cast_rows does */
+    struct fr_op *o = c->bx < x1 && c->by < y1 ? fr_list_op(FR_OP_CAST, c->bx, c->by, x1, y1) : 0;
     uint8_t *to = o ? fr_list_cells((uint32_t)(n * h)) : 0;
 
     if (!to)
         return;
     for (int32_t j = 0; j < h; j++)
-        __builtin_memcpy(to + j * n, mask[c->mw0 + j] + c->mu0, (uint32_t)n);
+        __builtin_memcpy(to + j * n, c->mask + (c->mw0 + j - c->cw) * c->cn + c->mu0 - c->cu, (uint32_t)n);
     o->img = (const uint32_t *)(uintptr_t)(to - fr_list.cells);
     for (int k = 0; k < 3; k++)
         o->v[FR_CAST_R0 + k] = (int32_t)c->r0[k], o->v[FR_CAST_RX + k] = (int32_t)c->rx[k],
@@ -669,11 +670,22 @@ void cs_end(const struct view *v)
            cells round them that shaded() can read, which are clear */
         int32_t cu = u0 - 3 < 0 ? 0 : u0 - 3, cw = w0 - 3 < 0 ? 0 : w0 - 3;
         int32_t cn = (u1 + 5 > MW ? MW : u1 + 5) - cu, ch = (w1 + 5 > MH ? MH : w1 + 5) - cw;
+#if RD_LIST
+        static struct cast now;        /* a listed frame's is filled here and now, in the room an early job's would have */
+        struct cast *p = fr_listing ? &now : fr_defer(cast_job, by, ey + 1, sizeof *p);
+#else
         struct cast *p = fr_defer(cast_job, by, ey + 1, sizeof *p);
+#endif
         struct early *e;
         if (!p)
             return;
-        e = fr_early(fill_job, (uint32_t)(sizeof *e + nkept * sizeof *kept + (uint32_t)(cn * ch)));
+#define SIZE (uint32_t)(sizeof *e + nkept * sizeof *kept + (uint32_t)(cn * ch))
+#if RD_LIST
+        e = fr_listing ? fr_more(SIZE) : fr_early(fill_job, SIZE);
+#else
+        e = fr_early(fill_job, SIZE);
+#endif
+#undef SIZE
         *p = *c;
         p->cu = cu, p->cw = cw, p->cn = cn, p->ch = ch;
         p->ok = 0;
@@ -685,6 +697,13 @@ void cs_end(const struct view *v)
         e->r.cu = cu, e->r.cw = cw, e->r.cn = cn, e->r.ch = ch;
         e->r.mu0 = e->r.mw0 = 1 << 20, e->r.mu1 = e->r.mw1 = -1;
         p->mask = e->r.m;
+#if RD_LIST
+        if (fr_listing) {
+            fill_job(e, 0, 0, 0);
+            if (p->ok)
+                list_cast(p);
+        }
+#endif
     }
 #else
     c->cu = 0, c->cw = 0, c->cn = MW, c->ch = MH;

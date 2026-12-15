@@ -36,6 +36,18 @@
    A picture drawn outside fr_clear .. fr_finish (a camera's, which the
    game reads back) is filled as ever, listed or not.
 
+   A sized picture's frame (frame.h's bands) is a list from fr_size on, of
+   whatever size that gives it, so one with no world in it (a menu, all
+   ink) is one too. Its world keeps no job: each polygon and each pass of
+   the renderer's own is kept here as it comes, and a posed body is worked
+   out in its place, not early. What the game draws of the world with
+   jobs of its own (fr_defer, between fr_clear and fr_finish) a list
+   cannot hold: it says so here instead, with one of the calls at the end
+   of this file. The jobs before fr_clear are under the world, and left
+   out; those after fr_finish, its ink and its own, are done as ever over
+   clear pixels, by fr_band; each then keeps a pixel's top byte as fr_mix
+   (pass.h) does, and `laid` says which bands hold any.
+
    A back end draws what `lacks` does not name. A frame that lacks
    something is missing it in the list: whoever asked for the list asks
    for pictures again (fr_list_arm(0)). */
@@ -53,7 +65,7 @@
 #define FR_LIST_IMGS 1024
 #endif
 #ifndef FR_LIST_OPS
-#define FR_LIST_OPS 256
+#define FR_LIST_OPS (RD_BANDS ? 1024 : 256)
 #endif
 #ifndef FR_LIST_CELLS
 #define FR_LIST_CELLS (1 << 20)
@@ -76,8 +88,29 @@
    (FR_CUT_LAY), which reaches past its outline (draw.h's dr_lay): a corner
    goes an eighth of a pixel past its place on the picture, left if im's
    bit 0 is set, else right, and up if bit 1 is, else down; s is its depth
-   there, as fr_z has it. */
-struct fr_lv { int32_t r, u, a; uint32_t w; int32_t s, t; uint32_t im; };
+   there, as fr_z has it.
+   Then what only some builds have, in this order; fr_list's `stride` and
+   `has` say what there is, and a word more for another can be put after
+   them. FR_HAS_BOX, a sized picture's, whose images are filtered (draw.c's
+   img_smooth): the texels of its image that it keeps to, the first and
+   the last, each across | down << 16; 0 and all ones, its image repeats.
+   FR_HAS_TINT, RD_TINT's: the red's and the blue's difference from its
+   level, as draw.c's difference() has them, in whole levels, a byte each:
+   68 is none. */
+struct fr_lv {
+    int32_t r, u, a;
+    uint32_t w;
+    int32_t s, t;
+    uint32_t im;
+#if RD_BANDS
+    uint32_t lo, hi;
+#endif
+#if RD_TINT
+    uint32_t tint;
+#endif
+};
+#define FR_HAS_BOX  1
+#define FR_HAS_TINT 2
 /* An image of this frame's: draw.h's struct dr_img as it was, its texels
    and colours where the game keeps them. What it names is as it was the
    last time while `changed` is (dr_img_changed). */
@@ -86,8 +119,20 @@ struct fr_limg { const uint8_t *px; const uint32_t *pal, *mip; uint8_t wlog, hlo
 /* A pass over what is drawn (pass.c fills it, and says what v is of each):
    on the pixels from (x0, y0) to before (x1, y1) whose triangle's segment
    is before its own; or, from `finished` on, on the finished picture, in
-   order. */
-enum { FR_OP_LAY, FR_OP_SHADOW, FR_OP_DIM, FR_OP_TOWARD, FR_OP_GLOW, FR_OP_CAST };
+   order. The last four are a sized picture's. FR_OP_STAMP, FR_OP_MIST and
+   FR_OP_VEIL blend a colour over the finished colour of what is drawn
+   there, the sky too, as frame.h's fr_blend does: what is drawn after may
+   cover it, and no shadow laid after darkens it.
+     FR_OP_STAMP, decal.c's: img its image; v, its rays o, x and y, Q28,
+       across the image, up it and through it; the eye from its middle,
+       likewise; its radius, its depth, its side; turns | opacity << 2 |
+       (its axis is up: rows from the bottom) << 12
+     FR_OP_MIST, particle.c's: img its mask, 128 by 128 bytes; v its x, y,
+       r, dx, dy, alpha, front, back and rgb
+     FR_OP_VEIL: v its colour and how much of it, of 256
+     FR_OP_BEND, on the finished picture: fr_list_bend's */
+enum { FR_OP_LAY, FR_OP_SHADOW, FR_OP_DIM, FR_OP_TOWARD, FR_OP_GLOW, FR_OP_CAST,
+       FR_OP_STAMP, FR_OP_MIST, FR_OP_VEIL, FR_OP_BEND };
 /* Likewise, on the finished picture. fr_light's: v how many lamps, the light
    everywhere, red, green and blue, and `none`, its two. After it its lamps,
    two an op, v from 1 and from 9: right, up and ahead of the eye, the reach, and
@@ -103,9 +148,25 @@ struct fr_op { int32_t kind, seg, x0, y0, x1, y1; const uint32_t *img; int32_t v
    where that is at their depth, as near as draw.c's lay_tri asks, its
    texel and depth left; or they are drawn as ever again. Or they are a
    shadow on what is drawn before their segment (draw.h's dr_decal): the
-   light's share off it where it is within 1 / 2^ramp of their depth. */
-enum { FR_CUT_HOLE, FR_CUT_IN, FR_CUT_OUT, FR_CUT_LAY, FR_CUT_DRAW, FR_CUT_SHADE };
-struct fr_cut { uint32_t at; int32_t kind; };
+   light's share off it where it is within 1 / 2^ramp of their depth.
+   Or every depth nearer than z is made z (frame.h's fr_near), for what
+   comes after; what was drawn before, of a segment before seg, keeps its
+   own for the passes and the shadows that came before. A shadow's cut
+   has its segment in seg too. */
+enum { FR_CUT_HOLE, FR_CUT_IN, FR_CUT_OUT, FR_CUT_LAY, FR_CUT_DRAW, FR_CUT_SHADE, FR_CUT_NEAR };
+struct fr_cut { uint32_t at; int32_t kind, z, seg; };
+
+/* The last picture shown, over this one when everything is laid on it: a
+   sized picture's, the last thing of its frame. Either keep / 256 of it
+   over the whole; or, with way 1 or -1, it is still there past an edge
+   that crosses the picture, to the right of the edge or to its left: on
+   row y, from edge + (h / 2 - y) / 3 pixels of the side the edge comes
+   from, first `line` pixels of rgb[0], 3 `line` of rgb[1], 2 of rgb[2].
+   What is then shown is kept for the next frame, w by h of its pixels.
+   `last` is where the game keeps its own copy of those, `stride` words a
+   row, for the frames it draws itself; held, that copy is of the last
+   picture shown, which a back end that has none of its own takes. */
+struct fr_fade { const uint32_t *last; int32_t stride, w, h, keep, way, edge, line; uint32_t rgb[3]; int32_t held; };
 
 /* An FR_OP_CAST (cast.c's cs_end): img is where its mask's filled cells
    start in `cells`, a byte each, and v, from 0: each pixel's ray across the
@@ -131,10 +192,10 @@ struct fr_sun {
 
 /* what a frame drew that a list does not hold: */
 #define FR_LACKS_ROOM     1            /* a polygon past its room */
-#define FR_LACKS_FINISH   2            /* the dither, the flat finish, the roll, colours of their own */
+#define FR_LACKS_FINISH   2            /* the dither, the flat finish of a picture of one size or a material on it, the roll, colours of their own */
 #define FR_LACKS_LAID     8            /* dr_soft */
 #define FR_LACKS_SLANT    16           /* dr_img_aniso's taps */
-#define FR_LACKS_TINT     32           /* DR_TINT */
+#define FR_LACKS_TINT     32           /* DR_TINT on a picture of one size */
 #define FR_LACKS_READ     64           /* dr_mark or dr_nbuf, which the game reads back */
 #define FR_LACKS_SHADOW   128          /* a town's (place.h's city), a painted card's, a part's own by sh_area (shadow.h), or sh_light past FR_LIST_SUNS */
 #define FR_LACKS_DRAWN    256          /* something that filled fr_z by itself, not through dr_poly */
@@ -144,7 +205,7 @@ struct fr_list {
     const struct fr_limg *img;         /* and the images */
     uint32_t nv, ntri, nimg;           /* how many: ntri counts corners, three a triangle */
     uint32_t lacks;                    /* FR_LACKS_ bits */
-    const uint32_t *lut;               /* the clean finish's colours: [FR_RAMPS][256], 0x00RRGGBB */
+    const uint32_t *lut;               /* the clean finish's colours: [FR_RAMPS][256], 0x00RRGGBB; or while `flat`, [4] of those */
     const uint32_t *sky;               /* the sky, finished, w x h, 0xLLRRGGBB, L its level under any overlay; 0: it is all in sky_row and the rest */
     int32_t img_dark;                  /* frame.h's fr_img_dark: an image's light at level 0, of 256 */
     int32_t w, h, f;                   /* the picture's size, and VW_F */
@@ -172,6 +233,24 @@ struct fr_list {
     const uint8_t *mats;               /* tx_mat, two bytes each, the second its contrast; */
     uint32_t tiles_made;               /* and another when tex_make has made the tiles again */
     uint32_t nsun;                     /* sun's: how many, FR_LIST_SUNS at most, all of the same levels */
+    uint32_t stride, has;              /* a corner's bytes, and its FR_HAS_ bits */
+    /* a sized picture's; 0, but empty, for any other: */
+    int32_t sized;                     /* 1 it is one: its images are filtered, its edges smoothed; */
+    int32_t empty;                     /* 1 no world was drawn, and what the game laid is all there is */
+    int32_t wx0, wy0, wx1, wy1;        /* the window, black round it (frame.h's fr_window) */
+    int32_t tilted, top, bottom, fall, most, sat;   /* frame.c's struct tilted and the saturation, while tilted is 1 */
+    const uint8_t *laid;               /* a byte a band of FR_BAND rows: 0, all its pixels are FR_CLEAR; or 0, for all of them */
+    int32_t fades;                     /* 1 fade is this frame's */
+    struct fr_fade fade;
+    uint32_t sky_seg;                  /* the segment now when sky_draw was called: what was blended over before has
+                                          for its fog's colour the sky's ramp at its share of the light (a word's
+                                          bits 24 to 31), as no sky had given it its own */
+    int32_t flat;                      /* 1 the flat finish (frame.h's struct look): a fog f is e = (3 f + 128) >> 8
+                                          steps of three, a ramp's colour lut[e]'s, with no sky in it; an image's
+                                          goes e hazemax / 3 of 255 of the way to haze, cut to whole ones */
+    uint32_t haze, hazemax;
+    uint32_t tones[2];                 /* and how many entries each ramp has, four bits each: a shadow there takes whole
+                                          steps of its 255 / (n - 1), at least one (shadow.c's share) */
 };
 extern struct fr_list fr_list;
 extern int fr_listing;                 /* set from fr_clear to fr_finish of a listed frame */
@@ -188,6 +267,28 @@ uint32_t fr_list_seg(void);            /* what is drawn from here on is apart fr
 uint8_t *fr_list_cells(uint32_t n);    /* cast.c's: room for n of a mask's cells, or 0 */
 void fr_list_cut(int kind);
 void fr_list_uncut(void);
+#if RD_BANDS
+/* ---- a sized game's own, in a listed frame, in place of jobs it would
+   have kept ----
+
+   While fr_listing (the world's, between fr_clear and fr_finish): */
+/* the pixels from (x0, y0) to before (x1, y1), behind all else: w their
+   word (FR_WORD), over the sky and over nothing that is there already */
+void fr_list_far(int x0, int y0, int x1, int y1, uint32_t w);
+/* all that is drawn, the sky too, a / 256 of the way to rgb, and farther
+   off than anything drawn after */
+void fr_list_veil(uint32_t rgb, int a);
+/* While fr_list.listed, after fr_finish, before anything is laid on it:
+   the picture bent by a ring widening from (x, y), of radius r, its band
+   `width` pixels inside it. Each pixel behind the depth z takes the
+   colour of one farther out on its row, also behind it: where the row
+   crosses the band from s to e from the middle, the pixel d from the
+   middle that of d + (d - s) (e - d) / (1 + 2 (e - s)), at most width / 6
+   out. */
+void fr_list_bend(int x, int y, int r, int width, int32_t z);
+/* last of all */
+void fr_list_fade(const struct fr_fade *f);
+#endif
 #endif
 
 #endif

@@ -4,6 +4,7 @@
 #include "draw.h"
 #include "cast.h"
 #include "shadow.h"
+#include "list.h"
 
 #ifndef MD_VERTS
 #define MD_VERTS  16384
@@ -1541,6 +1542,10 @@ static int body_early(const struct md_model *o, const struct view *v, int32_t x,
 
 #ifdef FLOP_DEV
     if (dr_none)
+        return 0;
+#endif
+#if RD_LIST
+    if (fr_listing)                    /* in its place in the list */
         return 0;
 #endif
     if (!md_early || RD_INDOORS || dr_lamp)

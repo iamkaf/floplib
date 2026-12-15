@@ -1996,8 +1996,8 @@ static void list_poly(const struct dv *v, const struct sv *s, int n, int ramp, i
 
     fr_list.lacks |= (!img && st->soft ? FR_LACKS_LAID : 0)
         | (img && st->aniso > 1 && img->mips && !img->cutoff ? FR_LACKS_SLANT : 0) | (dr_mark || dr_nbuf ? FR_LACKS_READ : 0)
-        | (st->on && share(st, ramp) == 255 ? FR_LACKS_SHADOW : 0);
-#if RD_TINT
+        | (st->on && share(st, ramp) == 255 ? FR_LACKS_SHADOW : 0) | (tx && !img && flat ? FR_LACKS_FINISH : 0);
+#if RD_TINT && !RD_BANDS
     fr_list.lacks |= cull & DR_TINT ? FR_LACKS_TINT : 0;
 #endif
     (void)cull;
@@ -2016,15 +2016,30 @@ static void list_poly(const struct dv *v, const struct sv *s, int n, int ramp, i
     im |= fr_list.seg << 24;
     const uint32_t lit = shade ? 0 : share(st, ramp) << 24;
     ramp = shade ? st->decal : ramp;
-    int32_t u = img ? v->u & ~0xffff : 0, t = img ? v->v & ~0xffff : 0;
+#if RD_BANDS                            /* dr_img_box, in whole texels, its coordinates as they are; or all of it, its image repeats */
+    const int all = !st->box[0] && !st->box[1] && st->box[2] == 0xffffffffu && st->box[3] == 0xffffffffu;
+#else
+    const int all = 1;
+#endif
+    const int32_t u = img && all ? v->u & ~0xffff : 0, t = img && all ? v->v & ~0xffff : 0;
     for (int k = 0; k < m; k++) {
         const int i = lay ? at[k] : k;
-        o[k] = (struct fr_lv){ v[i].c.r, v[i].c.u, v[i].c.a < VW_NEAR ? VW_NEAR : v[i].c.a,
-                               FR_WORD(ramp, s[i].l >> 16, 0, s[i].f >> 16) | lit, img ? v[i].u - u : tx ? (int32_t)s[i].s : 0, img ? v[i].v - t : tx ? (int32_t)s[i].t : 0, im };
+        o[k] = (struct fr_lv){ .r = v[i].c.r, .u = v[i].c.u, .a = v[i].c.a < VW_NEAR ? VW_NEAR : v[i].c.a,
+                               .w = FR_WORD(ramp, s[i].l >> 16, 0, s[i].f >> 16) | lit, .s = img ? v[i].u - u : tx ? (int32_t)s[i].s : 0,
+                               .t = img ? v[i].v - t : tx ? (int32_t)s[i].t : 0, .im = im };
         if (lay) {
             const i64 z = s[i].z + ((slope[0] * (by[k] & 1 ? -LAY_REACH : LAY_REACH) + slope[1] * (by[k] & 2 ? -LAY_REACH : LAY_REACH)) >> (16 + SUB));
             o[k].s = (int32_t)(z < 1 ? 1 : z > 0x7fffffff ? 0x7fffffff : z), o[k].im |= by[k];
         }
+#if RD_BANDS
+        if (img) {
+            o[k].lo = all ? 0 : st->box[0] >> 16 | st->box[1] >> 16 << 16;
+            o[k].hi = all ? 0xffffffffu : st->box[2] >> 16 | st->box[3] >> 16 << 16;
+        }
+#endif
+#if RD_TINT
+        o[k].tint = (uint32_t)s[i].rg >> 16 | (uint32_t)s[i].bg >> 16 << 8;
+#endif
     }
 }
 #endif

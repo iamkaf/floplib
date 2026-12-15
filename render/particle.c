@@ -3,6 +3,7 @@
 #include "../floplib.h"
 #include "particle.h"
 #include "draw.h"
+#include "list.h"
 
 #define STEP (16 * FLOP_HZ)            /* Q16 m/s to Q12 m a tick */
 
@@ -479,7 +480,11 @@ static void mist_draw(const struct pt_pool *f, const struct view *v, int32_t far
             alpha = alpha * (c.a - r) / (2 * r);
         if (!alpha)
             continue;
+#if RD_LIST
+        struct mist now, *m = fr_listing ? &now : fr_defer(mist_job, y - w, y + w, sizeof *m);
+#else
         struct mist *m = fr_defer(mist_job, y - w, y + w, sizeof *m);
+#endif
         if (!m)
             continue;
         uint32_t turn = (uint16_t)(b->seed * 256 + (i64)b->spin * b->age / 8);
@@ -487,6 +492,18 @@ static void mist_draw(const struct pt_pool *f, const struct view *v, int32_t far
         m->dx = fx_cos(turn) * 64 / w, m->dy = fx_sin(turn) * 64 / w;
         m->front = (int)(FR_ZK / clampi_pt(c.a - r, VW_NEAR, c.a));
         m->back = (int)(FR_ZK / (c.a + r));
+#if RD_LIST
+        if (fr_listing) {              /* kept (list.h's FR_OP_MIST) */
+            const int x0 = x - w < 0 ? 0 : x - w, y0 = y - w < 0 ? 0 : y - w, x1 = x + w > FR_W ? FR_W : x + w, y1 = y + w > FR_H ? FR_H : y + w;
+            struct fr_op *o = y0 < y1 ? fr_list_op(FR_OP_MIST, x0, y0, x1, y1) : 0;
+            if (o) {
+                const int32_t to[9] = { m->x, m->y, m->r, m->dx, m->dy, alpha, m->front, m->back, (int32_t)fr_colour(t->ramp, 255) };
+                __builtin_memcpy(o->v, to, sizeof to);
+                o->img = (const uint32_t *)(const void *)f->mist;
+            }
+            continue;
+        }
+#endif
         if (!asked)
             clear = mist_clear(f->mist), asked = 1;
         m->mask = f->mist, m->clear = clear, m->alpha = alpha, m->rgb = fr_colour(t->ramp, 255);

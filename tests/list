@@ -21,6 +21,16 @@ for cc in gcc clang; do
         echo "tests/list: $cc: a build without RD_LIST holds the list" >&2
         exit 1
     fi
+    for f in render/draw.c render/frame.c render/model.c render/sky.c render/cast.c render/decal.c render/particle.c render/ink.c; do   # a picture of the window's size
+        for list in 0 1; do
+            $cc -std=c11 -Os -ffreestanding -fno-builtin -Wall -Wextra -Werror -DRD_LIST=$list -DRD_CLEAN=1 -DRD_TINT=1 -DMD_POSED=1 \
+                -DGAME_MAX_W=1280 -DGAME_MAX_H=800 -include example/manifest.h -I tests -I . -c "$f" -o "$out/$(basename "$f" .c)-sized-$list.o"
+        done
+    done
+    if nm "$out"/*-sized-0.o | grep -i ' [a-z] .*list_'; then
+        echo "tests/list: $cc: a sized build without RD_LIST holds the list" >&2
+        exit 1
+    fi
     for list in 0 1; do
         # shellcheck disable=SC2086
         $cc -O2 -Wall -Wextra -Werror -DRD_CLEAN=1 -DRD_LIST=$list -I tests -I . -o "$out/list-$list" tests/list.c $files -lm

@@ -96,9 +96,6 @@ extern int fr_w, fr_h;
 #ifndef RD_LIST                        /* 1: a frame can be kept as a list, for a GPU (list.h), in a build that is on no floppy */
 #define RD_LIST   0
 #endif
-#if RD_LIST && RD_BANDS
-#error "RD_LIST: a sized picture's bands keep no list (frame.h)"
-#endif
 #define FR_ZK     ((int64_t)1 << 38)   /* fr_z = FR_ZK / ahead */
 
 /* ramp and overlay ramp 0 .. 15, level and overlay amount 0 .. 255; the

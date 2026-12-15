@@ -35,7 +35,8 @@ static inline void put(uint32_t *q, uint32_t rgb, uint32_t a)
 {
     uint32_t o = *q;
     *q = (((o & 0xff00ffu) * (256 - a) + (rgb & 0xff00ffu) * a) >> 8 & 0xff00ffu)
-         | (((o & 0xff00u) * (256 - a) + (rgb & 0xff00u) * a) >> 8 & 0xff00u);
+         | (((o & 0xff00u) * (256 - a) + (rgb & 0xff00u) * a) >> 8 & 0xff00u)
+         | (RD_LIST ? (o >> 24) * (256 - a) >> 8 << 24 : 0);   /* what shows through it, in a listed frame (list.h) */
 }
 
 /* ---- boxes */
