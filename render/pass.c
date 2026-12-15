@@ -1,0 +1,302 @@
+/* pass.c: what a game lays over a whole frame (pass.h), on the frame's
+   buffers or kept for a GPU (list.h's struct fr_op, web/gpu.js, which
+   does these sums over again: change both). */
+
+#include "game.h"
+#include "pass.h"
+#include "frame.h"
+#include "../base/fix.h"
+
+#if RD_BANDS
+#error "render/pass.c is for a picture drawn at once, not in bands (frame.h)"
+#endif
+
+static int least(int a, int b) { return a < b ? a : b; }
+static int most(int a, int b) { return a > b ? a : b; }
+
+/* ---- an image over what is drawn ---- */
+
+void fr_lay(const struct view *v, const struct fr_laid *l)
+{
+    const int n = l->axis, u = n == 0 ? 2 : 0, w = n == 1 ? 2 : 1;   /* the box's thickness; across the image; down it */
+    int x0 = FR_W, y0 = FR_H, x1 = 0, y1 = 0;
+    struct vw_rays d;
+
+    for (int j = 0; j < 8; j++) {
+        int32_t q[3];
+        for (int k = 0; k < 3; k++)
+            q[k] = l->p[k] + (j >> k & 1 ? 1 : -1) * (k == n ? l->depth : l->r);
+        struct cam c = vw_cam(v, q[0], q[1], q[2]);
+        if (c.a < VW_NEAR)
+            return;
+        i64 x = FR_W / 2 + (i64)c.r * VW_F / c.a, y = FR_H / 2 - (i64)c.u * VW_F / c.a;
+        x0 = x < x0 ? (int)x : x0, x1 = x > x1 ? (int)x : x1;
+        y0 = y < y0 ? (int)y : y0, y1 = y > y1 ? (int)y : y1;
+    }
+    x0 = most(x0, 0), y0 = most(y0, 0), x1 = least(x1, FR_W - 1), y1 = least(y1, FR_H - 1);
+    if (x0 > x1 || y0 > y1)
+        return;
+    /* Where what is at a pixel lies: the eye and its ray, Q30, times how
+       far ahead it is. */
+    vw_depth_rays(v, &d);
+    for (int k = 0; k < 3; k++)
+        d.o[k] = d.o[k] * 32768 / VW_F, d.x[k] = d.x[k] * 32768 / VW_F, d.y[k] = d.y[k] * 32768 / VW_F;
+    const int32_t off[3] = { v->x - l->p[0], v->y - l->p[1], v->z - l->p[2] };
+    const i64 r = l->r, texels = ((i64)l->side << 29) / r;
+#if RD_LIST
+    if (fr_listing) {
+        struct fr_op *o = fr_list_op(FR_OP_LAY, x0, y0, x1 + 1, y1 + 1);
+        const int to[3] = { u, w, n };
+        if (o) {
+            for (int k = 0; k < 3; k++)
+                o->v[k] = (int32_t)(d.o[to[k]] >> 2), o->v[3 + k] = (int32_t)(d.x[to[k]] >> 2), o->v[6 + k] = (int32_t)(d.y[to[k]] >> 2), o->v[9 + k] = off[to[k]];
+            o->v[12] = l->r, o->v[13] = l->depth, o->v[14] = l->side, o->v[15] = l->at - l->p[n];
+            o->v[16] = l->light | l->pane << 8 | (w == 1) << 9;
+            o->img = l->img;
+        }
+        return;
+    }
+#endif
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++) {
+            int i = y * FR_W + x;
+            int32_t z = fr_z[i];
+            if (z <= 1 || fr_iz[i] != z)
+                continue;
+            i64 ru = d.o[u] + d.x[u] * x + d.y[u] * y, rw = d.o[w] + d.x[w] * x + d.y[w] * y, rn = d.o[n] + d.x[n] * x + d.y[n] * y;
+            i64 h = (i64)off[n] * z + rn * 256, lim = (i64)l->depth * z, du, dw;
+            if (h < -lim || h > lim)
+                continue;
+            if (l->pane && rn) {
+                i64 s = l->at - l->p[n] - off[n];
+                du = off[u] + ru * s / rn, dw = off[w] + rw * s / rn;
+            } else {
+                i64 a = FR_ZK / z;
+                du = off[u] + (ru * a >> 30), dw = off[w] + (rw * a >> 30);
+            }
+            if (du < -r || du >= r || dw < -r || dw >= r)
+                continue;
+            int tx = (int)((du + r) * texels >> 30), ty = (int)((dw + r) * texels >> 30);
+            uint32_t c = l->img[(w == 1 ? l->side - 1 - ty : ty) * l->side + tx], al = c >> 24;
+            if (!al)
+                continue;
+            uint32_t o = fr_ic[i], m = o & 0xff000000u, g = fr_g[i], lv = g >> 8 & 255;
+            for (int sh = 0; sh < 24; sh += 8)
+                m |= ((o >> sh & 255) * (255 - al) + (c >> sh & 255) * al) / 255 << sh;
+            fr_ic[i] = m;
+            lv = (lv * (255 - al) + l->light * al) / 255;
+            fr_g[i] = (g & ~0xff00u) | lv << 8;
+        }
+}
+
+/* ---- a hole, and what is drawn through it ---- */
+
+static uint8_t mask[FR_MAX_W * FR_MAX_H];
+static int32_t depth[FR_MAX_W * FR_MAX_H];
+
+int fr_open(const struct dv *d, int n, int ramp)
+{
+    const struct dr_img *img = dr_img;
+
+    dr_img = 0;
+#if RD_LIST
+    if (fr_listing) {
+        uint32_t was = fr_list.ntri;
+        fr_list_cut(FR_CUT_HOLE);
+        dr_poly(d, n, ramp, DR_OWN | DR_FLAT);
+        dr_img = img;
+        if (fr_list.ntri == was) {
+            fr_list_uncut();
+            return 0;
+        }
+        fr_list_cut(FR_CUT_IN);
+        return 1;
+    }
+#endif
+    uint8_t *mark = dr_mark;
+    dr_mark = mask;
+    dr_box[0] = FR_W, dr_box[1] = FR_H;
+    dr_box[2] = dr_box[3] = 0;
+    dr_poly(d, n, ramp, DR_OWN | DR_FLAT);
+    dr_mark = mark;
+    dr_img = img;
+    if (!dr_box[3])
+        return 0;
+    /* behind the hole nothing is drawn yet; all else is nearer than anything */
+    for (int i = 0; i < FR_W * FR_H; i++)
+        depth[i] = fr_z[i], fr_z[i] = mask[i] ? 0 : INT32_MAX;
+    return 1;
+}
+
+void fr_shut(void)
+{
+#if RD_LIST
+    if (fr_listing) {
+        fr_list_cut(FR_CUT_OUT);
+        return;
+    }
+#endif
+    for (int i = 0; i < FR_W * FR_H; i++) {
+        if (!mask[i])
+            fr_z[i] = depth[i];
+        mask[i] = 0;
+    }
+}
+
+/* ---- the shadows under what stands on a floor ---- */
+
+/* each in the eye's own level frame: right, ahead, and how far below */
+static struct shadow { int32_t r, h, y, radius, strength; } kept[96];
+static int nkept;
+
+void fr_shadow(const struct view *v, int32_t x, int32_t y, int32_t z, int32_t radius, int strength)
+{
+    i64 dx = x - v->x, dz = z - v->z;
+    struct shadow p = { (int32_t)((dx * v->cy - dz * v->sy) >> 14), (int32_t)((dx * v->sy + dz * v->cy) >> 14), v->y - y, radius, strength };
+
+    if (p.y > 0 && radius > 0 && nkept < (int)(sizeof kept / sizeof *kept))
+        kept[nkept++] = p;
+}
+
+#if RD_LIST
+/* the box on the picture a shadow lies in: its square's corners, or all of it with one behind the eye */
+static void shadow_box(const struct view *v, const struct shadow *p, int b[4])
+{
+    b[0] = FR_W, b[1] = FR_H, b[2] = b[3] = 0;
+    for (int j = 0; j < 4; j++) {
+        i64 h = p->h + (j & 1 ? p->radius : -p->radius), r = p->r + (j & 2 ? p->radius : -p->radius);
+        i64 a = (h * v->cp - (i64)p->y * v->sp) >> 14, u = (h * v->sp + (i64)p->y * v->cp) >> 14;
+        if (a < VW_NEAR) {
+            b[0] = b[1] = 0, b[2] = FR_W, b[3] = FR_H;
+            return;
+        }
+        i64 x = FR_W / 2 + r * VW_F / a, y = FR_H / 2 + u * VW_F / a;
+        x = x < 0 ? 0 : x > FR_W ? FR_W : x, y = y < 0 ? 0 : y > FR_H ? FR_H : y;
+        b[0] = least(b[0], (int)x), b[1] = least(b[1], (int)y), b[2] = most(b[2], (int)x), b[3] = most(b[3], (int)y);
+    }
+    b[0] = most(b[0] - 2, 0), b[1] = most(b[1] - 2, 0), b[2] = least(b[2] + 2, FR_W), b[3] = least(b[3] + 2, FR_H);
+}
+#endif
+
+void fr_shadows(const struct view *v)
+{
+    for (int j = 0; j < nkept; j++) {
+        struct shadow p = kept[j];
+        const int32_t r2 = p.radius * p.radius;
+#if RD_LIST
+        if (fr_listing) {
+            int b[4];
+            shadow_box(v, &p, b);
+            struct fr_op *o = b[0] < b[2] && b[1] < b[3] ? fr_list_op(FR_OP_SHADOW, b[0], b[1], b[2], b[3]) : 0;
+            if (o)
+                o->v[0] = p.r, o->v[1] = p.h, o->v[2] = p.y, o->v[3] = p.radius, o->v[4] = p.strength, o->v[5] = v->sp, o->v[6] = v->cp;
+            continue;
+        }
+#endif
+        /* A row of a level floor is one depth. What is on it is darkened,
+           its image and all, and not what stands before it. */
+        for (int row = 0; row < FR_H; row++) {
+            int down = (2 * row + 1 - FR_H) * v->cp - 2 * VW_F * v->sp;
+            if (down <= 0)
+                continue;
+            i64 deep = (i64)p.y * (2 * VW_F) * FX_ONE / down;
+            if (deep < VW_NEAR || deep > 40 * FX_M)
+                continue;
+            int a = (int)deep;
+            int dh = (int)(((i64)a * FX_ONE + (i64)p.y * v->sp) / v->cp - p.h);
+            if (dh >= p.radius || dh <= -p.radius)
+                continue;
+            int x0 = most(0, FR_W / 2 + (p.r - p.radius) * VW_F / a - 1);
+            int x1 = least(FR_W, FR_W / 2 + (p.r + p.radius) * VW_F / a + 1);
+            int z = (int)(FR_ZK / a);
+            for (int x = x0; x < x1; x++) {
+                int i = row * FR_W + x, off = fr_z[i] - z;
+                if (off > z / 200 || off < -(z / 200))
+                    continue;
+                int dx = (2 * x + 1 - FR_W) * a / (2 * VW_F) - p.r;
+                int d = dx * dx + dh * dh;
+                if (d >= r2)
+                    continue;
+                int k = (int)((i64)(r2 - d) * 256 / r2);
+                int l = fr_g[i] >> 8 & 255;
+                fr_g[i] -= (uint32_t)((i64)l * p.strength * k * k >> 24) << 8;
+            }
+        }
+    }
+    nkept = 0;
+}
+
+/* ---- the finished picture ---- */
+
+static int spared(uint32_t c, const struct fr_spare *s)
+{
+    return (c >> 8 & 255) >= s->green && (c & 255) < s->blue && (c >> 16 & 255) < s->red;
+}
+
+void fr_dim(uint32_t *px, int x0, int y0, int x1, int y1, int keep, const struct fr_spare *spare)
+{
+    x0 = most(x0, 0), y0 = most(y0, 0), x1 = least(x1, FR_W), y1 = least(y1, FR_H);
+    if (x0 >= x1 || y0 >= y1)
+        return;
+#if RD_LIST
+    if (fr_list.listed) {              /* the GPU's picture by the op; what the game has laid, here */
+        struct fr_op *o = fr_list_op(FR_OP_DIM, x0, y0, x1, y1);
+        if (o)
+            o->v[0] = keep, o->v[1] = spare ? spare->green : 256, o->v[2] = spare ? spare->red : 0, o->v[3] = spare ? spare->blue : 0;
+        for (int y = y0; y < y1; y++)
+            for (uint32_t *p = px + y * FR_W + x0, *e = p + x1 - x0; p < e; p++)
+                if (*p != FR_CLEAR && !(spare && !(*p >> 24) && spared(*p, spare)))
+                    *p = (*p & 0xff000000u) | (fr_keep(*p, (uint32_t)keep) & 0xffffff);
+        return;
+    }
+#endif
+    for (int y = y0; y < y1; y++)
+        for (uint32_t *p = px + y * FR_W + x0, *e = p + x1 - x0; p < e; p++)
+            if (!spare || !spared(*p, spare))
+                *p = fr_keep(*p, (uint32_t)keep);
+}
+
+void fr_toward(uint32_t *px, const struct fr_hue *h)
+{
+    const int of = h->of;
+    int show = 0;                      /* how much of the GPU's picture shows through a pixel, of 256 */
+
+#if RD_LIST
+    if (fr_list.listed) {
+        struct fr_op *o = fr_list_op(FR_OP_TOWARD, 0, 0, FR_W, FR_H);
+        if (o)
+            for (int k = 0; k < 3; k++)
+                o->v[k] = h->to[k], o->v[3 + k] = h->by[k], o->v[6] = of;
+    }
+#endif
+    for (int i = 0; i < FR_W * FR_H; i++) {
+        uint32_t c = px[i];
+        int r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255;
+#if RD_LIST
+        if (fr_list.listed) {
+            if (c == FR_CLEAR)
+                continue;
+            show = (int)(c >> 24) + (int)(c >> 31);
+        }
+#endif
+        r += (h->to[0] * (256 - show) / 256 - r) * h->by[0] / of;
+        g += (h->to[1] * (256 - show) / 256 - g) * h->by[1] / of;
+        b += (h->to[2] * (256 - show) / 256 - b) * h->by[2] / of;
+        px[i] = (RD_LIST ? c & 0xff000000u : 0) | (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
+    }
+}
+
+#if RD_LIST
+void fr_list_glow(const struct fr_glow *k)
+{
+    struct fr_op *o = fr_list_op(FR_OP_GLOW, 0, 0, FR_W, FR_H);
+
+    if (!o)
+        return;
+    if (o != fr_list.op + fr_list.finished)
+        fr_list.lacks |= FR_LACKS_DRAWN;   /* only the finish's own picture is gathered */
+    o->v[0] = k->over, o->v[1] = k->warm_under, o->v[2] = k->warm, o->v[3] = k->cool;
+    for (int c = 0; c < 3; c++)
+        o->v[4 + c] = k->warm_by[c], o->v[7 + c] = k->cool_by[c];
+}
+#endif

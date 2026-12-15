@@ -3,8 +3,12 @@
    A long floor whose image repeats and has smaller copies, walls with an
    image of another shape, cut out rails before them, posts in the ramps'
    own tones, one of them glowing, a fog to the far end, and a sign whose
-   image is made again every half second; over the finished picture, a bar
-   and a frame of its own. The eye walks and turns on its own, and by a key.
+   image is made again every half second; and every pass of render/pass.h:
+   shadows under the posts, breath on a pane of glass, a hole in the end
+   wall with a place of its own behind it, the glow of what is bright, the
+   picture dimmed but for what is spared and drawn towards a colour; over
+   it, a bar, a card that lets some of the picture through and its drop
+   shadow, and a frame. The eye walks and turns on its own, and by a key.
 
    Broken on purpose, for the check to fail: -DSTALE=1 makes the sign's
    image again and does not say so (draw.h's dr_img_changed); -DOWN=1
@@ -14,6 +18,7 @@
 #include "floplib.h"
 #include "render/draw.h"
 #include "render/frame.h"
+#include "render/pass.h"
 #include "render/place.h"
 #include "render/scene.h"
 
@@ -54,6 +59,16 @@ static void sign(uint32_t n)
         sign_px[i] = (uint8_t)((((i & 63) + 5 * n) / 12 + (i >> 6) / 12 + n) % 5 * 50);
     if (!STALE || !n)
         dr_img_changed(img + 3);
+}
+
+static uint32_t breath[64 * 64];       /* thick in the middle of the pane, streaked */
+
+static void fog(uint32_t t)
+{
+    for (int i = 0; i < 64 * 64; i++) {
+        int x = i % 64 - 32, y = i / 64 - 32, a = 230 - (x * x + y * y) / 5 - (x + (int)t / 4) % 7 * 12;
+        breath[i] = a <= 0 ? 0 : (uint32_t)a << 24 | 0xd2d8d4;
+    }
 }
 
 static void images(void)
@@ -168,7 +183,25 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
             face(wall, 2 * 65536, 65536, img + 1, 2, 190);
             face(rail, 4 * 65536, 65536, img + 2, 3, 250);
             box(side * M(3), M(4 * i + 2), M(0.2), M(2), i % 4 == 3 ? 5 : 4, 220);
+            fr_shadow(&vw, side * M(3), 0, M(4 * i + 2), M(0.9), 160);
         }
+    fog(t);
+    fr_lay(&vw, &(struct fr_laid){ .p = { M(4.53), M(1.23), s.walk * 60 % (uint32_t)M(20) + M(6) }, .axis = 2, .r = M(1.9), .depth = M(3), .img = breath, .side = 64,
+                                   .light = 170, .pane = t / 40 & 1, .at = (int32_t)(s.walk * 60 % (uint32_t)M(20)) + M(4) });
+    {                                  /* the end wall, a door in it, and a hall behind the door */
+        const int32_t end[4][3] = { { M(-6), M(3), M(30) }, { M(6), M(3), M(30) }, { M(6), 0, M(30) }, { M(-6), 0, M(30) } };
+        const int32_t door[4][3] = { { M(-2.4), M(2.8), M(29.9) }, { M(2.4), M(2.8), M(29.9) }, { M(2.4), 0, M(29.9) }, { M(-2.4), 0, M(29.9) } };
+        const int32_t hall[4][3] = { { M(-3), M(1.6), M(80) }, { M(3), M(1.6), M(80) }, { M(1), 0, M(24) }, { M(-1), 0, M(24) } };
+        struct dv d[4];
+        face(end, 6 * 65536, 65536, img + 1, 2, 120);
+        for (int i = 0; i < 4; i++)
+            d[i] = (struct dv){ .c = vw_cam(&vw, door[i][0], door[i][1], door[i][2]) };
+        if (fr_open(d, 4, 2)) {
+            face(hall, 4 * 65536, 4 * 65536, img + 3, 3, 250);
+            fr_shut();
+        }
+    }
+    fr_shadows(&vw);
     {
         const int32_t hung[4][3] = { { M(-1), M(2.4), M(26) }, { M(1), M(2.4), M(26) }, { M(1), M(0.8), M(26) }, { M(-1), M(0.8), M(26) } };
         face(hung, 65536, 65536, img + 3, 3, 255);
@@ -184,6 +217,17 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
         fr_g[i] = fr_z[i] ? (fr_g[i] & 0x00ffff0fu) | RP_SKY << 4 | l << 24 : FR_WORD(RP_SKY, l, RP_SKY, 0);
     }
     fr_finish(pixels);
+    fr_glow(pixels, (struct fr_glow){ .over = 150, .warm_under = 110, .warm = 12, .cool = 2, .warm_by = { 1, 2, 8 }, .cool_by = { 3, 1, 2 } });
+    if (t % 50 > 25)
+        fr_dim(pixels, 0, 0, FR_W, FR_H, 150, &(struct fr_spare){ .green = 120, .red = 255, .blue = 140 });
+    for (int y = 0; y < 90; y++)       /* a card, its shadow, and a pane of it you see through */
+        for (int x = 0; x < 120; x++) {
+            uint32_t *o = pixels + (y + 40) * FR_W + x + 40;
+            *o = x > 112 || y > 82 ? fr_keep(*o, 110) : x > 60 ? fr_mix(*o, 0xd8b888, 80) : 0xf0e8d8;
+        }
+    fr_dim(pixels, 100, 20, 420, 60, 90, 0);
+    if (t % 70 > 40)
+        fr_toward(pixels, &(struct fr_hue){ .to = { 255, 238, 196 }, .by = { 10, 8, 5 }, .of = 40 });
     for (int y = 0; y < FR_H; y++)
         for (int x = 0; x < FR_W; x++)
             if (x < 3 || x >= FR_W - 3 || (y > 330 && y < 350 && x > 20 && x < 20 + (int)(t % 200)))

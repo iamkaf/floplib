@@ -637,6 +637,9 @@ static uint32_t list_tri[3 * FR_LIST_VERTS];
 static struct fr_limg list_img[FR_LIST_IMGS];
 static uint16_t list_at[2 * FR_LIST_IMGS];   /* where each image is in list_img, 1 on, by its hash */
 static uint32_t list_sky[FR_MAX_W * FR_MAX_H];
+static struct fr_op list_op[FR_LIST_OPS];
+static struct fr_cut list_cut[FR_LIST_CUTS];
+static uint32_t seg_from;              /* the corners when the segment began */
 static int list_armed;
 int fr_listing;
 struct fr_list fr_list;
@@ -683,17 +686,44 @@ uint32_t fr_list_img(const struct dr_img *m)
     }
 }
 
+struct fr_op *fr_list_op(int kind, int x0, int y0, int x1, int y1)
+{
+    if (fr_listing && fr_list.nv != seg_from)   /* what was drawn since the last pass, before this one */
+        fr_list.seg++, seg_from = fr_list.nv;
+    if (fr_list.nop == FR_LIST_OPS || fr_list.seg > 255) {
+        fr_list.lacks |= FR_LACKS_ROOM;
+        return 0;
+    }
+    list_op[fr_list.nop] = (struct fr_op){ .kind = kind, .seg = (int32_t)fr_list.seg, .x0 = x0, .y0 = y0, .x1 = x1, .y1 = y1 };
+    return list_op + fr_list.nop++;
+}
+
+void fr_list_cut(int kind)
+{
+    if (fr_list.ncut == FR_LIST_CUTS)
+        fr_list.lacks |= FR_LACKS_ROOM;
+    else
+        list_cut[fr_list.ncut++] = (struct fr_cut){ fr_list.ntri, kind };
+}
+
+void fr_list_uncut(void)
+{
+    fr_list.ncut -= fr_list.ncut > 0;
+}
+
 static void list_begin(void)
 {
+    fr_list.listed = 0;
     fr_listing = list_armed;
     if (!fr_listing)
         return;
-    fr_list = (struct fr_list){ .v = list_v, .tri = list_tri, .img = list_img, .sky = list_sky,
+    fr_list = (struct fr_list){ .v = list_v, .tri = list_tri, .img = list_img, .sky = list_sky, .op = list_op, .cut = list_cut,
                                 .w = FR_W, .h = FR_H, .f = VW_F };
 #if RD_CLEAN
     fr_list.lut = &lut[0][0];
 #endif
     __builtin_memset(list_at, 0, sizeof list_at);
+    seg_from = 0;
 }
 
 /* the sky alone, which is the fog's colour too, and the game's own pixels clear */
@@ -705,6 +735,7 @@ static void list_end(uint32_t *pixels)
         drawn |= fr_z[k];
     fr_list.lacks |= drawn ? FR_LACKS_DRAWN : 0;
     fr_list.img_dark = (int32_t)img_dark;
+    fr_list.finished = fr_list.nop;
     if (!RD_CLEAN || flat || fr_roll || nobox || ntrect)
         fr_list.lacks |= FR_LACKS_FINISH;
     fr_listing = 0;
@@ -813,7 +844,6 @@ void fr_finish(uint32_t *pixels)
     int x, y, k;
 
 #if RD_LIST
-    fr_list.listed = 0;
     if (fr_listing) {
         list_end(pixels);
         return;

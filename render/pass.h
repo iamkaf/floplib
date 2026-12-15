@@ -1,0 +1,147 @@
+/* pass.h: what a game lays over a whole frame, each one call with two
+   forms: on the frame's own buffers, drawn by the core, or kept in the
+   frame's list (list.h) for a GPU to do the same sums. A game that calls
+   these in place of its own loops over fr_g, fr_z and the finished pixels
+   looks the same drawn either way; a floppy's build has the first form
+   alone. For a picture drawn at once (not frame.h's bands).
+
+   In the order a frame is drawn:
+
+     fr_clear, the world
+     fr_lay       an image over what is drawn in a box, or on a pane before it
+     fr_open      a hole in what is drawn, the far side drawn through it,
+     fr_shut      and back
+     fr_shadow    a soft round shadow under what stands on a floor, kept, and
+     fr_shadows   all that were, laid on what is drawn
+     the sky, fr_finish
+     fr_glow      the light round what is bright
+     fr_dim, fr_toward   all the picture, or a part, darker or nearer a colour
+     the game's own pixels: opaque, or by fr_keep and fr_mix, which read
+     what is under them
+
+   After fr_finish a listed frame's pixels hold only what the game lays
+   (FR_CLEAR elsewhere), and their top byte how much of the GPU's picture
+   shows through, so a pixel of the game's own has none, 0x00RRGGBB, and
+   one that keeps part of what is under it is made by fr_keep or fr_mix.
+   What reads the picture any other way finds it missing. */
+
+#ifndef RD_PASS_H
+#define RD_PASS_H
+
+#include "draw.h"
+#include "list.h"
+
+/* An image over what is drawn: on every pixel of an image's (dr_img)
+   within depth of p along axis (0, 1 or 2: x, y, z) and r of it along the
+   other two, the texel and its light eased towards the image's by its
+   alpha. Q12 metres. The image is side by side pixels, straight 0xAARRGGBB,
+   its texels across and down along (z, -y), (x, z) or (x, -y) (as
+   decal.h's); its light is light, 0 .. 255. pane 1: it is on a pane at `at`
+   along axis, and lies where the line of sight crosses that, whatever is
+   behind it in the box (breath on a glass door, on the shelves behind).
+   Nothing with the eye in the box or a corner of it behind. */
+struct fr_laid {
+    int32_t p[3], r, depth, at;
+    const uint32_t *img;
+    int side;
+    uint8_t axis, pane, light;
+};
+void fr_lay(const struct view *v, const struct fr_laid *l);
+
+/* A hole: where the polygon d, n corners as dr_poly takes them, shows past
+   what is drawn, everything behind it is taken away, and until fr_shut
+   only that hole is drawn in. 0 if none of it shows: nothing is opened, and
+   fr_shut is not called. One at a time. */
+int  fr_open(const struct dv *d, int n, int ramp);
+void fr_shut(void);
+
+/* A shadow on a level floor, round, darkest in the middle, its edge soft:
+   at (x, y, z), y the floor's, seen by v, of that radius and strength
+   (0 .. 255). fr_shadows darkens what lies on those floors, as deep as they
+   are within a two hundredth, and forgets them. v's pitch is fr_shadows's. */
+void fr_shadow(const struct view *v, int32_t x, int32_t y, int32_t z, int32_t radius, int strength);
+void fr_shadows(const struct view *v);
+
+/* Colours left as they are by fr_dim: green from `green` up, with red and
+   blue under theirs. Where the game's own pixel lets some of the picture
+   through (fr_keep, fr_mix), a listed frame asks it of the two apart. */
+struct fr_spare { uint8_t green, red, blue; };
+
+/* The finished picture from (x0, y0) to before (x1, y1), each channel
+   keep of 256 of what it was; spare 0, or what stays. */
+void fr_dim(uint32_t *px, int x0, int y0, int x1, int y1, int keep, const struct fr_spare *spare);
+
+/* All of it nearer a colour: each channel (red, green, blue) by `by` of
+   `of` of the way, cut to a whole step. */
+struct fr_hue { uint8_t to[3], by[3]; int of; };
+void fr_toward(uint32_t *px, const struct fr_hue *h);
+
+/* A pixel of the picture with keep of 256 of it left, 0 .. 256; and one k of
+   256 of the way to a colour. What shows through it, in a listed frame,
+   goes with it. */
+static inline uint32_t fr_keep(uint32_t c, uint32_t keep)
+{
+    return (RD_LIST ? (c >> 24) * keep >> 8 << 24 : 0) | ((c & 0xff00ff) * keep >> 8 & 0xff00ff) | ((c & 0xff00) * keep >> 8 & 0xff00);
+}
+
+static inline uint32_t fr_mix(uint32_t c, uint32_t to, int k)
+{
+    uint32_t r = ((c >> 16 & 255) * (256 - k) + (to >> 16 & 255) * k) >> 8;
+    uint32_t g = ((c >> 8 & 255) * (256 - k) + (to >> 8 & 255) * k) >> 8;
+    uint32_t b = ((c & 255) * (256 - k) + (to & 255) * k) >> 8;
+    return (RD_LIST ? (c >> 24) * (256 - k) >> 8 << 24 : 0) | r << 16 | g << 8 | b;
+}
+
+/* The light round what is bright, straight after fr_finish: every pixel
+   whose green is over `over` is gathered, warm if its blue is under
+   `warm_under`, else cool, in cells of 8 by 8, each counting for warm or
+   cool; blurred over the cells twice, and laid back smoothly, divided for
+   each channel (red, green, blue). Here, whole, so that a game's constants
+   are the compiler's. */
+struct fr_glow { uint8_t over, warm_under, warm, cool, warm_by[3], cool_by[3]; };
+#if RD_LIST
+void fr_list_glow(const struct fr_glow *k);
+#endif
+static inline void fr_glow(uint32_t *px, const struct fr_glow k)
+{
+    enum { W = FR_MAX_W / 8, H = FR_MAX_H / 8 };
+    static uint32_t a[H][W], b[H][W];
+    const int w = FR_W / 8, h = FR_H / 8;
+
+#if RD_LIST
+    if (fr_list.listed) {
+        fr_list_glow(&k);
+        return;
+    }
+#endif
+    __builtin_memset(a, 0, sizeof a);
+    for (int i = 0; i < FR_W * FR_H; i++) {
+        uint32_t c = px[i];
+        if ((c >> 8 & 255) > k.over)
+            a[i / FR_W / 8][i % FR_W / 8] += (c & 255) < k.warm_under ? (uint32_t)k.warm << 16 : k.cool;
+    }
+    for (int pass = 0; pass < 2; pass++) {
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                b[y][x] = a[y][x ? x - 1 : 0] + 2 * a[y][x] + a[y][x + 1 < w ? x + 1 : w - 1];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                a[y][x] = (b[y ? y - 1 : 0][x] + 2 * b[y][x] + b[y + 1 < h ? y + 1 : h - 1][x]) >> 4 & 0x0fff0fff;
+    }
+    for (int y = 0; y < FR_H; y++) {
+        int v = y < 4 ? 0 : y - 4, r = v / 8, s = r + 1 < h ? r + 1 : h - 1;
+        for (int x = 0; x < FR_W; x++) {
+            int u = x < 4 ? 0 : x - 4, l = u / 8, m = l + 1 < w ? l + 1 : w - 1;
+            if (!(a[r][l] | a[s][l] | a[r][m] | a[s][m]))
+                continue;
+            uint32_t q = (a[r][l] * (8 - u % 8) + a[r][m] * (u % 8)) * (8 - v % 8) + (a[s][l] * (8 - u % 8) + a[s][m] * (u % 8)) * (v % 8);
+            uint32_t cool = (q & 65535) / 64, warm = q >> 22, c = px[y * FR_W + x];
+            uint32_t R = (c >> 16) + warm / k.warm_by[0] + cool / k.cool_by[0];
+            uint32_t G = (c >> 8 & 255) + warm / k.warm_by[1] + cool / k.cool_by[1];
+            uint32_t B = (c & 255) + warm / k.warm_by[2] + cool / k.cool_by[2];
+            px[y * FR_W + x] = (R > 255 ? 255 : R) << 16 | (G > 255 ? 255 : G) << 8 | (B > 255 ? 255 : B);
+        }
+    }
+}
+
+#endif

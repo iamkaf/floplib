@@ -20,10 +20,14 @@
 //   through the image's own colours; far off, from the image's own smaller
 //   copies, the level picked per pixel with draw.c's ordered pattern.
 //   Nothing is filtered.
-// - The finish is one pass over the picture, in whole numbers: a texel lit
-//   by its level, or the ramp's colour at it, the sky's colour over it by
-//   its fog, the sky where nothing is drawn, and over that what the game
-//   laid (list.h's FR_CLEAR).
+// - The finish is one pass over the picture, in whole numbers: what
+//   pass.h's calls laid on what was drawn before them (a triangle's segment
+//   says which), then a texel lit by its level, or the ramp's colour at it,
+//   the sky's colour over it by its fog, and the sky where nothing is
+//   drawn.
+// - Then pass.h's calls on the finished picture, its glow gathered and
+//   blurred in two small pictures first, and over it what the game laid,
+//   each pixel's top byte saying how much shows through (FR_CLEAR: all).
 //
 // An image is copied once and again when its `changed` does.
 "use strict";
@@ -39,6 +43,7 @@ function flopGpu(X) {
     void main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0, 0, 1); }`;
   const HEAD = `#version 300 es
     precision highp float; precision highp int; precision highp usampler2D; precision highp sampler2D;
+    const float ZK = 274877906944.0, ZONE = 2147483648.0;   /* FR_ZK; the depth that is 1 in the buffer */
     uint at(usampler2D s, uint i) { return texelFetch(s, ivec2(i & ${STORE - 1}u, i / ${STORE}u), 0).r; }
     `;
   const POLY_V = `${HEAD}
@@ -49,7 +54,7 @@ function flopGpu(X) {
     uniform vec3 view;                             /* the picture's width, its height, VW_F */
     uniform usampler2D images;
     out vec2 lf; out vec2 uv;
-    flat out uint ramp; flat out uvec4 img; flat out uint top;
+    flat out uint ramp; flat out uvec4 img; flat out uint top; flat out uint seg;
     void main() {
       /* where it lands, 1/256 pixel, cut to whole ones as setup() does; row 0, the picture's top, is the first */
       vec2 p = trunc(at3.xy * view.z * 256.0 / at3.z) * vec2(1, -1);
@@ -57,6 +62,7 @@ function flopGpu(X) {
       /* times ahead, and in the fragment over it again: straight across the picture */
       lf = vec2(word >> 8 & 255u, word >> 16 & 255u) * at3.z;
       ramp = word & 15u;
+      seg = image >> 24;
       uint i = image & 0xffffu;
       img = uvec4(0); top = 0u; uv = vec2(0);
       if (i != 0u) {
@@ -67,14 +73,14 @@ function flopGpu(X) {
     }`;
   const POLY_F = `${HEAD}
     in vec2 lf; in vec2 uv;
-    flat in uint ramp; flat in uvec4 img; flat in uint top;   /* img: its texels, its smaller copies, its colours; w: wlog, hlog, cutoff, mips */
+    flat in uint ramp; flat in uvec4 img; flat in uint top; flat in uint seg;   /* img: its texels, its smaller copies, its colours; w: wlog, hlog, cutoff, mips */
     uniform usampler2D bytes, words;
     layout(location = 0) out uint word; layout(location = 1) out uint texel;
     const uint bayer[16] = uint[16](0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u);
     void main() {
       uvec2 q = uvec2(clamp(floor(lf * gl_FragCoord.w + 0.5), 0.0, 255.0));
       vec2 dx = dFdx(uv) * 65536.0, dy = dFdy(uv) * 65536.0;
-      word = ramp | q.x << 8 | q.y << 16;
+      word = ramp | q.x << 8 | q.y << 16 | seg << 24;
       texel = 0u;
       if (img.w != 0u) {
         uint wl = img.w & 255u, hl = img.w >> 8 & 255u, l = 0u;
@@ -98,24 +104,112 @@ function flopGpu(X) {
         if (texel >> 24 < (img.w >> 16 & 255u)) discard;
         word |= 16u;
       }
-      gl_FragDepth = floor(gl_FragCoord.w * 274877906944.0) / 2147483648.0;   /* FR_ZK, of 2^31 */
+      gl_FragDepth = floor(gl_FragCoord.w * ZK) / ZONE;
     }`;
-  const FINISH_F = `${HEAD}
-    uniform usampler2D words, texels, sky, lut, laid;
-    uniform sampler2D depth;
-    uniform uint dark; uniform int rows;
-    out vec4 o;
+  const CLEAR_F = `#version 300 es
+    void main() { gl_FragDepth = 0.0; }`;
+  /* list.h's struct fr_op, six texels of four: o[0] kind, segment, x0, y0; o[1] x1, y1, image, v[0]; then v[1] on */
+  const OPS = `uniform highp isampler2D ops; uniform int from, to;
+    ivec4 op(int i, int k) { return texelFetch(ops, ivec2(k, i), 0); }
+    bool within(int i, ivec4 a, ivec2 p) { ivec2 e = op(i, 1).xy; return all(greaterThanEqual(p, a.zw)) && all(lessThan(p, e)); }
     uvec3 rgb(uint c) { return uvec3(c >> 16, c >> 8, c) & 255u; }
+    `;
+  const FINISH_F = `${HEAD}${OPS}
+    uniform usampler2D drawn, texels, sky, lut, words;
+    uniform sampler2D depth;
+    uniform uint dark; uniform ivec3 view;         /* the picture's size, VW_F */
+    out uvec4 o;
     void main() {
       ivec2 p = ivec2(gl_FragCoord.xy);
-      p.y = rows - 1 - p.y;                        /* the canvas's first row is its last */
       uvec3 s = rgb(texelFetch(sky, p, 0).r), c = s;
-      if (texelFetch(depth, p, 0).r > 0.0) {
-        uint w = texelFetch(words, p, 0).r, l = w >> 8 & 255u, f = w >> 16 & 255u;
-        c = (w & 16u) != 0u ? rgb(texelFetch(texels, p, 0).r) * (dark + ((256u - dark) * l + 127u) / 255u) >> 8
-                            : rgb(texelFetch(lut, ivec2(l, w & 15u), 0).r);
+      float z = texelFetch(depth, p, 0).r * ZONE;
+      if (z > 0.0) {
+        uint w = texelFetch(drawn, p, 0).r, l = w >> 8 & 255u, f = w >> 16 & 255u, image = w & 16u, seg = w >> 24;
+        uvec3 t = rgb(texelFetch(texels, p, 0).r);
+        for (int i = from; i < to; i++) {
+          ivec4 a = op(i, 0);
+          if (uint(a.y) <= seg || !within(i, a, p)) continue;
+          ivec4 b = op(i, 1), v1 = op(i, 2);
+          if (a.x == 1) {                          /* FR_OP_SHADOW: pass.c's fr_shadows */
+            int r = b.w, h = v1.x, y = v1.y, rad = v1.z, strength = v1.w;
+            ivec2 sc = op(i, 3).xy;
+            int down = (2 * p.y + 1 - view.y) * sc.y - 2 * view.z * sc.x;
+            if (down <= 0) continue;
+            float deep = floor(float(y) * float(2 * view.z) * 16384.0 / float(down));
+            if (deep < 409.0 || deep > 163840.0) continue;
+            int dh = int((deep * 16384.0 + float(y) * float(sc.x)) / float(sc.y)) - h;
+            float zf = floor(ZK / deep);
+            if (abs(dh) >= rad || abs(z - zf) > floor(zf / 200.0)) continue;
+            int dx = int(float(2 * p.x + 1 - view.x) * deep / float(2 * view.z)) - r, d = dx * dx + dh * dh, r2 = rad * rad;
+            if (abs(dx) >= rad || d >= r2) continue;
+            uint k = rad < 4096 ? uint(r2 - d) * 256u / uint(r2) : uint(float(r2 - d) * 256.0 / float(r2));
+            l -= l * uint(strength) * k * k >> 24;
+          } else if (image != 0u) {                /* FR_OP_LAY: pass.c's fr_lay */
+            ivec4 v5 = op(i, 3), v9 = op(i, 4), v13 = op(i, 5);
+            vec2 q = vec2(p);
+            vec3 ray = (vec3(b.w, v1.xy) + vec3(v1.zw, v5.x) * q.x + vec3(v5.yzw) * q.y) / 268435456.0, off = vec3(v9.xyz);
+            float rad = float(v9.w), deep = ZK / z;
+            int side = v13.y, how = v13.w;
+            if (abs(off.z + ray.z * deep) > float(v13.x)) continue;
+            if ((how & 256) != 0 && ray.z != 0.0) deep = (float(v13.z) - off.z) / ray.z;
+            vec2 at2 = floor((off.xy + ray.xy * deep + rad) * float(side) / (2.0 * rad));
+            if (any(lessThan(at2, vec2(0))) || any(greaterThanEqual(at2, vec2(side)))) continue;
+            if ((how & 512) != 0) at2.y = float(side - 1) - at2.y;
+            uint g = at(words, uint(b.z) + uint(at2.y) * uint(side) + uint(at2.x)), al = g >> 24;
+            t = (t * (255u - al) + rgb(g) * al) / 255u;
+            l = (l * (255u - al) + uint(how & 255) * al) / 255u;
+          }
+        }
+        c = image != 0u ? t * (dark + ((256u - dark) * l + 127u) / 255u) >> 8 : rgb(texelFetch(lut, ivec2(l, w & 15u), 0).r);
         f += f >> 7;
         c = (c * (256u - f) + s * f) >> 8;
+      }
+      o = uvec4(c, 255);
+    }`;
+  /* the glow's cells, warm << 16 | cool (pass.h's fr_glow): gathered, then blurred twice */
+  const GATHER_F = `${HEAD}
+    uniform usampler2D scene; uniform uvec4 k;     /* over, warm_under, warm, cool */
+    out uint o;
+    void main() {
+      o = 0u;
+      for (int i = 0; i < 64; i++) {
+        uvec3 c = texelFetch(scene, ivec2(gl_FragCoord.xy) * 8 + ivec2(i & 7, i >> 3), 0).rgb;
+        if (c.g > k.x) o += c.b < k.y ? k.z << 16 : k.w;
+      }
+    }`;
+  const BLUR_F = `${HEAD}
+    uniform usampler2D cells;
+    out uint o;
+    void main() {
+      ivec2 p = ivec2(gl_FragCoord.xy), m = textureSize(cells, 0) - 1;
+      uint n = 0u;
+      for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++)
+        n += uint((2 - abs(x)) * (2 - abs(y))) * texelFetch(cells, clamp(p + ivec2(x, y), ivec2(0), m), 0).r;
+      o = n >> 4 & 0x0fff0fffu;
+    }`;
+  const SHOW_F = `${HEAD}${OPS}
+    uniform usampler2D scene, cells, laid;
+    out vec4 o;
+    void main() {
+      ivec2 p = ivec2(gl_FragCoord.xy);
+      p.y = textureSize(scene, 0).y - 1 - p.y;     /* the canvas's first row is its last */
+      uvec3 c = texelFetch(scene, p, 0).rgb;
+      for (int i = from; i < to; i++) {
+        ivec4 a = op(i, 0);
+        if (!within(i, a, p)) continue;
+        ivec4 b = op(i, 1), v1 = op(i, 2), v5 = op(i, 3);
+        if (a.x == 2) {                            /* FR_OP_DIM */
+          if (!(c.g >= uint(v1.x) && c.b < uint(v1.z) && c.r < uint(v1.y))) c = c * uint(b.w) >> 8;
+        } else if (a.x == 3) {                     /* FR_OP_TOWARD */
+          ivec3 by = ivec3(v1.zw, v5.x), way = (ivec3(b.w, v1.xy) - ivec3(c)) * by;
+          c = uvec3(ivec3(c) + sign(way) * (abs(way) / v5.y));
+        } else {                                   /* FR_OP_GLOW: between the cells' middles */
+          ivec2 m = textureSize(cells, 0) - 1, q = max(p - 4, ivec2(0)), l = q / 8, h = min(l + 1, m);
+          uvec2 f = uvec2(q & 7);
+          uint g = (texelFetch(cells, l, 0).r * (8u - f.x) + texelFetch(cells, ivec2(h.x, l.y), 0).r * f.x) * (8u - f.y)
+                 + (texelFetch(cells, ivec2(l.x, h.y), 0).r * (8u - f.x) + texelFetch(cells, h, 0).r * f.x) * f.y;
+          c = min(c + (g >> 22) / uvec3(v1.w, v5.xy) + (g & 65535u) / 64u / uvec3(v5.zw, op(i, 4).x), 255u);
+        }
       }
       uint g = texelFetch(laid, p, 0).r, t = g >> 24;
       o = vec4(min((c * (t + (t >> 7)) >> 8) + rgb(g), 255u), 255) / 255.0;
@@ -222,7 +316,9 @@ function flopGpu(X) {
   /* ---- what the context holds ---- */
   function make() {
     R = { w: 0, h: 0, poly: program(POLY_V, POLY_F, ["bytes", "words", "images"]),
-      finish: program(QUAD, FINISH_F, ["words", "texels", "sky", "lut", "laid", "depth"]),
+      finish: program(QUAD, FINISH_F, ["drawn", "texels", "sky", "lut", "words", "depth", "ops"]),
+      gather: program(QUAD, GATHER_F, ["scene"]), blur: program(QUAD, BLUR_F, ["cells"]), show: program(QUAD, SHOW_F, ["scene", "cells", "laid", "ops"]),
+      clear: program(QUAD, CLEAR_F, []), ops: texture(gl.RGBA32I, 6, 256),
       table: texture(gl.RGBA32UI, 1024, 1), lut: texture(gl.R32UI, 256, 16), verts: gl.createBuffer(), tris: gl.createBuffer(), vao: gl.createVertexArray(),
       none: gl.createVertexArray() };
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -236,54 +332,140 @@ function flopGpu(X) {
     gl.vertexAttribPointer(2, 2, gl.INT, false, 28, 16);
     gl.vertexAttribIPointer(3, 1, gl.UNSIGNED_INT, 28, 24);
   }
+  function frameOf(...colours) {                   /* a framebuffer of these textures */
+    const f = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    colours.forEach((t, i) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, t, 0));
+    gl.drawBuffers(colours.map((_, i) => gl.COLOR_ATTACHMENT0 + i));
+    return f;
+  }
   function size(w, h) {
     if (R.w === w && R.h === h) return;
-    for (const t of R.targets || []) gl.deleteTexture(t);
-    if (R.fb) gl.deleteFramebuffer(R.fb);
+    for (const t of R.pictures || []) gl.deleteTexture(t);
+    for (const f of R.frames || []) gl.deleteFramebuffer(f);
     canvas.width = R.w = w, canvas.height = R.h = h;
-    R.word = texture(gl.R32UI, w, h), R.texel = texture(gl.R32UI, w, h), R.depth = texture(gl.DEPTH_COMPONENT32F, w, h);
-    R.sky = texture(gl.R32UI, w, h), R.laid = texture(gl.R32UI, w, h);
-    R.targets = [R.word, R.texel, R.depth, R.sky, R.laid];
-    R.fb = gl.createFramebuffer();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, R.fb);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, R.word, 0);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, R.texel, 0);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, R.depth, 0);
-    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    const cw = w >> 3, ch = h >> 3;
+    const t = R.pictures = [[gl.R32UI, w, h], [gl.R32UI, w, h], [gl.DEPTH32F_STENCIL8, w, h], [gl.R32UI, w, h], [gl.R32UI, w, h],
+      [gl.RGBA8UI, w, h], [gl.R32UI, cw, ch], [gl.R32UI, cw, ch]].map(a => texture(...a));
+    [R.drawn, R.texel, R.depth, R.sky, R.laid, R.scene, R.cells, R.cells2] = t;
+    R.frames = [frameOf(R.drawn, R.texel), frameOf(R.scene), frameOf(R.cells), frameOf(R.cells2)];
+    gl.bindFramebuffer(gl.FRAMEBUFFER, R.frames[0]);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.TEXTURE_2D, R.depth, 0);
+  }
+
+  /* one pass over a whole picture, w by h, into frame f (null: the canvas) */
+  function pass(f, w, h, prog, textures) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.viewport(0, 0, w, h);
+    gl.bindVertexArray(R.none);
+    use(prog, textures);
+    return { go: () => gl.drawArrays(gl.TRIANGLES, 0, 3) };
+  }
+
+  /* the triangles, in order, with the holes cut where the list says (pass.h's fr_open) */
+  function triangles(ntri, cut, ncut) {
+    const some = (a, b) => b > a && gl.drawElements(gl.TRIANGLES, b - a, gl.UNSIGNED_INT, 4 * a);
+    let at = 0;
+    for (let i = 0; i < ncut; i++) {
+      const to = u32[cut + 2 * i], kind = u32[cut + 2 * i + 1];
+      some(at, to);
+      at = to;
+      if (kind === 0) {                            /* FR_CUT_HOLE: marked where it shows, not drawn */
+        gl.enable(gl.STENCIL_TEST);
+        gl.stencilFunc(gl.ALWAYS, 1, 1);
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+        gl.colorMask(false, false, false, false), gl.depthMask(false);
+      } else if (kind === 1) {                     /* FR_CUT_IN: nothing is drawn there yet */
+        gl.stencilFunc(gl.EQUAL, 1, 1);
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+        gl.depthMask(true), gl.depthFunc(gl.ALWAYS);
+        use(R.clear, []);
+        gl.bindVertexArray(R.none);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.colorMask(true, true, true, true), gl.depthFunc(gl.GREATER);
+        use(R.poly, [R.bytes.t, R.words.t, R.table]);
+        gl.bindVertexArray(R.vao);
+      } else {                                     /* FR_CUT_OUT */
+        gl.disable(gl.STENCIL_TEST);
+        gl.clearBufferiv(gl.STENCIL, 0, [0]);
+      }
+    }
+    some(at, ntri);
+    gl.disable(gl.STENCIL_TEST), gl.colorMask(true, true, true, true), gl.depthMask(true);
+  }
+
+  /* the passes, each laid image's pixels in the store, as they are this frame */
+  const opTable = new Int32Array(24 * 256);
+  let glow = null;
+  function passes(op, n) {
+    glow = null;
+    for (let i = 0; i < n; i++) {
+      const o = (op >> 2) + 24 * i, t = 24 * i;
+      opTable.set(u32.subarray(o, o + 24), t);
+      if (opTable[t] === 4) glow = opTable.subarray(t + 7, t + 11);   /* over, warm_under, warm, cool */
+      if (opTable[t] !== 0) continue;
+      const side = opTable[t + 7 + 14], k = "laid:" + u32[o + 6] + ":" + side;
+      let a = held.get(k);
+      if (!a) {
+        a = { words: R.words.take(side * side) };
+        if (a.words < 0) return false;
+        held.set(k, a);
+      }
+      R.words.put(a.words, u32[o + 6], side * side);
+      opTable[t + 6] = a.words;
+    }
+    if (n) {
+      gl.bindTexture(gl.TEXTURE_2D, R.ops);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 6, n, gl.RGBA_INTEGER, gl.INT, opTable);
+    }
+    return true;
   }
 
   function draw() {
     if (!R || gl.isContextLost()) return false;
     if (!u8 || u8.buffer !== mem.buffer) u8 = new Uint8Array(mem.buffer), u32 = new Uint32Array(mem.buffer);
     /* struct fr_list */
-    const L = X.web_list() >> 2, [v, tri, img, nv, ntri, nimg, , lut, sky, dark, w, h, f] = u32.subarray(L, L + 13);
+    const L = X.web_list() >> 2, [v, tri, img, nv, ntri, nimg, , lut, sky, dark, w, h, f, op, nop, finished, cut, ncut] = u32.subarray(L, L + 18);
     size(w, h);
-    if (!images(img, nimg)) return false;
+    for (;;) {
+      if (!images(img, nimg)) return false;
+      if (passes(op, nop)) break;
+      if (R.words.rows >= most) return false;
+      fresh(R.bytes.rows, Math.min(most, 2 * R.words.rows));
+    }
     words(R.lut, 256, 16, lut);
     words(R.sky, w, h, sky);
     words(R.laid, w, h, X.web_pixels());
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, R.fb);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, R.frames[0]);
     gl.viewport(0, 0, w, h);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.GREATER);
-    gl.clearBufferfv(gl.DEPTH, 0, [0]);
+    gl.clearBufferfi(gl.DEPTH_STENCIL, 0, 0, 0);
     use(R.poly, [R.bytes.t, R.words.t, R.table]);
     gl.uniform3f(R.poly.at.view, w, h, f);
     gl.bindVertexArray(R.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, R.verts);
     gl.bufferData(gl.ARRAY_BUFFER, u8, gl.STREAM_DRAW, v, 28 * nv);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, u8, gl.STREAM_DRAW, tri, 4 * ntri);
-    gl.drawElements(gl.TRIANGLES, ntri, gl.UNSIGNED_INT, 0);
-
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, w, h);
+    triangles(ntri, cut >> 2, ncut);
     gl.disable(gl.DEPTH_TEST);
-    gl.bindVertexArray(R.none);
-    use(R.finish, [R.word, R.texel, R.sky, R.lut, R.laid, R.depth]);
+
+    const finish = pass(R.frames[1], w, h, R.finish, [R.drawn, R.texel, R.sky, R.lut, R.words.t, R.depth, R.ops]);
     gl.uniform1ui(R.finish.at.dark, dark);
-    gl.uniform1i(R.finish.at.rows, h);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.uniform3i(R.finish.at.view, w, h, f);
+    gl.uniform1i(R.finish.at.from, 0), gl.uniform1i(R.finish.at.to, finished);
+    finish.go();
+    if (glow) {
+      const gather = pass(R.frames[2], w >> 3, h >> 3, R.gather, [R.scene]);
+      gl.uniform4ui(R.gather.at.k, ...glow);
+      gather.go();
+      pass(R.frames[3], w >> 3, h >> 3, R.blur, [R.cells]).go();
+      pass(R.frames[2], w >> 3, h >> 3, R.blur, [R.cells2]).go();
+    }
+    const show = pass(null, w, h, R.show, [R.scene, R.cells, R.laid, R.ops]);
+    gl.uniform1i(R.show.at.from, finished), gl.uniform1i(R.show.at.to, nop);
+    show.go();
     return !gl.isContextLost();
   }
 

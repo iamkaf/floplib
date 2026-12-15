@@ -1944,6 +1944,7 @@ static void list_poly(const struct dv *v, const struct sv *s, int n, int ramp, i
     if (!(o = fr_list_poly(n)))
         return;
     uint32_t im = img ? fr_list_img(img) | (uint32_t)(st->lod < 0 ? 0 : st->lod > 15 ? 15 : st->lod) << 16 : 0;
+    im |= fr_list.seg << 24;
     int32_t u = img ? v->u & ~0xffff : 0, t = img ? v->v & ~0xffff : 0;
     for (int i = 0; i < n; i++)
         o[i] = (struct fr_lv){ v[i].c.r, v[i].c.u, v[i].c.a < VW_NEAR ? VW_NEAR : v[i].c.a,

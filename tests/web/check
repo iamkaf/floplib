@@ -250,7 +250,7 @@ printf '#include "%s/tests/web/gpu.h"\n' "$fl" > "$g/manifest.h"
 {
     echo '#!/bin/sh'
     echo '[ "$1" = --objects ] || exit 2'
-    echo 'for f in tests/web/gpu render/draw render/frame render/view render/tex base/fix base/rt; do'
+    echo 'for f in tests/web/gpu render/draw render/frame render/pass render/view render/tex base/fix base/rt; do'
     echo "    \${CC:-gcc} -std=c11 -Os -ffreestanding -fno-stack-protector -fPIE -mno-red-zone -Wall -Wextra -Werror -march=x86-64-v2 \\"
     echo "        \${BROKEN-} -I$fl/tests -I$fl -include manifest.h -c \"$fl/\$f.c\" -o \"\$2/\${f##*/}.o\" || exit 1"
     echo 'done'
