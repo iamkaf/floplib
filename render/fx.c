@@ -83,7 +83,7 @@ int fx_load(struct fx_table *t, const uint8_t *rows, int n)
         k->next = (int16_t)(m & 1 ? (int)byte(&r) : -1);
         k->child = (int16_t)(m & 2 ? (int)byte(&r) : -1);
         k->every = (uint16_t)(m & 2 ? num(&r) : 1);
-        k->tint = (uint8_t)(m & 4 ? byte(&r) : 0);
+        k->tint = (uint8_t)(m & 4 ? byte(&r) : 0), k->own = m >> 3 & 1;
         if (k->shape >= FX_SHAPES || !k->life[0] || !k->every || k->next >= t->nkinds || k->child >= t->nkinds)
             return -1;
     }
@@ -194,7 +194,7 @@ void fx_init(struct fx_pool *f, const struct fx_table *t, struct fx_bit *bit, in
 {
     __builtin_memset(f, 0, sizeof *f);
     f->t = t, f->bit = bit, f->n = n;
-    f->most[FX_MOST_STREAK] = 25, f->most[FX_MOST_RIBBON] = 200, f->most[FX_MOST_BALL] = 500;
+    f->most[FX_MOST_STREAK] = 25, f->most[FX_MOST_RIBBON] = 70, f->most[FX_MOST_BALL] = 500;
     for (int i = 0; i < n; i++)
         bit[i].life = 0;
 }
@@ -240,8 +240,8 @@ static void begins(struct fx_pool *f, struct fx_bit *b, int k, uint32_t key, uin
 static const uint8_t one_texel;
 static void leaves(struct fx_pool *f, int i);
 
-/* One of kind k at p going v, of a run's, the next knot of owner's strip if it is a ribbon */
-static void born(struct fx_pool *f, int k, const i64 p[3], const i64 v[3], uint32_t key, uint32_t size, int run, int local, int owner)
+/* One of kind k at p going v, `lent` of that its mount's, of a run's, the next knot of owner's strip if it is a ribbon */
+static void born(struct fx_pool *f, int k, const i64 p[3], const i64 v[3], const int32_t lent[3], uint32_t key, uint32_t size, int run, int local, int owner)
 {
     struct fx_bit *b;
     int i;
@@ -250,7 +250,7 @@ static void born(struct fx_pool *f, int k, const i64 p[3], const i64 v[3], uint3
         return;
     i = slot(f), b = f->bit + i;
     for (int c = 0; c < 3; c++)
-        b->p[c] = p[c], b->v[c] = v[c];
+        b->p[c] = p[c], b->v[c] = v[c], b->lent[c] = lent[c];
     b->run = (int16_t)run, b->local = (uint8_t)local;
     f->run[run].alive++;
     b->turn = (uint16_t)fx_hash(key, 3), b->spin = (int16_t)between(key, 4, -1800, 1800);
@@ -272,6 +272,7 @@ static void born(struct fx_pool *f, int k, const i64 p[3], const i64 v[3], uint3
 static void leaves(struct fx_pool *f, int i)
 {
     static const i64 rest[3];
+    static const int32_t none[3];
     const struct fx_bit *b = f->bit + i;
     const struct fx_kind *t = f->t->kind + b->kind;
     i64 p[3], v[3];
@@ -279,7 +280,7 @@ static void leaves(struct fx_pool *f, int i)
     if (t->child < 0 || b->age % t->every)
         return;
     in_world(f, b, p, v);
-    born(f, t->child, p, rest, fx_hash(b->key, 0x10000u + b->age), b->size, b->run, 0, i);
+    born(f, t->child, p, rest, none, fx_hash(b->key, 0x10000u + b->age), b->size, b->run, 0, i);
 }
 
 /* ---- effects ---- */
@@ -361,6 +362,7 @@ static void emits(struct fx_pool *f, int run, int which, int back, int n)
     struct fx_run *r = f->run + run;
     const struct fx_emit *a = f->t->emit + f->t->effect[r->effect].first + which;
     uint32_t key = fx_hash(fx_hash(r->seed, (uint32_t)which), r->e[which].births++);
+    int32_t lent[3] = { 0 };
     i64 p[3], v[3], speed = (i64)between(key, 8, a->speed[0], a->speed[1]) * r->size;
 
     way(v, a->dir, a->spread, key);
@@ -372,9 +374,9 @@ static void emits(struct fx_pool *f, int run, int which, int back, int n)
         turned(p, &r->m), turned(v, &r->m);
         for (int c = 0; c < 3; c++)
             p[c] += (i64)r->m.at[c] * Q12 - PACE(r->m.v[c]) * a->every * (1000 - a->inherit) / 1000 * back / n,
-            v[c] += PACE(r->m.v[c]) * a->inherit / 1000;
+            v[c] += PACE(r->m.v[c]) * a->inherit / 1000, lent[c] = (int32_t)((i64)r->m.v[c] * a->inherit / 1000);
     }
-    born(f, a->kind, p, v, key, 65536, run, a->local, -2 - (run * FX_EACH + which));
+    born(f, a->kind, p, v, lent, key, 65536, run, a->local, -2 - (run * FX_EACH + which));
 }
 
 static void runs(struct fx_pool *f, int run)
@@ -423,7 +425,7 @@ void fx_tick(struct fx_pool *f)
             b->v[1] += rise;
         for (int c = 0; c < 3; c++) {
             if (t->drag)
-                b->v[c] = b->v[c] * (1000 - t->drag) / 1000;
+                b->v[c] = b->v[c] * (1000 - t->drag) / 1000, b->lent[c] = (int32_t)((i64)b->lent[c] * (1000 - t->drag) / 1000);
             /* held, as a minute's fall a hundred times its size, and what it becomes, and what that does, would pass 63 bits */
             b->p[c] = within(b->p[c] + b->v[c] + (b->local ? 0 : PACE(f->wind[c]) * t->wind / 1000), 1ll << 62);
         }
@@ -435,6 +437,8 @@ void fx_tick(struct fx_pool *f)
             }
             leaves_strip(f, b);
             in_world(f, b, b->p, b->v);
+            if (b->local)
+                __builtin_memcpy(b->lent, r->m.v, sizeof b->lent);
             b->local = 0;
             begins(f, b, t->next, fx_hash(b->key, 0x10000u + b->age), b->size);
         }
@@ -594,19 +598,19 @@ void fx_draw(struct fx_pool *f, const struct view *v, int32_t far, int ramp)
         dr_s = t->shape == FX_BALL || t->shape == FX_SHARD ? share : 0;   /* what gives light takes no shadow */
         if (t->shape == FX_RIBBON)
             piece(f, v, e, ramp);
-        else if (t->shape == FX_STREAK) {   /* back along the way it goes in the world, its drift on the wind too */
+        else if (t->shape == FX_STREAK) {   /* back along the way it goes in the world, its drift on the wind too, or less its mount's part */
             e[0] = (struct end){ eye, { 0, 0 }, narrow(v, r, eye.a, f->most[FX_MOST_STREAK]), 255, fade };
             for (int c = 0; c < 3; c++)
-                p[c] -= (u[c] + (b->local ? 0 : PACE(f->wind[c]) * t->wind / 1000)) * t->stretch;
+                p[c] -= (u[c] - (t->own ? PACE((b->local ? f->run[b->run].m.v : b->lent)[c]) : 0) + (b->local ? 0 : PACE(f->wind[c]) * t->wind / 1000)) * t->stretch;
             eye = seen(v, p, q);
-            e[1] = (struct end){ eye, { 0, 0 }, narrow(v, r, eye.a, f->most[FX_MOST_STREAK]), 128, fade };
+            e[1] = (struct end){ eye, { 0, 0 }, narrow(v, r, eye.a, f->most[FX_MOST_STREAK]), 230, fade };   /* its colour's nine tenths: darker, white is grey on a bright sky */
             if (heads(e[0].way, e[1].c, e[0].c)) {
                 e[1].way[0] = e[0].way[0], e[1].way[1] = e[0].way[1];
                 piece(f, v, e, ramp);
             }
         } else {                       /* particle.c's, as a pool of one, its age what its fade is there */
             r = narrow(v, r, eye.a, f->most[FX_MOST_BALL]);
-            struct pt_kind k = { .shape = t->shape == FX_BALL ? PT_GIVEN : t->shape == FX_GLOW ? PT_GLOW : PT_SHARD, .ramp = (uint8_t)ramp,
+            struct pt_kind k = { .shape = t->shape == FX_BALL ? PT_GIVEN : t->shape == FX_GLOW ? PT_CLEAR : PT_SHARD, .ramp = (uint8_t)ramp,
                                  .l0 = 255, .l1 = 255, .fade = 1, .r0 = r, .r1 = r };
             struct pt_bit s = { .p = { q[0], q[1], q[2] }, .age = (uint16_t)(fade + 1), .life = 256, .turn = b->turn, .size = 256, .seed = b->seed };
             struct pt_pool one = { .bit = &s, .n = 1, .kind = &k, .nkinds = 1 };

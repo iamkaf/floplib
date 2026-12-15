@@ -16,6 +16,9 @@
    - strips: what joins, what breaks, knots that die in the middle.
    - a long fall against doubles.
    - a pool far too small, every effect at once, its links whole all along.
+   - a streak's line, in the world and of its own: the format's example, what
+     a kind became and what rides its mount.
+   - how little a glow's rim and a streak's tail darken.
    - drawn: the colours, the widths, how far a streak goes back, and how
      wide a streak, a ribbon and a ball are by the eye.
 
@@ -43,7 +46,7 @@ static void tell(const char *what, double a, double b) { printf("FAIL tests/fx.c
 #endif
 
 /* the kinds, as the files have them */
-enum { SEVEN, RANGE, FIRST, SECOND, STRIP, PARENT, FREE, KNOT, CRUMB, MOTE, DISC, EVEN, SOON, THEN, DASH, DOT, DUST, DRIFT, SPECK, VAST };
+enum { SEVEN, RANGE, FIRST, SECOND, STRIP, PARENT, FREE, KNOT, CRUMB, MOTE, DISC, EVEN, SOON, THEN, DASH, DOT, DUST, DRIFT, SPECK, VAST, SHARD, BEAM, SASH, LINE, LINE_OWN, SEED };
 #define N 2048
 static struct fx_table t;
 static struct fx_bit bits[N];
@@ -768,6 +771,100 @@ static void pictures(void)
     }
 }
 
+/* the line of the one streak there, 30 ticks of its way: what it follows along x and y, mm/s */
+static void follows(double x, double y, const char *what)
+{
+    double up = 0, down = 0, far = y + 50, pixel = far / (FR_W / 2);   /* mm: the eye, far enough to see it all */
+    int n[2] = { 0 }, half;
+
+    seen((int32_t)(far * FX_M / 1000), 256), half = (high - low + 1) / 4;
+    for (int i = 0; i < FR_W * FR_H; i++)
+        if (fr_z[i] && i / FR_W - low < half)
+            up += i % FR_W, n[0]++;
+        else if (fr_z[i] && high - i / FR_W < half)
+            down += i % FR_W, n[1]++;
+    check(n[0] && n[1], what, n[0], n[1]);
+    if (!n[0] || !n[1])
+        return;
+    up /= n[0], down /= n[1];          /* the middles of its first and last quarters, three quarters of it apart */
+    check(gap((high - low) * pixel * 2, y) < 10 && gap((up - down) * 4 / 3 * pixel * 2, x) < 4, what, (up - down) * 4 / 3 * pixel * 2, (high - low) * pixel * 2);
+}
+
+static void lines(void)
+{
+    static const struct { int e, own; } one_of[2] = { { EFFECT_LINE, 0 }, { EFFECT_LINE_OWN, 1 } }, ride[2] = { { EFFECT_LINE_RIDE, 0 }, { EFFECT_LINE_RIDE_OWN, 1 } };
+    int i, run;
+
+    for (int k = 0; k < 2; k++) {      /* the format's: 120 mm/s taken from the mount, half of it left by the first tick's drag */
+        go(one_of[k].e, 1000);
+        o.v[0] = 65536 * 120 / 1000;
+        run = play(one_of[k].e, 0, 1000);
+        tick();
+        follows(k ? 0 : 120, 600, "a streak's line as it is born");
+        o.v[0] = 65536 * -2;           /* what its mount does then is nothing to it */
+        fx_move(&pool, run, &o), tick();
+        i = one(k ? LINE_OWN : LINE);
+        check(gap(mm(bits + i, 0), 1) < 1e-3 && gap(mm(bits + i, 1), 5) < 1e-3 && !bits[i].p[2], "a streak's place, at 1 and 5 mm", mm(bits + i, 0), mm(bits + i, 1));
+        follows(k ? 0 : 60, 300, "a streak's line, a tick on");
+        pool.wind[0] = 65536;          /* a wind that does not carry it */
+        follows(k ? 0 : 60, 300, "a streak's line, in a wind not its own");
+
+        go(ride[k].e, 1000);           /* on its mount: the mount's velocity now, whatever it was */
+        o.v[0] = 65536 * 120 / 1000;
+        run = play(ride[k].e, 0, 1000);
+        tick();
+        follows(k ? 0 : 120, 600, "a line on its mount, as it is born");
+        o.v[0] = 65536 * 60 / 1000;
+        fx_move(&pool, run, &o), tick();
+        check(gap(mm(bits, 1), 5) < 1e-3 && !bits[0].p[0], "a place on its mount", mm(bits, 0), mm(bits, 1));
+        follows(k ? 0 : 60, 300, "a line on its mount, a tick on");
+    }
+    for (int k = 0; k < 2; k++) {      /* what it was before was not a streak: that one's share, or all its mount's where it rode it */
+        go(k ? EFFECT_SEED_RIDE : EFFECT_SEED, 1000);
+        o.v[0] = 65536 * 120 / 1000;
+        run = play(k ? EFFECT_SEED_RIDE : EFFECT_SEED, 0, 1000);
+        tick(), tick(), tick();
+        i = one(LINE_OWN);
+        check(i >= 0 && !bits[i].local && gap(bits[i].v[0], (k ? 2 : .5) * FX_FINE) < FX_FINE * 1e-3, "what became a streak goes", (double)bits[i].v[0], k);
+        follows(0, 150, "the line of what became a streak");
+        o.v[0] = 65536 * 3;
+        fx_move(&pool, run, &o), tick();
+        follows(0, 75, "the line of what became a streak, a tick on");
+    }
+    {                                  /* a way of its mount's alone is none of its own */
+        go(EFFECT_LINE_OWN, 1000);
+        o.v[0] = 65536 * 120 / 1000;
+        play(EFFECT_LINE_OWN, 0, 0);
+        tick();
+        check(gap(bits[0].v[0], 2 * FX_FINE) < FX_FINE * 1e-3 && !bits[0].v[1], "a streak of its mount's way alone", (double)bits[0].v[0], 0);
+    }
+}
+
+/* a glow and a streak, white: no pixel under nine tenths of it, whatever an image's light at level 0, and the glow's middle all of it */
+static void rims(void)
+{
+    static const int32_t far[4] = { 4 * FX_M, 8 * FX_M, 16 * FX_M, 90 * FX_M };   /* each way particle.c builds it */
+
+    for (int dark = 0; dark < 256; dark += 96)
+        for (int k = 0; k < 5; k++) {
+            int least = 255, most = 0;
+            fr_img_dark(dark);
+            go(k < 4 ? EFFECT_DISC : EFFECT_DASH, 1000);
+            play(k < 4 ? EFFECT_DISC : EFFECT_DASH, 0, k == 3 ? 500 : 1000);   /* the last a few pixels wide, one face */
+            tick();
+            check(seen(k < 4 ? far[k] : FX_M, 256) > 0, "rims: nothing drawn", k, dark);
+            for (int i = 0; i < FR_W * FR_H; i++)
+                if (fr_z[i])
+                    for (int c = 0; c < 24; c += 8) {
+                        int v = px[i] >> c & 255;
+                        least = v < least ? v : least, most = v > most ? v : most;
+                    }
+            check(least >= 229 && (k == 3 || most >= 253), "rims: the darkest and the lightest of a white one", least, most);
+            check(k > 2 || (px[MIDDLE] & 0xffffff) >= 0xfdfdfd, "rims: a glow's middle", px[MIDDLE], k);
+        }
+    fr_img_dark(255);
+}
+
 /* near the eye: each no wider than its share of the picture, FR_H 360, an end of a streak and a knot by itself */
 static void close_by(void)
 {
@@ -800,14 +897,14 @@ static void close_by(void)
         pool.most[FX_MOST_STREAK] = 100;
     }
 
-    run = go(EFFECT_STRIPS, 1000);     /* 0.2 m wide, a knot 0.5 m off and the next at 6 m: 200 thousandths, and its own 10 */
+    run = go(EFFECT_STRIPS, 1000);     /* 0.2 m wide, a knot 0.5 m off and the next at 6 m: 70 thousandths, and its own 10 */
     o.at[0] = -FX_M / 5;
     fx_move(&pool, run, &o), tick(), tick();
     o.at[0] = FX_M * 19 / 10, o.at[2] = FX_M * 11 / 2;
     fx_move(&pool, run, &o), tick();
     for (i = 0; i < 2; i++) {          /* and then the game's, 50: 18 */
         seen(FX_M / 2, 256);
-        check(gap(tall(first + 1), i ? 18 : 72) < 4 && gap(tall(last - 1), 10.6) < 3, "by the eye: a ribbon's knots", tall(first + 1), tall(last - 1));
+        check(gap(tall(first + 1), i ? 18 : 25) < 3 && gap(tall(last - 1), 10.6) < 3, "by the eye: a ribbon's knots", tall(first + 1), tall(last - 1));
         pool.most[FX_MOST_RIBBON] = 50;
     }
 }
@@ -864,7 +961,7 @@ uint32_t fx_test(int n)
     check(fx_load(&t, fx_rows, n) == 0, "the rows were not read", n, 0);
     if (fails)
         return 0;
-    births(), pulse(), paths(), children(), plays(), widths(), cones(), ribbons(), fall(), crowded(), pictures(), close_by(), vast();
+    births(), pulse(), paths(), children(), plays(), widths(), cones(), ribbons(), fall(), crowded(), pictures(), lines(), rims(), close_by(), vast();
     return fails ? 0 : trace;
 }
 

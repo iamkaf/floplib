@@ -258,6 +258,7 @@ An effect is a few emitters, each giving birth to one kind of particle on a sche
 | 6 | `becomes` | none | a kind's number: what it turns into at its end, not a ribbon |
 | 7 | `leaves` | none | a kind's number, then every how many ticks (1 to 600) it leaves one |
 | 8 | | | u8, bit i set where colour i is `tint` |
+| 9 | `motion` | `world` | nothing more is written: the bit is `own`, a streak drawn along its motion less what is left in it of its mount's |
 
 **An effect**: its `loop` (0 to 3600 ticks; 0, the default, plays once); its `seed` (0 to 65535, 1 by default); u8, how many emitters; the emitters.
 

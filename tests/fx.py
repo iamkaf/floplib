@@ -82,7 +82,7 @@ def once(pairs):
 def kind(name, k, kinds):
     """k checked; the kinds it gives birth to"""
     w = f"kind {name}"
-    known(k, "shape colors life radius grow vary fade rise drag wind stretch becomes leaves".split(),
+    known(k, "shape colors life radius grow vary fade rise drag wind stretch motion becomes leaves".split(),
           ("shape", "colors", "life", "radius"), w)
     one_of(k["shape"], SHAPES, w + " shape")
     if type(k["colors"]) is not list or not 2 <= len(k["colors"]) <= 4:
@@ -93,6 +93,7 @@ def kind(name, k, kinds):
     span(k["life"], 2, 1, 3600, w + " life", True)
     span(k["radius"], 2, 0, 10000, w + " radius")
     one_of(k.get("grow", "linear"), GROW, w + " grow")
+    one_of(k.get("motion", "world"), ("world", "own"), w + " motion")
     for f, lo, hi in (("vary", 0, 500), ("fade", 0, 1000), ("rise", -30000, 30000), ("drag", 0, 1000), ("wind", 0, 1000),
                       ("stretch", 1, 30)):
         if f in k:
@@ -197,6 +198,8 @@ def kind_row(k, at):
     if tint:
         mask |= 256
         body += bytes([tint])
+    if k.get("motion") == "own":
+        mask |= 512
     o = bytes([SHAPES.index(k["shape"]) | len(k["colors"]) - 1 << 3 | GROW.index(k.get("grow", "linear")) << 5]) + num(mask)
     for c in k["colors"]:
         o += bytes(3) if c == "tint" else bytes.fromhex(c)
@@ -353,6 +356,8 @@ def at_random(r):
                 k[f] = some(r, lo, hi)
         if r.random() < .4:
             k["grow"] = r.choice(GROW)
+        if r.random() < .4:
+            k["motion"] = r.choice(["world", "own"])
         before = [m for m in word[:i] if kinds[m]["shape"] != "ribbon"]
         if before and r.random() < .5:
             k["becomes"] = r.choice(before)
@@ -429,6 +434,7 @@ def said_where(compilers):
         ("a later version", [], {"version": 2}, "version"),
         ("a fraction", ["kinds", "seven"], {"rise": 1.5}, "rise"),
         ("true for a number", ["kinds", "seven"], {"drag": True}, "drag"),
+        ("a motion there is not", ["kinds", "dash"], {"motion": "local"}, "motion"),
         ("a range backwards", ["kinds", "seven"], {"life": [9, 7]}, "life"),
         ("a number out of range", ["kinds", "seven"], {"fade": 1001}, "fade"),
         ("one color", ["kinds", "seven"], {"colors": ["FFFFFF"]}, "colors"),

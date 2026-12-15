@@ -313,6 +313,7 @@ static struct value file(void)
 static const char *const shapes[] = { "ball", "glow", "streak", "shard", "ribbon", 0 };
 static const char *const grows[] = { "linear", "early", "late", 0 };
 static const char *const spaces[] = { "world", "local", 0 };
+static const char *const motions[] = { "world", "own", 0 };
 enum { RIBBON = 4 };
 
 static char what[200];                 /* the row being read, as an error names it */
@@ -423,7 +424,7 @@ static void named(const struct value *o, const char *f)
 struct kind {
     int line, to[2];                   /* the kinds it becomes and leaves, or -1 */
     int state, at;                     /* ring()'s; its number in OUT, or -1 */
-    int shape, grow, colors, tint;
+    int shape, grow, colors, tint, own;
     uint8_t rgb[4][3];
     int32_t life[2], radius[2], rise, vary, fade, drag, wind, stretch, every;
 };
@@ -432,7 +433,7 @@ static void read_kind(struct kind *k, const struct value *v, const struct value 
 {
     const struct value *c, *l;
 
-    known(v, "shape colors life radius grow vary fade rise drag wind stretch becomes leaves", "shape colors life radius");
+    known(v, "shape colors life radius grow vary fade rise drag wind stretch motion becomes leaves", "shape colors life radius");
     memset(k, 0, sizeof *k);
     k->line = v->line, k->to[0] = k->to[1] = k->at = -1;
     k->shape = one_of(v, "shape", shapes, 0);
@@ -462,6 +463,7 @@ static void read_kind(struct kind *k, const struct value *v, const struct value 
     k->drag = number(v, "drag", 0, 1000, 0);
     k->wind = number(v, "wind", 0, 1000, 0);
     k->stretch = number(v, "stretch", 1, 30, 3);
+    k->own = one_of(v, "motion", motions, 0);
     if (get(v, "becomes"))
         k->to[0] = the_kind(v, "becomes", kinds);
     if ((l = get(v, "leaves"))) {
@@ -542,7 +544,7 @@ static void write_kind(const struct kind *k, const struct kind *all)
 
     byte(o, (unsigned)(k->shape | (k->colors - 1) << 3 | k->grow << 5));
     num(o, (uint32_t)((k->vary != 0) | (k->fade != 0) << 1 | (k->rise != 0) << 2 | (k->drag != 0) << 3 | (k->wind != 0) << 4
-                      | (k->stretch != 3) << 5 | (k->to[0] >= 0) << 6 | (k->to[1] >= 0) << 7 | (k->tint != 0) << 8));
+                      | (k->stretch != 3) << 5 | (k->to[0] >= 0) << 6 | (k->to[1] >= 0) << 7 | (k->tint != 0) << 8 | k->own << 9));
     for (int i = 0; i < k->colors; i++)
         put(o, k->rgb[i], 3);
     num(o, (uint32_t)k->life[0]), num(o, (uint32_t)(k->life[1] - k->life[0]));

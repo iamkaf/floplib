@@ -36,6 +36,13 @@
    from its parent's and its age, so the same play is the same every time.
    A birth takes the mount's tint as it is then, a child too, and keeps it.
 
+   A streak is drawn back along the way its particle goes in the world, the
+   wind's share too; one of a kind whose motion is its own, along that less
+   what is left of its mount's velocity: what it took at birth, or its
+   parent did that became it, by every drag since; on its mount, the
+   mount's now. Sparks off a thing that flies fast fly from it on the
+   picture so, and not all one way. Where they go is the same.
+
    A ribbon's knots, one emitter's or those one particle leaves, are one
    strip, each joined to the one before it that is alive. An emitter's
    breaks, its next knot beginning another, when the amount is 0 and at
@@ -92,6 +99,7 @@ enum { FX_LINEAR, FX_EARLY, FX_LATE };
 
 struct fx_kind {
     uint8_t shape, grow, ncol, tint;   /* tint: bit i, colour i is the game's */
+    uint8_t own;                       /* a streak's line leaves out its mount's velocity */
     uint32_t col[4];                   /* 0x00RRGGBB */
     uint16_t life[2], r[2];            /* ticks, least and most; mm, at birth and at its end */
     uint16_t vary, fade, drag, wind;   /* thousandths */
@@ -126,6 +134,7 @@ struct fx_bit {
     uint32_t key;                      /* its chance */
     uint32_t tint, rgb;                /* rgb: its colour as last drawn, img's one texel */
     uint32_t size;                     /* Q16: its chance's and its parents' */
+    int32_t lent[3];                   /* Q16 m/s: what is left in v of a mount's velocity; a local one's is its mount's m.v */
     struct dr_img img;
     uint16_t age, life;                /* ticks; life 0: free */
     uint16_t turn;
@@ -154,7 +163,8 @@ struct fx_pool {
     uint32_t tick;
     int32_t wind[3];                   /* Q16 m/s, the world's: the game's to set */
     uint16_t most[FX_MOSTS];           /* the widest drawn, thousandths of the picture's height: the game's to set;
-                                          fx_init's are 25, 200, 500 */
+                                          fx_init's are 25, 70, 500; what flies by the
+                                          eye fast looks better with less: 8, 14, 400 */
     struct fx_run run[FX_RUNS];
     uint32_t born, lost;               /* births so far, and particles ended early for room */
     uint32_t drawn;                    /* polygons fx_draw drew, last time */

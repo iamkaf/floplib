@@ -58,7 +58,8 @@
 #include "view.h"
 
 enum { PT_BALL, PT_GLOW, PT_SPARK, PT_SHARD, PT_RIBBON, PT_MIST,
-       PT_GIVEN };                     /* a ball whose radius its caller has limited by the eye (fx.c): as PT_BALL, never shrunk here */
+       PT_GIVEN,                       /* a ball whose radius its caller has limited by the eye (fx.c): as PT_BALL, never shrunk here */
+       PT_CLEAR };                     /* a glow whose rim keeps nine tenths of its middle's level (fx.c's): as PT_GLOW, which halves it */
 
 struct pt_kind {
     uint8_t shape;                     /* PT_* */

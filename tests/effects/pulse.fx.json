@@ -9,7 +9,10 @@
     "vast": { "shape": "ball", "colors": ["FFFFFF", "000000"], "life": [3600, 3600], "radius": [10000, 10000], "vary": 500, "rise": 30000, "becomes": "shard", "leaves": { "kind": "shard", "every": 600 } },
     "shard": { "shape": "shard", "colors": ["FFFFFF", "000000"], "life": [3600, 3600], "radius": [10000, 10000], "vary": 500, "rise": 30000, "wind": 1000 },
     "beam": { "shape": "streak", "colors": ["FFFFFF", "000000"], "life": [3600, 3600], "radius": [10000, 10000], "rise": 30000, "stretch": 30 },
-    "sash": { "shape": "ribbon", "colors": ["FFFFFF", "000000"], "life": [3600, 3600], "radius": [10000, 10000], "rise": -30000 }
+    "sash": { "shape": "ribbon", "colors": ["FFFFFF", "000000"], "life": [3600, 3600], "radius": [10000, 10000], "rise": -30000 },
+    "line": { "shape": "streak", "colors": ["FFFFFF", "FFFFFF"], "life": [100, 100], "radius": [1, 1], "drag": 500, "stretch": 30 },
+    "line_own": { "shape": "streak", "colors": ["FFFFFF", "FFFFFF"], "life": [100, 100], "radius": [1, 1], "drag": 500, "stretch": 30, "motion": "own" },
+    "seed": { "shape": "glow", "colors": ["FFFFFF", "FFFFFF"], "life": [2, 2], "radius": [0, 0], "drag": 500, "becomes": "line_own" }
   },
   "effects": {
     "pulse": { "loop": 4, "emit": [{ "kind": "dot", "for": 4, "every": 2, "speed": [600, 600] }] },
@@ -23,6 +26,12 @@
     "path_dots": { "loop": 4, "emit": [{ "kind": "dot", "for": 4, "count": 5 }] },
     "vast": { "emit": [{ "kind": "vast", "for": 3600, "every": 600, "count": 3, "offset": [10000, 10000, 10000], "area": [10000, 10000, 10000], "speed": [50000, 50000], "spread": 180 },
       { "kind": "vast", "offset": [10000, 10000, -10000], "speed": [50000, 50000], "space": "local" }, { "kind": "beam", "speed": [50000, 50000], "inherit": 1000 },
-      { "kind": "sash", "for": 3600, "every": 60, "speed": [50000, 50000], "dir": [0, -1, 0] }] }
+      { "kind": "sash", "for": 3600, "every": 60, "speed": [50000, 50000], "dir": [0, -1, 0] }] },
+    "line": { "emit": [{ "kind": "line", "speed": [600, 600], "inherit": 1000 }] },
+    "line_own": { "emit": [{ "kind": "line_own", "speed": [600, 600], "inherit": 1000 }] },
+    "line_ride": { "emit": [{ "kind": "line", "speed": [600, 600], "space": "local" }] },
+    "line_ride_own": { "emit": [{ "kind": "line_own", "speed": [600, 600], "space": "local" }] },
+    "seed": { "emit": [{ "kind": "seed", "speed": [600, 600], "inherit": 1000 }] },
+    "seed_ride": { "emit": [{ "kind": "seed", "speed": [600, 600], "space": "local" }] }
   }
 }

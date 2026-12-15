@@ -233,8 +233,14 @@ static int32_t lit(const int32_t *a, const int32_t *b, const int32_t *c, const i
     return dr_light(n[0], n[1], n[2]);
 }
 
+/* a glow's level k sixteenths from its rim's darkest, or PT_CLEAR's (glow 2): a fifth as much darker */
+static int32_t dimmed(int32_t l, int k, int glow)
+{
+    return glow > 1 ? l - l * (16 - k) / 80 : l * k / 16;
+}
+
 /* A ball of facets round p, radius r: a ring of n round a middle pushed toward the eye, or two rings when
-   rings is 2, or one flat polygon when 0. glow: its middle at level l and its rim darker; else each facet
+   rings is 2, or one flat polygon when 0. glow: its middle at level l and its rim darker (2: a little); else each facet
    at l times its light. */
 static void ball(const struct view *v, const int32_t ax[3][3], const struct pt_bit *b, int32_t r, int32_t l, int32_t fade,
                  int ramp, int glow, int rings)
@@ -269,30 +275,30 @@ static void ball(const struct view *v, const int32_t ax[3][3], const struct pt_b
         if (rings == 1) {
             int32_t ll = glow ? -1 : l * lit(mid, rim[k], rim[j], ax[2]) >> 8;
             t[0] = corner(v, mid, glow ? l : ll, fade);
-            t[1] = corner(v, rim[k], glow ? l * 9 / 16 : ll, fade);
-            t[2] = corner(v, rim[j], glow ? l * 9 / 16 : ll, fade);
+            t[1] = corner(v, rim[k], glow ? dimmed(l, 9, glow) : ll, fade);
+            t[2] = corner(v, rim[j], glow ? dimmed(l, 9, glow) : ll, fade);
             poly(t, 3, ramp);
             continue;
         }
         {                              /* the middle to the inner ring, then the inner ring to the rim */
             int32_t ll = glow ? -1 : l * lit(mid, in[k], in[j], ax[2]) >> 8;
             t[0] = corner(v, mid, glow ? l : ll, fade);
-            t[1] = corner(v, in[k], glow ? l * 13 / 16 : ll, fade);
-            t[2] = corner(v, in[j], glow ? l * 13 / 16 : ll, fade);
+            t[1] = corner(v, in[k], glow ? dimmed(l, 13, glow) : ll, fade);
+            t[2] = corner(v, in[j], glow ? dimmed(l, 13, glow) : ll, fade);
             poly(t, 3, ramp);
         }
         {
             int32_t ll = glow ? -1 : l * lit(in[k], rim[j], rim[k], ax[2]) >> 8;
-            t[0] = corner(v, in[k], glow ? l * 13 / 16 : ll, fade);
-            t[1] = corner(v, rim[j], glow ? l / 2 : ll, fade);
-            t[2] = corner(v, rim[k], glow ? l / 2 : ll, fade);
+            t[0] = corner(v, in[k], glow ? dimmed(l, 13, glow) : ll, fade);
+            t[1] = corner(v, rim[j], glow ? dimmed(l, 8, glow) : ll, fade);
+            t[2] = corner(v, rim[k], glow ? dimmed(l, 8, glow) : ll, fade);
             poly(t, 3, ramp);
         }
         {
             int32_t ll = glow ? -1 : l * lit(in[k], in[j], rim[j], ax[2]) >> 8;
-            t[0] = corner(v, in[k], glow ? l * 13 / 16 : ll, fade);
-            t[1] = corner(v, in[j], glow ? l * 13 / 16 : ll, fade);
-            t[2] = corner(v, rim[j], glow ? l / 2 : ll, fade);
+            t[0] = corner(v, in[k], glow ? dimmed(l, 13, glow) : ll, fade);
+            t[1] = corner(v, in[j], glow ? dimmed(l, 13, glow) : ll, fade);
+            t[2] = corner(v, rim[j], glow ? dimmed(l, 8, glow) : ll, fade);
             poly(t, 3, ramp);
         }
     }
@@ -558,7 +564,7 @@ void pt_draw(struct pt_pool *f, const struct view *v, int32_t far)
         if (t->shape == PT_SHARD)
             shard(v, ax, b, r, l, fade, t->ramp);
         else
-            ball(v, ax, b, r, l, fade, t->ramp, t->shape == PT_GLOW, px < 3 ? 0 : px < 28 ? 1 : 2);
+            ball(v, ax, b, r, l, fade, t->ramp, t->shape == PT_GLOW ? 1 : t->shape == PT_CLEAR ? 2 : 0, px < 3 ? 0 : px < 28 ? 1 : 2);
     }
 #if RD_BANDS
     if (f->mist)
