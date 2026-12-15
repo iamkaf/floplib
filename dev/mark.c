@@ -41,6 +41,7 @@
    it too is linked into the same program. */
 #define tx_shadow mk_tx_shadow
 #define tx_star   mk_tx_star
+#define tx_pad    mk_tx_pad
 #define tx_glyph  mk_tx_glyph
 #define tx_width  mk_tx_width
 #define tx_text   mk_tx_text
