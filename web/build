@@ -28,8 +28,9 @@
 # (render/list.h), which takes a fraction of the time drawing it does. In a
 # browser without WebGL2, or with ?soft, the same page plays as any other,
 # and it does from the first frame that holds what a list cannot. For a game
-# that draws with floplib's renderer, a picture of one size, RD_CLEAN;
-# hold it with check.mjs --needs gpu.
+# that draws with floplib's renderer, RD_CLEAN, a picture of one size or of
+# the window's (frame.h's bands; what it draws of the world by itself it
+# says to list.h); hold it with tape.mjs and check.mjs --needs gpu.
 #
 # ARGS, for a harness of the game's own, go to the module's link after
 # the core: what else it exports (--export=NAME), its objects, --wrap.

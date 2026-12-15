@@ -289,9 +289,9 @@ const X = (await WebAssembly.instantiate(readFileSync(process.argv[2]), {})).ins
 X.gpu_begin(0, 1);
 X.gpu_draws(0);
 for (let t = 0; t < 300; t++) {
-  const at = new DataView(X.memory.buffer), r = Buffer.alloc(236);
-  at.setUint32(X.gpu_given(), t * 3, true);
-  r.writeUInt32LE(X.gpu_state() >>> 0, 0), r.writeUInt32LE(t * 3, 4);
+  const at = new DataView(X.memory.buffer), given = X.gpu_ngiven ? X.gpu_ngiven() : 0, r = Buffer.alloc(232 + given);
+  r.writeUInt32LE(X.gpu_state() >>> 0, 0);
+  if (given) at.setUint32(X.gpu_given(), t * 3, true), r.writeUInt32LE(t * 3, 4);
   tape.push(r);
   X.web_tick(640, 360, 0);
 }
@@ -308,6 +308,36 @@ for broken in "" -DSTALE=1 -DSHADE=1 "-DSHADE=1 -DSTILL=1" "-DSHADE=1 -DAREA=1";
     node web/tape.mjs "$w" "$g/GPU.DAT" "$g/play.tape" "$g/tape/worst" --every 41 > "$o/check.txt" 2>&1 || :
     grep -q "$want" "$o/check.txt" || { cat "$o/check.txt"; echo "FAIL web check: web/tape.mjs, the GPU's picture over a tape, with '$broken', not $want"; exit 1; }
     case $want in *ok*) cat "$o/check.txt" ;; esac
+done
+# And tests/web/sized.c's, whose picture is the window's size: at its own
+# size, at the most and at an odd one it passes; a job of the world's that no
+# list holds is named, and a fade said wrong fails.
+z=$o/sized
+mkdir -p "$z"
+printf gpu > "$z/GPU.DAT"
+printf '#include "%s/tests/web/sized.h"\n' "$fl" > "$z/manifest.h"
+{
+    echo '#!/bin/sh'
+    echo '[ "$1" = --objects ] || exit 2'
+    echo 'for f in tests/web/sized render/cast render/decal render/draw render/frame render/ink render/particle render/shadow render/sky render/text render/tex render/view base/fix base/rt; do'
+    echo "    \${CC:-gcc} -std=c11 -Os -ffreestanding -fno-stack-protector -fPIE -mno-red-zone -Wall -Wextra -Werror -march=x86-64-v2 \\"
+    echo "        \${BROKEN-} -I$fl/tests -I$fl -include manifest.h -c \"$fl/\$f.c\" -o \"\$2/\${f##*/}.o\" || exit 1"
+    echo 'done'
+} > "$z/core-build"
+chmod +x "$z/core-build"
+asks=$(sed -n 's/^WEB .*\(gpu_[a-z]*\)(.*/--export=\1/p' tests/web/sized.c | tr '\n' ' ')
+for broken in "" -DOWN=1 -DFADE=1; do
+    sizes=640x360
+    case $broken in "") sizes="640x360 1280x800 1001x563" want='^ok gpu: 300 ticks alike' ;; *OWN*) want='^FAIL gpu: Error: tick [0-9]*: the frame lacks 256 ' ;; *) want='^FAIL gpu: 300 ticks alike' ;; esac
+    rm -rf "$z/tape"
+    (cd "$z" && BROKEN=$broken "$fl/web/build" --game --gpu --link "$asks" --data GPU.DAT manifest.h tape >/dev/null) ||
+        { echo "FAIL web check: web/build --gpu --link did not build the sized place with '$broken'"; exit 1; }
+    node "$g/tape.mjs" "$z/tape/web/websized.wasm" "$z/play.tape"
+    for size in $sizes; do
+        node web/tape.mjs "$z/tape/web/websized.wasm" "$z/GPU.DAT" "$z/play.tape" "$z/tape/worst" --every 17 --size "$size" > "$o/check.txt" 2>&1 || :
+        grep -q "$want" "$o/check.txt" || { cat "$o/check.txt"; echo "FAIL web check: web/tape.mjs, the GPU's picture at $size, with '$broken', not $want"; exit 1; }
+        case $want in *ok*) echo "$size: $(cat "$o/check.txt")" ;; esac
+    done
 done
 for broken in "" STALE OWN LACK; do
     (cd "$g" && BROKEN=${broken:+-D$broken=1} "$fl/web/build" --game --gpu --data GPU.DAT manifest.h "out$broken" >/dev/null) ||
