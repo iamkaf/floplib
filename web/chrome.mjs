@@ -47,7 +47,8 @@ export async function chrome({ size = [390, 844], gl = false } = {}) {
     "--disable-renderer-backgrounding", "--autoplay-policy=no-user-gesture-required",
     ...(gl ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] : []),
     `--user-data-dir=${profile}`, `--window-size=${size[0]},${size[1]}`, "about:blank"],
-    { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], detached: true });   /* a group of its own, to end whole */
+    { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], detached: true,      /* a group of its own, to end whole */
+      env: { ...process.env, TMPDIR: profile } });       /* killed, it leaves its temporary folders: they go with the profile */
   const toChrome = proc.stdio[3], fromChrome = proc.stdio[4];
   let nextId = 1, buf = "";
   const waiting = new Map(), handlers = [];
