@@ -718,7 +718,7 @@ static void list_begin(void)
     if (!fr_listing)
         return;
     fr_list = (struct fr_list){ .v = list_v, .tri = list_tri, .img = list_img, .sky = list_sky, .op = list_op, .cut = list_cut,
-                                .w = FR_W, .h = FR_H, .f = VW_F };
+                                .w = FR_W, .h = FR_H, .f = VW_F, .kept = fr_list.kept };
 #if RD_CLEAN
     fr_list.lut = &lut[0][0];
 #endif

@@ -111,6 +111,9 @@ struct fr_list {
     const uint32_t *sky_col;           /* w times two: gh; the four streaks, a byte each */
     const uint32_t *sky_tone;          /* 256 levels' colours, 0x00RRGGBB */
     int32_t clouds, cloud;
+    uint32_t kept;                     /* the back end's own word, which nothing here writes: found other than
+                                          it left it, the memory has been put back from another time (a kept
+                                          moment), and no `changed` says what its copies of the images are */
 };
 extern struct fr_list fr_list;
 extern int fr_listing;                 /* set from fr_clear to fr_finish of a listed frame */

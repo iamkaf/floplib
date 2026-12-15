@@ -29,7 +29,8 @@
 //   blurred in two small pictures first, and over it what the game laid,
 //   each pixel's top byte saying how much shows through (FR_CLEAR: all).
 //
-// An image is copied once and again when its `changed` does.
+// An image is copied once and again when its `changed` does, and all are
+// when the module's memory was put back from another time (list.h's `kept`).
 "use strict";
 function flopGpu(X) {
   const mem = X.memory, canvas = document.createElement("canvas");
@@ -431,12 +432,14 @@ function flopGpu(X) {
     return true;
   }
 
+  let drawn = 0;                                   /* the list's `kept`, as it was left: a draw's number */
   function draw() {
     if (!R || gl.isContextLost()) return false;
     if (!u8 || u8.buffer !== mem.buffer) u8 = new Uint8Array(mem.buffer), u32 = new Uint32Array(mem.buffer);
     /* struct fr_list */
     const L = X.web_list() >> 2, [v, tri, img, nv, ntri, nimg, , lut, sky, dark, w, h, f, op, nop, finished, cut, ncut, , , row, col, tone, clouds, cloud] = u32.subarray(L, L + 25);
     size(w, h);
+    if (u32[L + 25] !== drawn) fresh(R.bytes.rows, R.words.rows);   /* the memory is another time's: every image again */
     for (;;) {
       if (!images(img, nimg)) return false;
       if (passes(op, nop)) break;
@@ -485,6 +488,7 @@ function flopGpu(X) {
     const show = pass(null, w, h, R.show, [R.scene, R.cells, R.laid, R.ops]);
     gl.uniform1i(R.show.at.from, finished), gl.uniform1i(R.show.at.to, nop);
     show.go();
+    u32[L + 25] = ++drawn;
     return !gl.isContextLost();
   }
 
