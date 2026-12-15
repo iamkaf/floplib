@@ -1,5 +1,5 @@
-# Copied from tine commit 635b9a64c476619f4ed557e758c14a1c8192bf46 (MIT, copyright 2026 Kaf; LICENSE beside these, tine/pin): its decoder, which sound/tine.c renders a game's music with.
-21a8078877f5a4472020f30a94c587fc6bcb1c859b615770f5146d2a89737a6e  tine/tine.h
-7f04d5f01945e7dc6e97796542de50c9261035277932a4d7296946f0fd5d6df6  tine/tine.c
+# Copied from tine commit ad7d2a7519b4dca817cc2ae6946b8b42d6a2fe92 (MIT, copyright 2026 Kaf; LICENSE beside these, tine/pin): its decoder, which sound/tine.c renders a game's music with.
+43a0ecd928a473310af241548a8cd09fca273e75379af1f2ea823c04a72266da  tine/tine.h
+6010a4b23f0b8b9e3d162fe054fa29f53bce391b88072637d0684fc1b1d2123a  tine/tine.c
 d292418bf85388a2a58117ce04c3bce48d32caf0079f534d9bca79e740ad41b5  tine/room.c
 c1aa3fd57714fc3ec5eabd4570664c9be2939423b4b9c7711cb4f1e5a5ca1099  tine/conv.c

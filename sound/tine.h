@@ -16,7 +16,8 @@
      first; the rest wait in the order mu_prepare asked for them. A
      render left for one that is wanted now starts again from its
      beginning when it is next wanted, and what it had made stays
-     playable meanwhile.
+     playable meanwhile. The tick that takes a piece up only starts it;
+     its slices are the ticks' after it.
    - Its work comes from an arena of TN_WORK bytes, and Tine's room and
      convolution keep 16 MB of their own: about 45 MB is enough for a
      77-second piece. A piece the arena or the pool cannot hold, or whose
@@ -24,6 +25,8 @@
    - Given TN_KEEP bytes that hold every template of a bank, each is made
      once for all its pieces (tine_keep), and a piece after the first
      starts and renders sooner; tn_reset forgets them.
+   - In a browser the work can be another thread's (TN_AWAY, below), the
+     slices and so the sound and tn_hash the same.
 
    Every number here is the same on every machine: the work is counted,
    never timed, so a replay renders, holds and plays alike. The state is
@@ -67,5 +70,43 @@ void tn_step(int64_t budget);          /* some of the work: one tick's */
    last) */
 const int16_t *tn_pcm(int n, uint32_t *ready);
 uint32_t tn_hash(void);
+
+/* The render away from the game's thread, for a page (web/shell.html),
+   where one thread runs the core and draws, and a slow phone has no time
+   to spare in it. A worker of the page's holds a second instance of the
+   module and does each render's slices there, as fast as it can, each
+   TN_BUDGET units as a tick would do it; the page brings their samples
+   into this instance's pool and hands the core one slice's end a tick.
+   So a piece is ready on the tick it would be were it rendered here. A
+   tick whose slice the worker has not done yet is one the page holds.
+   Off until tn_away(1), before the first tick, and off again with tn_away(0), when the render
+   under way starts again here, at once, as far as it had come. */
+#ifndef TN_AWAY
+#ifdef __wasm__
+#define TN_AWAY 1
+#else
+#define TN_AWAY 0
+#endif
+#endif
+#if TN_AWAY
+void tn_away(int on);
+/* the render wanted of the worker: its number (0: none yet), the bank's
+   address and bytes, the piece, its frames, whether what was kept is to
+   be forgotten first, a slice's units, its samples' address here, and how
+   many slices of the render before it the core took */
+const uint32_t *tn_asked(void);
+int  tn_waits(void);                   /* the next tick wants a slice's end that it has not been given */
+void tn_give(int r, uint32_t ready);   /* a slice's end: tine_step's answer, and tine_ready's after it */
+/* the worker's side: the render asked for begun, on a copy of the bank at
+   p: its samples' address, or 0 where it can never play; then a slice,
+   its answer and how much is ready. The worker does slices the core never
+   takes of a render it leaves, so it notes tn_kept_here after each, and
+   begins the next render from its note of the last the core took (kept;
+   -1: everything kept forgotten). */
+int16_t *tn_begin_here(const uint8_t *p, uint32_t len, int which, uint32_t frames, int32_t kept);
+int  tn_slice_here(int32_t budget);
+uint32_t tn_ready_here(void);
+int32_t tn_kept_here(void);
+#endif
 
 #endif

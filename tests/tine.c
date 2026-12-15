@@ -89,6 +89,13 @@ static void fresh(void)
     tn_reset();
 }
 
+/* every piece asked for, rendered whole: a call begins one, the next does all its work */
+static void rendered(void)
+{
+    for (int i = 0; i < 4; i++)
+        tn_step(INT64_MAX);
+}
+
 static int16_t ra[48000], rb[24000];
 
 /* each piece rendered whole by tine_decode, before any render of tine.c's (Tine renders one at a time) */
@@ -117,7 +124,7 @@ static int run(void)
 
     fresh();                                   /* rendered ahead: exact from its first tick, and round */
     check(!mu_prepare(a), "a piece is prepared");
-    tn_step(INT64_MAX);
+    rendered();
     check(!mu_play(a, 0) && mu_playing() == a, "a piece plays");
     n = play(150);
     ok = 1;
@@ -155,7 +162,7 @@ static int run(void)
 
     fresh();                                   /* a crossfade that waits for the new piece's start */
     mu_prepare(a);
-    tn_step(INT64_MAX);
+    rendered();
     mu_play(a, 0);
     play(10);
     check(!mu_play(b, 10) && mu_playing() == b, "a crossfade: the new piece is the one playing");
@@ -195,7 +202,7 @@ static int run(void)
             }
             mu_play(m & 1 ? b : a, 0);
             play(5);
-            tn_step(INT64_MAX);
+            rendered();
             n = play(40);
             played += !silent(0, n);
         }

@@ -59,3 +59,19 @@ for o in "$out"/free-*-gcc.o; do
     fi
 done
 echo "tine: freestanding for Linux, Windows and the web"
+
+# The same players for a page, rendered on another instance of the module
+# as a page's worker does it (sound/tine.h's TN_AWAY).
+web="$(web/build --flags) -std=c11 -O2 -Wall -Wextra -Werror -include example/manifest.h -I . $defs -DTN_KEEP=(8u<<20)"
+objs=
+for f in sound/tine sound/music sound/sfx sound/place sound/opus base/fix base/rt; do
+    # shellcheck disable=SC2086
+    clang $web -c $f.c -o "$out/web-${f##*/}.o"
+    objs="$objs $out/web-${f##*/}.o"
+done
+exports=
+for f in sfx_load sfx_reset mu_reset mu_play mu_prepare mu_render mu_hash tn_reset tn_away tn_asked tn_waits tn_give \
+         tn_begin_here tn_slice_here tn_ready_here tn_kept_here __heap_base; do exports="$exports --export=$f"; done
+# shellcheck disable=SC2086
+wasm-ld --no-entry --gc-sections -z stack-size=8388608 --stack-first $exports -o "$out/tine.wasm" $objs
+node tests/tine.mjs "$out/tine.wasm" "$out/snds"

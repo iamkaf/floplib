@@ -131,11 +131,14 @@ for f in web_info web_input web_touch web_time web_pixels web_rgba web_audio web
          web_start web_tick flop_init flop_save flop_saved flop_want flop_hash; do
     EXPORTS="$EXPORTS --export=$f"
 done
+# sound/tine.c's, where the core has it: its music rendered on a worker.
+AWAY=
+for f in away asked waits give begin_here slice_here ready_here kept_here; do AWAY="$AWAY --export-if-defined=tn_$f"; done
 # shellcheck disable=SC2086
 wasm-ld --no-entry --gc-sections --strip-all -z stack-size=8388608 --stack-first \
     --max-memory=1073741824 --export=__heap_base $EXPORTS \
     --export-if-defined=web_arm --export-if-defined=web_listed --export-if-defined=web_list \
-    --export-if-defined=flop_touch --export-if-defined=flop_time --export-if-defined=flop_size --export-if-defined=flop_band \
+    $AWAY --export-if-defined=flop_touch --export-if-defined=flop_time --export-if-defined=flop_size --export-if-defined=flop_band \
     -o "$o/$id.wasm" "$o/main.o" $core
 
 # The credits: a comment in the head, and the file beside the page.
