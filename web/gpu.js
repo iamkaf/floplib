@@ -377,7 +377,11 @@ function flopGpu(X, any = false) {
           ivec3 by = ivec3(v1.zw, v5.x), way = (ivec3(b.w, v1.xy) - ivec3(c)) * by;
           c = uvec3(ivec3(c) + sign(way) * (abs(way) / v5.y));
         } else if (a.x == 32) {                    /* FR_OP_LIGHT: pass.c's fr_light */
-          if (texelFetch(depth, p, 0).r <= 0.0) { c = rgb(uint(v1.w)); continue; }
+          if (texelFetch(depth, p, 0).r <= 0.0) {
+            uint last = uint(textureSize(scene, 0).y - 1), y = uint(p.y);
+            c = (rgb(uint(v1.w)) * (last - y) + rgb(uint(v5.x)) * y) / last;
+            continue;
+          }
           ivec2 q = p & ~1;
           ivec3 g = v1.xyz;
           float z = texelFetch(depth, q, 0).r * ZONE;

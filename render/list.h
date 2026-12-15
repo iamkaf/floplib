@@ -89,8 +89,8 @@ struct fr_limg { const uint8_t *px; const uint32_t *pal, *mip; uint8_t wlog, hlo
    order. */
 enum { FR_OP_LAY, FR_OP_SHADOW, FR_OP_DIM, FR_OP_TOWARD, FR_OP_GLOW, FR_OP_CAST };
 /* Likewise, on the finished picture. fr_light's: v how many lamps, the light
-   everywhere, red, green and blue, and `none`. After it its lamps, two an
-   op, v from 1 and from 9: right, up and ahead of the eye, the reach, and
+   everywhere, red, green and blue, and `none`, its two. After it its lamps,
+   two an op, v from 1 and from 9: right, up and ahead of the eye, the reach, and
    red, green and blue. And the last of a frame: the picture kept, v[0] its
    number; or the one of that number laid over this, v[1] on zoom, up and
    keep. All but the first are on no pixels of their own. */

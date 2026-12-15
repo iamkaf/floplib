@@ -290,6 +290,7 @@ void fr_light(const struct view *v, uint32_t *px, const struct fr_lit *l)
 {
     const int n = least(l->n, FR_LAMPS);
     struct { struct cam c; i64 reach; } at[FR_LAMPS];
+    static uint32_t none[FR_MAX_H];
 
     for (int i = 0; i < n; i++)
         at[i].c = vw_cam(v, l->lamp[i].x, l->lamp[i].y, l->lamp[i].z), at[i].reach = l->lamp[i].reach;
@@ -297,7 +298,7 @@ void fr_light(const struct view *v, uint32_t *px, const struct fr_lit *l)
     if (fr_list.listed) {              /* the lamps after it, two an op, on no pixels of their own */
         struct fr_op *o = fr_list_op(FR_OP_LIGHT, 0, 0, FR_W, FR_H);
         if (o)
-            o->v[0] = n, o->v[1] = l->all[0], o->v[2] = l->all[1], o->v[3] = l->all[2], o->v[4] = (int32_t)l->none;
+            o->v[0] = n, o->v[1] = l->all[0], o->v[2] = l->all[1], o->v[3] = l->all[2], o->v[4] = (int32_t)l->none[0], o->v[5] = (int32_t)l->none[1];
         for (int i = 0; i < n; i++) {
             if (!(i & 1) && !(o = fr_list_op(FR_OP_LAMPS, 0, 0, 0, 0)))
                 return;
@@ -309,6 +310,9 @@ void fr_light(const struct view *v, uint32_t *px, const struct fr_lit *l)
         return;
     }
 #endif
+    for (int y = 0; y < FR_H; y++)     /* each row's where nothing is drawn */
+        for (int k = 0; k < 24; k += 8)
+            none[y] = (k ? none[y] : 0) | ((l->none[0] >> k & 255) * (uint32_t)(FR_H - 1 - y) + (l->none[1] >> k & 255) * (uint32_t)y) / (FR_H - 1) << k;
     for (int y = 0; y < FR_H; y += 2)
         for (int x = 0; x < FR_W; x += 2) {
             const int32_t z = fr_z[y * FR_W + x];
@@ -330,7 +334,7 @@ void fr_light(const struct view *v, uint32_t *px, const struct fr_lit *l)
                 uint32_t c = px[i], o = 0;
                 for (int k = 0; k < 3; k++)
                     o = o << 8 | (uint32_t)least((int32_t)(c >> (16 - 8 * k) & 255) * g[k] >> 8, 255);
-                px[i] = fr_z[i] ? o : l->none;
+                px[i] = fr_z[i] ? o : none[y + (j >> 1)];
             }
         }
 }

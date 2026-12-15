@@ -262,7 +262,7 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
     if (t % 90 > 45) {
         const struct fr_lamp lamp[3] = { { M(-2), M(1.5), vw.z + M(6), M(5), { 250, 120, 40 } }, { M(3), M(0.4), vw.z + M(4), M(3), { 30, 90, 230 } },
                                          { M(0), M(2), M(28), M(9), { 60, 200, 80 } } };
-        fr_light(&vw, pixels, &(struct fr_lit){ .all = { 110, 120, 170 }, .none = 0x101830, .n = 3, .lamp = lamp });
+        fr_light(&vw, pixels, &(struct fr_lit){ .all = { 110, 120, 170 }, .none = { 0x101830, 0xc08040 }, .n = 3, .lamp = lamp });
     }
     if (t % 50 > 25)
         fr_dim(pixels, 0, 0, FR_W, FR_H, 150, &(struct fr_spare){ .green = 120, .red = 255, .blue = 140 });

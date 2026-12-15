@@ -84,10 +84,11 @@ void fr_toward(uint32_t *px, const struct fr_hue *h);
    everywhere, `all` of 256, and `by` of 256 of each lamp whose reach it is
    in, times (1 - d * d / reach / reach) squared, d how far it is from the
    lamp. It is asked at one corner of every two by two pixels. Where nothing
-   is drawn, the colour `none`. Q12 metres; FR_LAMPS lamps at most. */
+   is drawn, a colour a row, from none[0] at the picture's top to none[1] at
+   its foot. Q12 metres; FR_LAMPS lamps at most. */
 #define FR_LAMPS 16
 struct fr_lamp { int32_t x, y, z, reach, by[3]; };
-struct fr_lit { int32_t all[3]; uint32_t none; int n; const struct fr_lamp *lamp; };
+struct fr_lit { int32_t all[3]; uint32_t none[2]; int n; const struct fr_lamp *lamp; };
 void fr_light(const struct view *v, uint32_t *px, const struct fr_lit *l);
 
 /* From one picture to the next. fr_hold keeps the picture as it stands, the
