@@ -221,7 +221,7 @@ A model is one kind of what a game's data file holds. Three more are floplib's o
 
 # Effects
 
-Fire, smoke, sparks and trails, as a table a game's core plays. `tools/fx` compiles effects files (`effects/SET.fx.json`: JSON, format `catkit-effects`, version 1) into packed rows, and `fx -n NAMES.h` gives each effect its number by name. `tests/fx.py` is the reference, held byte for byte.
+Fire, smoke, sparks and trails, as a table a game's core plays. `tools/fx` compiles effects files (`effects/SET.fx.json`: JSON, format `catkit-effects`, version 1) into packed rows, and `fx -n NAMES.h` gives each effect its number by name. `tests/fx.py` is the reference, held byte for byte. `render/fx.h` plays them, and says how a tick goes.
 
 An effect is a few emitters, each giving birth to one kind of particle on a schedule. A kind says how its particles look, move and end. Every number in a file is whole: millimetres, mm/s, ticks of 1/60 s, degrees, and thousandths for a share. A name is a small letter, then up to 63 more, digits or `_`.
 

@@ -1,16 +1,81 @@
 #!/bin/sh
-# tests/fx: the effects compiler (tools/fx/fx.c), built by gcc and by clang
-# (there under the address and undefined-behaviour sanitizers), held byte
-# for byte to its reference by tests/fx.py. Run from the repository's root;
+# tests/fx: effects, from their files to the picture. The compiler
+# (tools/fx/fx.c), built by gcc and by clang, there under the address and
+# undefined-behaviour sanitizers, held byte for byte to its reference by
+# tests/fx.py. Then the player (render/fx.c) on what it makes of
+# tests/effects/, by tests/fx.c: built by gcc, by clang (the sanitizers
+# again) and for the web, where Node runs it (tests/fx.mjs), each holding
+# every rule and all alike, to the last particle and pixel. Then the
+# player freestanding, needing only the renderer's and base/'s; and a small
+# core that does not call it, the same linked with it and without, to the
+# byte, and what it adds to one that does. Run from the repository's root;
 # into build/fx/.
 set -eu
 out=build/fx
-mkdir -p "$out"
+rm -rf "$out/web" "$out/free"
+mkdir -p "$out/web" "$out/free"
+san="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined"
 gcc -std=c11 -O2 -Wall -Wextra -Werror -o "$out/fx-gcc" tools/fx/fx.c
-clang -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -o "$out/fx-clang" tools/fx/fx.c
+# shellcheck disable=SC2086
+clang -std=c11 $san -Wall -Wextra -Werror -o "$out/fx-clang" tools/fx/fx.c
 ASAN_OPTIONS=detect_leaks=0 python3 tests/fx.py "$out/fx-gcc" "$out/fx-clang"
 rm -rf "$out/tools"
 sh tools/fx/build "$out/tools/fx"
-"$out/tools/fx" tests/effects/rules.fx.json "$out/rules.rows"
+"$out/tools/fx" -q tests/effects/rules.fx.json "$out/rules.rows"
 cmp "$out/rules.rows" "$out/rules.want"
+
+"$out/tools/fx" -q -n "$out/names.h" tests/effects/rules.fx.json tests/effects/pulse.fx.json "$out/rows"
+files="tests/fx.c render/fx.c render/particle.c render/draw.c render/frame.c render/view.c render/tex.c base/fix.c"
+flags="-std=c11 -Wall -Wextra -Werror -include example/manifest.h -I tests -I ."
+# shellcheck disable=SC2086
+{
+    gcc $flags -DRD_CLEAN=1 -O2 -o "$out/play-gcc" $files -lm
+    clang $flags -DRD_CLEAN=1 $san -o "$out/play-clang" $files -lm
+    for f in $files base/rt.c; do
+        clang $(web/build --flags) $flags -DRD_CLEAN=1 -Os -c "$f" -o "$out/web/$(echo "$f" | tr / -).o"
+    done
+    wasm-ld --no-entry --gc-sections -z stack-size=1048576 --export=fx_test --export=fx_rows -o "$out/play.wasm" "$out"/web/*.o
+}
+"$out/play-gcc" "$out/rows" > "$out/gcc.txt" || { cat "$out/gcc.txt"; exit 1; }
+"$out/play-clang" "$out/rows" > "$out/clang.txt" || { cat "$out/clang.txt"; exit 1; }
+node tests/fx.mjs "$out/play.wasm" "$out/rows" > "$out/web.txt" || { cat "$out/web.txt"; exit 1; }
+for cc in clang web; do
+    cmp -s "$out/gcc.txt" "$out/$cc.txt" || { echo "FAIL tests/fx: gcc's effects and $cc's differ" >&2; exit 1; }
+done
+echo "fx: every rule held, alike from gcc, clang and on the web: $(cat "$out/gcc.txt")"
+
+# shellcheck disable=SC2086
+{
+    gcc $flags -ffreestanding -fno-builtin -nostdlib -Os -c render/fx.c -o "$out/free/gcc.o"
+    clang --target=x86_64-pc-windows-msvc $flags -ffreestanding -fno-builtin -nostdlib -Os -c render/fx.c -o "$out/free/win.o"
+    clang $(web/build --flags) $flags -DRD_LIST=1 -DRD_CLEAN=1 -Os -c render/fx.c -o "$out/free/list.o"
+}
+for o in gcc win list; do
+    und=$(llvm-nm -u "$out/free/$o.o" | awk '{print $NF}' | grep -v '^fx_\|^dr_\|^vw_\|^pt_draw$\|^place$\|^mem\|^__stack_pointer$' || true)
+    [ -z "$und" ] || { echo "FAIL tests/fx: render/fx.c needs $und ($o)" >&2; exit 1; }
+done
+core="-std=c11 -Os -ffreestanding -nostdlib -fno-stack-protector -fno-asynchronous-unwind-tables -ffunction-sections
+      -fdata-sections -fPIE -mno-red-zone -Wall -Wextra -Werror -include example/manifest.h -I tests -I ."
+parts=
+for f in render/particle render/draw render/frame render/view render/tex base/fix base/rt render/fx; do
+    o=$out/free/core-$(basename $f).o
+    # shellcheck disable=SC2086
+    gcc $core -c $f.c -o "$o"
+    [ $f = render/fx ] || parts="$parts $o"
+done
+for w in without linked with; do
+    with=0 x=$out/free/core-fx.o
+    case $w in without) x= ;; with) with=1 ;; esac
+    # shellcheck disable=SC2086
+    {
+        gcc $core -DWITH=$with -c tests/fx-core.c -o "$out/free/core.o"
+        gcc -nostdlib -pie -Wl,--gc-sections -Wl,-z,norelro -Wl,--no-dynamic-linker -Wl,--no-warn-rwx-segments -Wl,--build-id=none \
+            -Wl,-Map,"$out/free/$w.map" -T pack/image.ld -o "$out/free/$w.elf" "$out/free/core.o" $parts $x
+    }
+    mkdir -p "$out/free/$w"
+    pack/flop-pack image "$out/free/$w.elf" "$out/free/$w.map" "$out/free/$w" > /dev/null
+done
+cmp "$out/free/without/CORE" "$out/free/linked/CORE" || { echo "FAIL tests/fx: the player costs a core that does not call it" >&2; exit 1; }
+size() { wc -c < "$out/free/$1/CORE"; }
+echo "fx: nothing in a core that does not call it; $(($(size with) - $(size without))) bytes packed in one that does"
 echo "ok: tests/fx"
