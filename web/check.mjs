@@ -21,7 +21,10 @@
 //             view by it; a finger: down in the middle and moved; a pad
 //             with the standard mapping: A, Start, the pad's arrows, the
 //             left stick). A device whose 60 ticks end otherwise, in
-//             flop_hash or the picture, is taken.
+//             flop_hash or the picture, is taken. Captured, the mouse
+//             taken back by the browser (on its Escape, which the page
+//             never sees) must end 60 ticks as the page letting it go and
+//             Escape tapped do.
 //   sound     the core's samples in those ticks are not all zero (or, all
 //             silent, in the steps' ticks: a game that sounds only when
 //             the player does something of its own); then the
@@ -272,10 +275,37 @@ try {
   }, async () => {
     await mouse(S, "mouseReleased", mx + 40, my + 10);
     await mouse(S, "mouseMoved", mx + 80, my + 20);
-    if (looks) await ev("document.exitPointerLock && document.exitPointerLock(), 0");
+    if (looks) await ev("flop.release(), 0");
   }]];
   if (!await tryAll("mouse", mouseTries)) result("mouse", false, looks ? "the game wants the mouse captured, and nothing changed: is Pointer Lock refused?" : "a press in the middle changed nothing in 60 ticks");
   if (looks) said.mouse += `; captured: ${await ev("document.pointerLockElement ? 'yes' : 'no'")}`;
+  // captured, the browser takes the mouse back (its Escape, which the page
+  // never sees): the same 60 ticks as the page letting it go and Escape tapped
+  if (looks) {
+    const capture = async () => {
+      for (let i = 0; i < 20; i++) {
+        await mouse(S, "mouseMoved", mx, my); await mouse(S, "mousePressed", mx, my, 1); await mouse(S, "mouseReleased", mx, my);
+        await sleep(100);
+        if (await ev("!!document.pointerLockElement")) return true;
+      }
+      return false;
+    };
+    await ev("__c.put()");
+    if (await capture()) {
+      await ev("document.exitPointerLock(), 0");
+      await sleep(400);                /* past the shell's guard on a second Escape */
+      const back = await ev("__c.run(60), __c.state()");
+      await ev("__c.put()");
+      await capture();
+      await ev("flop.release(), 0");
+      await sleep(100);
+      await key(S, "Escape", true); await key(S, "Escape", false);
+      const esc = await ev("__c.run(60), __c.state()");
+      await sleep(400);
+      result("mouse", back === esc, back === esc ? said.mouse + "; the browser taking it back is Escape" :
+        "the browser taking the captured mouse back is not Escape tapped, to the core");
+    } else result("mouse", false, "captured once, then not again: the browser taking it back not tried");
+  }
   // a finger
   const fingerOn = async () => { await S("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }); };
   const touched = await tryAll("touch", [["taken (a finger in the middle)", fingerOn, async () => {

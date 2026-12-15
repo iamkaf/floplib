@@ -23,7 +23,9 @@
        it may only start after a tap or a key, it starts on the first one.
      - The keyboard by KeyboardEvent.code, as USB HID numbers its keys; what
        was typed by KeyboardEvent.key. The mouse by pointer events, captured
-       (Pointer Lock) when the core turns a view by it. Pads by the Gamepad
+       (Pointer Lock) when the core turns a view by it. A browser keeps
+       Escape to take the mouse back, so its taking it back while the core
+       wants it captured is the core's Escape, tapped. Pads by the Gamepad
        API, a pad with the standard mapping as XInput's, and Sony's (its id
        names vendor 054c) of FLOP_KIND_DUALSENSE, so a core names its
        buttons by its cross and circle; rumble where the browser has it.
@@ -344,6 +346,10 @@ addEventListener("keydown", e => {
     e.preventDefault();
     return;
   }
+  if (e.code === "Escape" && !e.repeat) {      /* an Escape the browser took the mouse back on is given already */
+    if (performance.now() - escAt < 300) { e.preventDefault(); return; }
+    escAt = performance.now();
+  }
   const k = HID[e.code];
   if (k !== undefined) { if (!e.repeat) stamp(1, k, 1, e.timeStamp); down[k >> 3] |= 1 << (k & 7); pressed[k >> 3] |= 1 << (k & 7); }
   const t = e.key === "Backspace" ? 8 : e.key === "Enter" ? 10 : e.key === "Escape" ? 27
@@ -360,6 +366,7 @@ addEventListener("focus", () => { away = false; last = performance.now(); acc = 
 
 /* ---- the mouse ---- */
 let buttons = 0, clicked = 0, mx = -1, my = -1, dx = 0, dy = 0, wheel = 0, want = 0, locked = false, shape = -1;
+let freeing = false, escAt = -1e9;               /* the shell letting the mouse go; when Escape last came */
 const BIT = [1, 4, 2];                           /* left, middle, right to floplib's bits */
 function mouseBits(b) { return (b & 1 ? 1 : 0) | (b & 2 ? 2 : 0) | (b & 4 ? 4 : 0); }
 canvas.addEventListener("contextmenu", e => e.preventDefault());
@@ -384,8 +391,20 @@ addEventListener("pointermove", e => {
 });
 document.addEventListener("pointerleave", () => { mx = my = -1; });
 document.documentElement.addEventListener("mouseleave", () => { mx = my = -1; });
-document.addEventListener("pointerlockchange", () => { locked = document.pointerLockElement === canvas; buttons = 0; });
-function release() { if (locked && document.exitPointerLock) document.exitPointerLock(); }
+/* the browser taking the mouse back, on its Escape, which the page never
+   sees: Escape tapped, unless the page had that Escape itself */
+document.addEventListener("pointerlockchange", e => {
+  const was = locked;
+  locked = document.pointerLockElement === canvas; buttons = 0;
+  if (was && !locked && !freeing && want & 4 && !away && !ended && !document.hidden && performance.now() - escAt >= 300) {
+    escAt = performance.now();
+    stamp(1, 41, 1, e.timeStamp); stamp(1, 41, 0, e.timeStamp);
+    pressed[41 >> 3] |= 1 << (41 & 7);
+    if (typed.length < 15) typed.push(27);
+  }
+  if (!locked) freeing = false;
+});
+function release() { if (locked && document.exitPointerLock) { freeing = true; document.exitPointerLock(); } }
 addEventListener("wheel", e => { wheel += e.deltaY < 0 ? 1 : e.deltaY > 0 ? -1 : 0; e.preventDefault(); }, { passive: false });
 
 /* the core's pointer, as the page's cursor */
@@ -765,13 +784,14 @@ function frame(now) {
 /* for a check (web/check.mjs) and a harness: the module, the ticks' times,
    what flop_load and flop_keep said, the sound's last node and a tick's
    samples played as the game's are (play), a tick by hand
-   while held, where a pixel of the picture is on the page, and the
-   on-screen controls, where each is on the page, and shown or not */
+   while held, where a pixel of the picture is on the page, the mouse let
+   go as the shell lets it go, and the on-screen controls, where each is on
+   the page, and shown or not */
 window.flop = { exports: X, times, get fps() { return fps; }, name: NAME, id: ID, save: saveKey, bad, kept: X.web_kept(),
   get audio() { return audio; }, get out() { return out; }, get node() { return node; }, play: f => node && play(f),
   get hold() { return hold; }, set hold(v) { hold = !!v; },
   tick: n => { for (let i = 0; i < (n || 1) && !ended; i++) tick(false); draw(); cursor(); },
-  at: (x, y) => [left + (x + 0.5) * scale, topPx + (y + 0.5) * scale], get size() { return [picW, picH]; },
+  at: (x, y) => [left + (x + 0.5) * scale, topPx + (y + 0.5) * scale], get size() { return [picW, picH]; }, release,
   get controls() { return controls.map(c => ({ kind: c.kind, label: c.label, x: c.x, y: c.y, r: c.r, on: c.on })); },
   get shown() { return shown; }, set shown(v) { showControls(!!v); } };
 requestAnimationFrame(frame);
