@@ -273,6 +273,7 @@ static int image(const struct flm *m, int i)
     o->wlog = (uint8_t)(t < 0 ? 0 : lg2(txs[t].w));
     o->hlog = (uint8_t)(t < 0 ? 0 : lg2(txs[t].h));
     o->cutoff = ma.alpha == FLM_OPAQUE ? 0 : ma.alpha == FLM_MASK ? (ma.cutoff ? ma.cutoff : 1) : 128;
+    dr_img_changed(o);
     img_paint[nimg] = md_paint_name && ma.name && same(ma.name, md_paint_name);
     img_glow[nimg] = (uint8_t)(md_glow_emissive && (ma.emissive[0] | ma.emissive[1] | ma.emissive[2]));
     return nimg++;
@@ -371,12 +372,17 @@ static void relight(int i)
 {
     uint32_t r = light_rgb >> 16 & 255, g = light_rgb >> 8 & 255, b = light_rgb & 255, *pal = (uint32_t *)img[i].pal;
     const uint32_t *own = own_of(i), *was = own_of(src_of(i));
+    int moved = 0;
 
     for (int c = 0; c < img_n[i]; c++) {
         uint32_t p = own[c];
-        pal[c] = img_glow[src_of(i)] || glow_colour(was[c]) ? p
+        p = img_glow[src_of(i)] || glow_colour(was[c]) ? p
             : (p & 0xff000000u) | ((p >> 16 & 255) * r / 255) << 16 | ((p >> 8 & 255) * g / 255) << 8 | (p & 255) * b / 255;
+        moved |= pal[c] != p;
+        pal[c] = p;
     }
+    if (moved)
+        dr_img_changed(img + i);
 }
 
 void md_light(uint32_t rgb, int ramp)
@@ -423,6 +429,7 @@ static void mip_one(int k)
     int L = mip_levels, w = 1 << o->wlog, h = 1 << o->hlog, need = 0, j, e;
 
     o->mips = 0, o->mip = 0;
+    dr_img_changed(o);
     L = L > o->wlog ? o->wlog : L;
     L = L > o->hlog ? o->hlog : L;
     if (L <= 0)
@@ -528,6 +535,7 @@ int md_recolour(const struct md_tint *t, int n)
         set_src[nset_img++] = (uint16_t)i;
         nset_col += img_n[i];
         relight(j);
+        dr_img_changed(img + j);
         map[i] = (uint16_t)j;
     }
     if (mip_levels)
