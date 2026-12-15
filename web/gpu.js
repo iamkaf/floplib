@@ -5,6 +5,7 @@
 //   const gpu = flopGpu(X)     X: the module's exports (web/main.c); null without WebGL2, or with one
 //                              the browser runs on the processor, slower than the core; flopGpu(X, true)
 //                              takes that too (a check's)
+//   gpu.forget()               the picture fr_hold kept is not the module's: it was put back from another time
 //   gpu.ready                  false while the browser has taken the context
 //   gpu.draw()                 the last listed frame, onto gpu.canvas: false if it could not
 //
@@ -40,6 +41,8 @@
 // - Then pass.h's calls on the finished picture, its glow gathered and
 //   blurred in two small pictures first, and over it what the game laid,
 //   each pixel's top byte saying how much shows through (FR_CLEAR: all).
+//   Last, the picture kept for the next (fr_hold), or that one over this
+//   (fr_held).
 //
 // An image is copied once and again when its `changed` does, and all are
 // when the module's memory was put back from another time (list.h's `kept`).
@@ -356,6 +359,8 @@ function flopGpu(X, any = false) {
     }`;
   const SHOW_F = `${HEAD}${OPS}
     uniform usampler2D scene, cells, laid;
+    uniform sampler2D depth, held; uniform float f;   /* VW_F */
+    uniform ivec4 last;                            /* fr_held's zoom, up and keep; whether it is asked */
     out vec4 o;
     void main() {
       ivec2 p = ivec2(gl_FragCoord.xy);
@@ -370,6 +375,24 @@ function flopGpu(X, any = false) {
         } else if (a.x == 3) {                     /* FR_OP_TOWARD */
           ivec3 by = ivec3(v1.zw, v5.x), way = (ivec3(b.w, v1.xy) - ivec3(c)) * by;
           c = uvec3(ivec3(c) + sign(way) * (abs(way) / v5.y));
+        } else if (a.x == 32) {                    /* FR_OP_LIGHT: pass.c's fr_light */
+          if (texelFetch(depth, p, 0).r <= 0.0) { c = rgb(uint(v1.w)); continue; }
+          ivec2 q = p & ~1;
+          ivec3 g = v1.xyz;
+          float z = texelFetch(depth, q, 0).r * ZONE;
+          if (z > 0.0) {
+            float deep = floor(ZK / z);
+            vec3 at3 = vec3(trunc(vec2(2 * q.x + 2 - textureSize(scene, 0).x, textureSize(scene, 0).y - 2 - 2 * q.y) * deep / (2.0 * f)), deep);
+            for (int k = 0; k < b.w; k++) {
+              ivec4 l = op(i + 1 + k / 2, 2 + 2 * (k & 1));
+              vec3 d = at3 - vec3(l.xyz);
+              float far = dot(d, d), rr = float(l.w) * float(l.w);
+              if (far >= rr) continue;
+              int by = 256 - int(far * 256.0 / rr);
+              g += op(i + 1 + k / 2, 3 + 2 * (k & 1)).xyz * (by * by >> 8) >> 8;
+            }
+          }
+          c = min(c * uvec3(g) >> 8, 255u);
         } else {                                   /* FR_OP_GLOW: between the cells' middles */
           ivec2 m = textureSize(cells, 0) - 1, q = max(p - 4, ivec2(0)), l = q / 8, h = min(l + 1, m);
           uvec2 f = uvec2(q & 7);
@@ -379,7 +402,12 @@ function flopGpu(X, any = false) {
         }
       }
       uint g = texelFetch(laid, p, 0).r, t = g >> 24;
-      o = vec4(min((c * (t + (t >> 7)) >> 8) + rgb(g), 255u), 255) / 255.0;
+      c = min((c * (t + (t >> 7)) >> 8) + rgb(g), 255u);
+      if (last.w != 0) {                           /* FR_OP_HELD, its rows the canvas's */
+        ivec2 m = textureSize(scene, 0), q = m / 2 + ((p - m / 2) * last.x >> 16);
+        c = ((c * uint(last.y) >> 8) * uint(256 - last.z) + uvec3(texelFetch(held, ivec2(q.x, m.y - 1 - q.y), 0).rgb * 255.0 + 0.5) * uint(last.z)) >> 8;
+      }
+      o = vec4(c, 255) / 255.0;
     }`;
 
   function program(vs, fs, units) {
@@ -499,7 +527,7 @@ function flopGpu(X, any = false) {
   function make() {
     R = { w: 0, h: 0, poly: program(POLY_V, POLY_F, ["bytes", "words", "images", "under"]),
       finish: program(QUAD, FINISH_F, ["drawn", "texels", "sky", "lut", "words", "depth", "ops", "rows", "cols", "shares", "dusks"]),
-      gather: program(QUAD, GATHER_F, ["scene"]), blur: program(QUAD, BLUR_F, ["cells"]), show: program(QUAD, SHOW_F, ["scene", "cells", "laid", "ops"]),
+      gather: program(QUAD, GATHER_F, ["scene"]), blur: program(QUAD, BLUR_F, ["cells"]), show: program(QUAD, SHOW_F, ["scene", "cells", "laid", "ops", "depth", "held"]),
       clear: program(QUAD, CLEAR_F, []), ops: texture(gl.RGBA32I, 6, 256),
       sun: program(QUAD, SUN_F, ["shares", "words", "depth", "grids"]), cast: program(CAST_V, CAST_F, ["shares", "words", "depth", "ops", "cells"]),
       shade: program(POLY_V, SHADE_F, ["shares", "words", "depth", "images"]), cells: null, cellRows: 0, grids: null, made: [0, 0, 0],
@@ -531,8 +559,9 @@ function flopGpu(X, any = false) {
     const cw = w >> 3, ch = h >> 3;
     const t = R.pictures = [[gl.R32UI, w, h], [gl.R32UI, w, h], [gl.DEPTH32F_STENCIL8, w, h], [gl.R32UI, w, h], [gl.R32UI, w, h],
       [gl.RGBA8UI, w, h], [gl.R32UI, cw, ch], [gl.R32UI, cw, ch], [gl.RG32UI, h, 1], [gl.RG32UI, w, 1], [gl.DEPTH32F_STENCIL8, w, h],
-      [gl.R8UI, w, h], [gl.R8UI, w, h]].map(a => texture(...a));
-    [R.drawn, R.texel, R.depth, R.sky, R.laid, R.scene, R.warm, R.warm2, R.rows, R.cols, R.under, R.share, R.dusk] = t;
+      [gl.R8UI, w, h], [gl.R8UI, w, h], [gl.RGB8, w, h]].map(a => texture(...a));
+    [R.drawn, R.texel, R.depth, R.sky, R.laid, R.scene, R.warm, R.warm2, R.rows, R.cols, R.under, R.share, R.dusk, R.held] = t;
+    R.holds = 0;                                   /* the number of the picture in held (pass.c's fr_hold), or none */
     R.frames = [frameOf(R.drawn, R.texel, R.share), frameOf(R.scene), frameOf(R.warm), frameOf(R.warm2), frameOf(), frameOf(R.dusk)];
     for (const [f, t] of [[R.frames[4], R.under], [R.frames[0], R.depth]]) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, f);
@@ -674,7 +703,7 @@ function flopGpu(X, any = false) {
     /* struct fr_list */
     const L = X.web_list() >> 2, [v, tri, img, nv, ntri, nimg, , lut, sky, dark, w, h, f, op, nop, finished, cut, ncut, , , row, col, tone, clouds, cloud, , cells, ncells, sun, tile, mats, made, nsun] = u32.subarray(L, L + 33);
     size(w, h);
-    if (u32[L + 25] !== drawn) fresh(R.bytes.rows, R.words.rows);   /* the memory is another time's: every image again */
+    if (u32[L + 25] !== drawn) fresh(R.bytes.rows, R.words.rows), R.holds = 0;   /* the memory is another time's: every image again */
     let at;                                        /* the tiles' */
     for (;;) {
       if (!images(img, nimg)) return false;
@@ -734,9 +763,16 @@ function flopGpu(X, any = false) {
       pass(R.frames[3], w >> 3, h >> 3, R.blur, [R.warm]).go();
       pass(R.frames[2], w >> 3, h >> 3, R.blur, [R.warm2]).go();
     }
-    const show = pass(null, w, h, R.show, [R.scene, R.warm, R.laid, R.ops]);
-    gl.uniform1i(R.show.at.from, finished), gl.uniform1i(R.show.at.to, nop);
+    const show = pass(null, w, h, R.show, [R.scene, R.warm, R.laid, R.ops, R.depth, R.held]);
+    gl.uniform1i(R.show.at.from, finished), gl.uniform1i(R.show.at.to, nop), gl.uniform1f(R.show.at.f, f);
+    const end = nop > finished ? (op >> 2) + 24 * (nop - 1) : 0, held = u32[end] === 35 && end;
+    gl.uniform4i(R.show.at.last, u32[end + 8], u32[end + 9], held && u32[end + 7] === R.holds ? u32[end + 10] : 0, held ? 1 : 0);
     show.go();
+    if (end && u32[end] === 34) {                  /* FR_OP_HOLD */
+      gl.bindTexture(gl.TEXTURE_2D, R.held);
+      gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, w, h);
+      R.holds = u32[end + 7];
+    }
     u32[L + 25] = ++drawn;
     return !gl.isContextLost();
   }
@@ -744,5 +780,5 @@ function flopGpu(X, any = false) {
   canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); R = null; held.clear(); });
   canvas.addEventListener("webglcontextrestored", () => { try { make(); } catch (e) { R = null; } });
   make();
-  return { canvas, draw, get ready() { return !!R && !gl.isContextLost(); } };
+  return { canvas, draw, forget() { if (R) R.holds = 0; }, get ready() { return !!R && !gl.isContextLost(); } };
 }

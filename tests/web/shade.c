@@ -308,5 +308,6 @@ WEB void gpu_draws(int on) { blind = !on; }
 WEB uint32_t gpu_state(void) { return s.hash; }
 WEB uint32_t gpu_moment(void) { return s.tick / 100; }
 WEB void gpu_view(int i) { s.walk += 97 * (uint32_t)i; }
+WEB int gpu_runs(void) { return 0; }
 WEB uint32_t *gpu_given(void) { return &s.walk; }
 WEB int gpu_ngiven(void) { return sizeof s.walk; }

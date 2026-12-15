@@ -15,9 +15,12 @@
      fr_shadows   all that were, laid on what is drawn
      the sky, fr_finish
      fr_glow      the light round what is bright
+     fr_light     all the picture lit by coloured lamps
      fr_dim, fr_toward   all the picture, or a part, darker or nearer a colour
      the game's own pixels: opaque, or by fr_keep and fr_mix, which read
      what is under them
+     fr_hold      the picture kept, or
+     fr_held      the one kept laid over it, spreading and fading
 
    After fr_finish a listed frame's pixels hold only what the game lays
    (FR_CLEAR elsewhere), and their top byte how much of the GPU's picture
@@ -75,6 +78,27 @@ void fr_dim(uint32_t *px, int x0, int y0, int x1, int y1, int keep, const struct
    `of` of the way, cut to a whole step. */
 struct fr_hue { uint8_t to[3], by[3]; int of; };
 void fr_toward(uint32_t *px, const struct fr_hue *h);
+
+/* The finished picture lit by coloured lamps, before any of the game's own
+   pixels: each channel (red, green, blue) of what is drawn times the light
+   everywhere, `all` of 256, and `by` of 256 of each lamp whose reach it is
+   in, times (1 - d * d / reach / reach) squared, d how far it is from the
+   lamp. It is asked at one corner of every two by two pixels. Where nothing
+   is drawn, the colour `none`. Q12 metres; FR_LAMPS lamps at most. */
+#define FR_LAMPS 16
+struct fr_lamp { int32_t x, y, z, reach, by[3]; };
+struct fr_lit { int32_t all[3]; uint32_t none; int n; const struct fr_lamp *lamp; };
+void fr_light(const struct view *v, uint32_t *px, const struct fr_lit *l);
+
+/* From one picture to the next. fr_hold keeps the picture as it stands, the
+   game's own pixels with it; fr_held brings it to `up` of 256 of itself and
+   lays the one kept over that, keep of 256 of the way to it, so much of it
+   across the whole picture from its middle as zoom says (Q16, 65536 all of
+   it, less as it swells). The last of a frame: nothing is laid after
+   either. With none kept (a listed frame after one drawn, or a drawn one
+   after one listed) what is behind comes up alone. */
+void fr_hold(const uint32_t *px);
+void fr_held(uint32_t *px, int32_t zoom, int up, int keep);
 
 /* A pixel of the picture with keep of 256 of it left, 0 .. 256; and one k of
    256 of the way to a colour. What shows through it, in a listed frame,

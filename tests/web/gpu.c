@@ -11,7 +11,8 @@
    sky with a sun's glow and streaks of cloud, and by turns stars, which the
    core draws itself, and one of the place's own, its glow an overlay; over
    it, a bar, a card that lets some of the picture through and its drop
-   shadow, and a frame. The eye walks and turns on its own, and by a key.
+   shadow, and a frame; half the time lit by coloured lamps, and now and
+   then gone over from the picture before. The eye walks and turns on its own, and by a key.
 
    Broken on purpose, for the check to fail: -DSTALE=1 makes the sign's
    image again and does not say so (draw.h's dr_img_changed); -DOWN=1
@@ -253,6 +254,11 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
         own_sky();
     fr_finish(pixels);
     fr_glow(pixels, (struct fr_glow){ .over = 150, .warm_under = 110, .warm = 12, .cool = 2, .warm_by = { 1, 2, 8 }, .cool_by = { 3, 1, 2 } });
+    if (t % 90 > 45) {
+        const struct fr_lamp lamp[3] = { { M(-2), M(1.5), vw.z + M(6), M(5), { 250, 120, 40 } }, { M(3), M(0.4), vw.z + M(4), M(3), { 30, 90, 230 } },
+                                         { M(0), M(2), M(28), M(9), { 60, 200, 80 } } };
+        fr_light(&vw, pixels, &(struct fr_lit){ .all = { 110, 120, 170 }, .none = 0x101830, .n = 3, .lamp = lamp });
+    }
     if (t % 50 > 25)
         fr_dim(pixels, 0, 0, FR_W, FR_H, 150, &(struct fr_spare){ .green = 120, .red = 255, .blue = 140 });
     for (int y = 0; y < 90; y++)       /* a card, its shadow, and a pane of it you see through */
@@ -267,6 +273,10 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
         for (int x = 0; x < FR_W; x++)
             if (x < 3 || x >= FR_W - 3 || (y > 330 && y < 350 && x > 20 && x < 20 + (int)(t % 200)))
                 pixels[y * FR_W + x] = 0x203040;
+    if (t % 55 > 40)                   /* the picture before these, swelling and fading as this one comes up */
+        fr_held(pixels, 65536 - (int)(t % 55 - 40) * 1000, 100 + (int)(t % 55 - 40) * 10, 256 - (int)(t % 55 - 40) * 16);
+    else
+        fr_hold(pixels);
     for (int i = 0; i < FLOP_SAMPLES * FLOP_CHANNELS; i++)
         audio[i] = (int16_t)(i / 2 % 100 < 50 ? 900 : -900);
     return 0;
@@ -278,5 +288,6 @@ WEB void gpu_draws(int on) { blind = !on; }
 WEB uint32_t gpu_state(void) { return s.hash; }
 WEB uint32_t gpu_moment(void) { return s.tick % 80 / 20; }   /* the sky's turns */
 WEB void gpu_view(int i) { s.walk += 400 * (uint32_t)i; }
+WEB int gpu_runs(void) { return s.tick % 55 > 39 && s.tick < 110; }   /* from the last picture kept on */
 WEB uint32_t *gpu_given(void) { return &s.walk; }
 WEB int gpu_ngiven(void) { return sizeof s.walk; }

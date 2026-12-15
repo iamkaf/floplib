@@ -88,6 +88,13 @@ struct fr_limg { const uint8_t *px; const uint32_t *pal, *mip; uint8_t wlog, hlo
    is before its own; or, from `finished` on, on the finished picture, in
    order. */
 enum { FR_OP_LAY, FR_OP_SHADOW, FR_OP_DIM, FR_OP_TOWARD, FR_OP_GLOW, FR_OP_CAST };
+/* Likewise, on the finished picture. fr_light's: v how many lamps, the light
+   everywhere, red, green and blue, and `none`. After it its lamps, two an
+   op, v from 1 and from 9: right, up and ahead of the eye, the reach, and
+   red, green and blue. And the last of a frame: the picture kept, v[0] its
+   number; or the one of that number laid over this, v[1] on zoom, up and
+   keep. All but the first are on no pixels of their own. */
+enum { FR_OP_LIGHT = 32, FR_OP_LAMPS, FR_OP_HOLD, FR_OP_HELD };
 struct fr_op { int32_t kind, seg, x0, y0, x1, y1; const uint32_t *img; int32_t v[17]; };
 /* From triangle corner `at` of tri on: the triangles are a hole's shape,
    not drawn but marked where they show; those after are drawn in the hole

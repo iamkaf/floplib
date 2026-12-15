@@ -15,6 +15,9 @@
 //   gpu_moment()         what is on the picture: another number, something
 //                        new to look at
 //   gpu_view(i)          if there: the game seen another way, by turns
+//   gpu_runs()           if there: not 0, this tick's picture hangs on the
+//                        one before it (render/pass.h's fr_held): it is
+//                        compared, after one that was
 //   gpu_given(), gpu_ngiven()
 //                        if there: what else the tape gives a tick, where in
 //                        the module and how many bytes
@@ -30,7 +33,9 @@
 // nothing is missing from the list, and the pictures are compared. So they
 // are on each Nth as gpu_view has it, the memory put back after. The tick
 // before one compared is drawn too, for a game that changes an image while
-// it draws, seen a frame late; the others leave their picture out.
+// it draws, seen a frame late; the others leave their picture out. Where
+// ticks in a row hang on one another (gpu_runs), both modules play them all,
+// each with the pictures it made itself, and every one is compared.
 //
 // A pixel is off where a channel is over 24 of 255 from the core's: at
 // most 3 in a hundred may be, in any picture. And a part missing shows as a
@@ -116,9 +121,8 @@ async function play(EVERY) {                       // in the page
       worst.sort((p, q) => q.score - p.score), worst.length = Math.min(worst.length, 4);
     }
   }
-  function both(t, view) {
-    bytes(T).set(bytes(X));
-    T.web_arm(0);
+  function both(t, view, on) {                     /* on: T has played the tick before, and goes on from there */
+    if (!on) bytes(T).set(bytes(X)), T.web_arm(0), gpu.forget();
     for (const M of [X, T]) { give(M, t); if (view >= 0) M.gpu_view(view); M.gpu_draws(1); M.web_tick(W, H, 0); M.gpu_draws(0); }
     if (X.flop_hash() !== T.flop_hash()) throw new Error(`tick ${t}: the game plays otherwise listed than drawn`);
     const lacks = X.web_listed();
@@ -126,12 +130,13 @@ async function play(EVERY) {                       // in the page
     if (lacks === 0) compare(t);
   }
   const drawn = () => { X.gpu_draws(1); X.web_tick(W, H, 0); X.gpu_draws(0); };
-  let before = false;                              // the tick before was drawn, for this one
+  let before = false, running = false;             // the tick before was drawn, for this one; was played by both, for this one
   X.gpu_draws(0);
   for (let t = 0; t < ticks; t++) {
     give(X, t);
     if (X.gpu_state() >>> 0 !== state.getUint32(t * RECORD, true)) throw new Error(`tick ${t}: not the tape's play`);
-    if (X.gpu_view && t % EVERY === 0 && t + 1 < ticks) {
+    const hangs = !!X.gpu_runs && X.gpu_runs() !== 0;
+    if (X.gpu_view && !hangs && t % EVERY === 0 && t + 1 < ticks) {
       const was = bytes(X).slice();
       X.gpu_view(turn);
       drawn();
@@ -140,10 +145,10 @@ async function play(EVERY) {                       // in the page
     }
     const now = X.gpu_moment(), news = t % EVERY === 0 || !seen.has(now);
     seen.add(now);
-    if (before) both(t, -1);
+    if (before || hangs) both(t, -1, hangs && running);
     else if (news) drawn();
     else X.web_tick(W, H, 0);
-    before = news && !before;
+    before = news && !before && !hangs, running = hangs;
   }
   const png = (p) => { g.putImageData(new ImageData(p, W, H), 0, 0); return canvas.toDataURL().split(",")[1]; };
   return { ...sum, worst: worst.map((w) => ({ t: w.t, gpu: png(w.pictures[0]), core: png(w.pictures[1]) })) };
