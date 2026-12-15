@@ -107,6 +107,11 @@ def build():
             check(f"pack.c builds with {cc}{' and liblzma' if kind == 'xz' else ''}", not r.returncode,
                   r.stderr.strip())
             made.setdefault(kind, exe)
+    # windows.h defines these as macros, so a tool a release builds there can name nothing by them.
+    for tool in ("pack/pack.c", "tools/glb/glb.c", "tools/fx/fx.c"):
+        r = subprocess.run(["gcc", "-std=c11", "-fsyntax-only", "-Dsmall=char", "-Dnear=", "-Dfar=", tool],
+                           cwd=ROOT, capture_output=True, text=True)
+        check(f"{tool} uses no name windows.h takes", not r.returncode, r.stderr.strip())
     for kind, extra in (("shell", []), ("image", ["-DHEDDLE_CHECKED"])):
         exe = LOAD[kind] = os.path.join(OUT, f"load-{kind}")
         r = subprocess.run(["gcc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", *extra, "tests/pack/load.c",

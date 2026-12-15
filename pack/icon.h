@@ -492,18 +492,18 @@ static inline const char *icon_rsrc(icon_buf *out, const uint8_t *px, uint32_t w
     if (w < icon_exe_sides[N - 1])
         return "smaller than 256 pixels";
     icon_buf blob[ALL] = { { 0 } };
-    uint8_t *small = icon_alloc((size_t)256 * 256 * 4);
+    uint8_t *scaled = icon_alloc((size_t)256 * 256 * 4);
     icon_le(&blob[N], 0, 2), icon_le(&blob[N], 1, 2), icon_le(&blob[N], N, 2);
     for (int i = 0; i < N; i++) {
         uint32_t s = icon_exe_sides[i];
-        icon_reduce(px, w, s, small);
-        icon_png(&blob[i], small, s);
+        icon_reduce(px, w, s, scaled);
+        icon_png(&blob[i], scaled, s);
         uint8_t e[4] = { (uint8_t)s, (uint8_t)s, 0, 0 };
         icon_put(&blob[N], e, 4);
         icon_le(&blob[N], 1, 2), icon_le(&blob[N], 32, 2), icon_le(&blob[N], (uint32_t)blob[i].n, 4);
         icon_le(&blob[N], (uint32_t)i + 1, 2);
     }
-    free(small);
+    free(scaled);
     const uint32_t sub = 0x80000000u, langs = 32 + 16 + 8 * N + 24, entries = langs + 24 * ALL,
                    data = entries + 16 * ALL;
     uint32_t e[N][2];
