@@ -42,6 +42,12 @@ static char op_scratch[OP_SCRATCH] __attribute__((aligned(16)));
 #pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
 #endif
 #endif
+#if defined(__wasm__) && !defined(__LP64__)
+#define __LP64__ 1                     /* arch.h multiplies in 64 bits where a long has them, and otherwise in 16-bit halves,
+                                          which round the last bit another way: in WebAssembly too, so a game's sound is the
+                                          same samples in a browser */
+#define OP_LP64
+#endif
 #include "../opus/celt_decoder.c"
 #include "../opus/celt.c"
 #include "../opus/bands.c"
@@ -59,6 +65,9 @@ static char op_scratch[OP_SCRATCH] __attribute__((aligned(16)));
 #include "../opus/modes.c"
 #include "../opus/mathops.c"
 #include "../opus/celt_lpc.c"
+#ifdef OP_LP64
+#undef __LP64__
+#endif
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
 #endif
