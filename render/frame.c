@@ -1396,6 +1396,57 @@ void fr_near(int32_t z)
         *a = z;
 }
 
+/* ---- a sky of the game's own (fr_sky) ---- */
+
+static uint32_t sky_at[(FR_MAX_W / FR_SKY + 2) * (FR_MAX_H / FR_SKY + 2)];   /* stage 1's, which is done before the next tick */
+
+/* two corners' bytes, two at a time in 16 bits each, `to` sixteenths of the way; twice over, 256 times the mean */
+static inline uint32_t toward(uint32_t a, uint32_t b, uint32_t to) { return a * (FR_SKY - to) + b * to; }
+
+static void own_sky_job(const void *arg, uint32_t *px, int y0, int y1)
+{
+    const uint32_t over = *(const uint32_t *)arg, odd = 0xff00ff;
+    const int wide = (fr_w + FR_SKY - 1) / FR_SKY + 1;
+
+    (void)px;
+    for (int y = y0; y < y1; y++) {
+        const uint32_t *c = sky_at + y / FR_SKY * wide, *d = c + wide, down = (uint32_t)y % FR_SKY;
+        uint32_t *g = fr_g + y * fr_w;
+        const int32_t *z = fr_z + y * fr_w;
+        for (int x = fr_wx0; x < fr_wx1;) {
+            const int i = x / FR_SKY, e = (i + 1) * FR_SKY < fr_wx1 ? (i + 1) * FR_SKY : fr_wx1;
+            const uint32_t la = toward(c[i] & odd, d[i] & odd, down), lb = toward(c[i + 1] & odd, d[i + 1] & odd, down);
+            const uint32_t ha = toward(c[i] >> 8 & odd, d[i] >> 8 & odd, down), hb = toward(c[i + 1] >> 8 & odd, d[i + 1] >> 8 & odd, down);
+            for (; x < e; x++) {
+                const uint32_t h = toward(ha, hb, (uint32_t)x % FR_SKY);   /* fog, amount */
+                if (z[x]) {
+                    g[x] = (g[x] & 0xffff0f) | RP_SKY << 4 | (h & 0xff000000);
+                    continue;
+                }
+                const uint32_t l = toward(la, lb, (uint32_t)x % FR_SKY);   /* glow, level */
+                g[x] = RP_SKY | over << 4 | (l & 0xff00) | (h & 0xff00) << 8 | (l & 0xff000000);
+            }
+        }
+    }
+}
+
+uint32_t *fr_sky(int over)
+{
+    uint32_t *a;
+
+#if RD_LIST
+    if (fr_listing) {
+        fr_list.sky = sky_at, fr_list.sky_over = over;
+        fr_list.sky_seg = fr_list_seg();
+        fr_list.lacks |= flat ? FR_LACKS_FINISH : 0;
+        return sky_at;
+    }
+#endif
+    if ((a = fr_defer(own_sky_job, fr_wy0, fr_wy1, sizeof *a)))
+        *a = (uint32_t)over;
+    return sky_at;
+}
+
 /* The finished picture, before its edges are smoothed, and each pixel's
    lightness (FXAA's luma), for the smoothing's stage. */
 static uint32_t out[FR_MAX_W * FR_MAX_H];

@@ -282,6 +282,23 @@ static inline __attribute__((always_inline)) void fr_blend_fast(int i, uint32_t 
         fr_blend(i, rgb, alpha);
 }
 uint32_t fr_colour(int ramp, int level);
+/* A sky of the game's own, in place of sky.h's, for one that is not the
+   same along its rows (a view that rolls): after the world, before
+   fr_finish. It is given at corners FR_SKY pixels apart, and every pixel
+   between takes the mean of the four round it by how near each is. What is
+   returned, for the game to fill before its tick ends, is (fr_w + FR_SKY -
+   1) / FR_SKY + 1 corners a row, (fr_h + FR_SKY - 1) / FR_SKY + 1 rows of
+   them, each
+
+     level | amount << 8 | glow << 16 | fog << 24
+
+   : the sky's level there on the ramp RP_SKY; how much of the ramp `over`
+   lies over it, and at what level; and the level on RP_SKY that what is
+   drawn there fades into. What is small and sharp (a sun's disc, a star) is
+   drawn as any far thing is. A listed frame (list.h) holds it. Not with
+   the flat finish. */
+#define FR_SKY 16
+uint32_t *fr_sky(int over);
 extern uint32_t fr_dropped;            /* jobs a frame had no room for, since the start: a harness's */
 /* The tilt-shift: a miniature's look, as a lens tilted on a model is. A
    band of rows across the picture stays sharp; above it and below it

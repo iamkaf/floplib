@@ -28,7 +28,8 @@
    in it (stars, a body, a ring). Then, or where a game draws a sky of its
    own, it is drawn as ever and finished into fr_list.sky, its top byte the
    level on RP_SKY each pixel's word has under its overlay: what a game's
-   own sky lends the fog of what is drawn there. The pixels
+   own sky lends the fog of what is drawn there. (A sized picture's own,
+   frame.h's fr_sky, is given as its corners.) The pixels
    fr_finish is given are left FR_CLEAR, so what the game lays over the
    picture after it (its words, its HUD) is all that is in them, and a
    back end lays them over its own picture.
@@ -205,7 +206,8 @@ struct fr_list {
     uint32_t nv, ntri, nimg;           /* how many: ntri counts corners, three a triangle */
     uint32_t lacks;                    /* FR_LACKS_ bits */
     const uint32_t *lut;               /* the clean finish's colours: [FR_RAMPS][256], 0x00RRGGBB; or while `flat`, [4] of those */
-    const uint32_t *sky;               /* the sky, finished, w x h, 0xLLRRGGBB, L its level under any overlay; 0: it is all in sky_row and the rest */
+    const uint32_t *sky;               /* the sky, finished, w x h, 0xLLRRGGBB, L its level under any overlay; 0: it is all in sky_row and the rest;
+                                          a sized picture's: fr_sky's corners, as frame.h has them */
     int32_t img_dark;                  /* frame.h's fr_img_dark: an image's light at level 0, of 256 */
     int32_t w, h, f;                   /* the picture's size, and VW_F */
     const struct fr_op *op;            /* the passes: */
@@ -250,6 +252,7 @@ struct fr_list {
     uint32_t haze, hazemax;
     uint32_t tones[2];                 /* and how many entries each ramp has, four bits each: a shadow there takes whole
                                           steps of its 255 / (n - 1), at least one (shadow.c's share) */
+    int32_t sky_over;                  /* fr_sky's ramp over the sky */
 };
 extern struct fr_list fr_list;
 extern int fr_listing;                 /* set from fr_clear to fr_finish of a listed frame */

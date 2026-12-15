@@ -9,7 +9,7 @@
    (decal.h) before and after the first's, smoke (particle.h's PT_MIST) among the posts; and over it, in
    the core's ink, words, lines and colour in from the edges. The eye
    walks and turns on its own, ten ticks in twenty the finish is the flat
-   one (frame.h's struct look), and by turns, thirty ticks each (PART),
+   one (frame.h's struct look), and by turns, 27 ticks each (PART),
    the frame has more:
 
      0  nothing more
@@ -22,6 +22,7 @@
      7  the last picture fading out over it (fr_list_fade)
      8  no world: ink alone, over the last picture fading
      9  the last picture behind an edge that crosses this one
+    10  a sky of its own, its rows not level (fr_sky)
 
    A game draws its own of these by jobs (frame.h's fr_defer) and says
    them to the list in a listed frame: both are here, side by side.
@@ -48,8 +49,8 @@
 #define FADE 0
 #endif
 #define M(x) ((int32_t)((x) * FX_M))
-#define PART 30
-enum { AS_IS, FAR, HELD, WINDOW, TILT, VEIL, BEND, FADES, INK, EDGE, PARTS };
+#define PART 27
+enum { AS_IS, FAR, HELD, WINDOW, TILT, VEIL, BEND, FADES, INK, EDGE, ROLLED, PARTS };
 
 static struct rd_place pl;
 const struct rd_place *place = &pl;
@@ -195,7 +196,20 @@ static struct pt_pool pool;
 static const struct pt_kind smoke = { .shape = PT_MIST, .ramp = RP_STONE, .life = 60000, .r0 = M(0.9), .r1 = M(0.9), .l0 = 200, .l1 = 200,
                                       .next = -1, .trail = -1, .drag = 65536 };
 
-static void world(void)
+static void rolled(void)               /* a glow, a band of light aslant, and a fog of another level */
+{
+    const int wide = (fr_w + FR_SKY - 1) / FR_SKY + 1, high = (fr_h + FR_SKY - 1) / FR_SKY + 1;
+    uint32_t *c = fr_sky(RP_LIGHT);
+
+    for (int y = 0; y < high; y++)
+        for (int x = 0; x < wide; x++) {
+            const int a = (x * 5 + y * 9 + (int)s.walk) % 160, b = (x - wide / 2) * (x - wide / 2) + (y - high / 4) * (y - high / 4);
+            const uint32_t l = (uint32_t)(a < 80 ? a : 160 - a) * 3;
+            *c++ = l | (b < 250 ? 255u - (uint32_t)b : 0) << 8 | (uint32_t)(y * 255 / high) << 16 | (255 - l) << 24;
+        }
+}
+
+static void world(int part)
 {
     const int32_t at = vw.z / M(4) * M(4);
 
@@ -236,7 +250,10 @@ static void world(void)
     walker(1, 0);
     if (OWN && s.tick > 40)
         fr_defer(far_job, 0, fr_h, 0);
-    sky_draw(&vw);
+    if (part == ROLLED)
+        rolled();
+    else
+        sky_draw(&vw);
 }
 
 static void veil_job(const void *arg, uint32_t *px, int y0, int y1)
@@ -416,7 +433,7 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
         if (part == TILT)
             fr_tilt(&look);
         vw_set(&vw, M(0.6), M(1.6), M(1) + (int32_t)(s.walk * 60 % (uint32_t)M(20)), (uint32_t)(fx_sin(s.walk * 160) / 5), -900);
-        pl.look.flat = t % 20 >= 10;
+        pl.look.flat = t % 20 >= 10 && part != ROLLED;   /* a sky of its own is the clean finish's */
         fr_look(&pl.look);
         fr_img_dark(60);
         ink_begin();                   /* what the world's picture then covers */
@@ -424,7 +441,7 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
         fr_clear();
         dr_begin();
         sh_begin();
-        world();
+        world(part);
         if (part == FAR)
             points();
         pt_draw(&pool, &vw, pl.far);

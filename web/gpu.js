@@ -461,6 +461,7 @@ function flopGpu(X, any = false) {
 #ifdef SIZED
     uniform usampler2D painted; uniform ivec4 window;
     uniform uint sky_seg; uniform uvec3 hard; uniform uvec2 tones;   /* list.h's flat, haze, hazemax; tones */
+    uniform uint sky_over;
     out vec4 shown;                                /* its lightness in its top byte, for the edges */
     uvec4 o;
 #else
@@ -474,16 +475,28 @@ function flopGpu(X, any = false) {
       if (!fog && w != 0u) l += (air.w + lit - l) * clamp((int((c.y >> 8u * (r.x >> 16) & 255u) * w >> 8) - 255 + air.z) * 8, 0, 256) >> 8;
       return rgb(texelFetch(lut, ivec2(min(l, 255), 16), 0).r);
     }
+#ifdef SIZED
+    /* frame.h's fr_sky at p: the sky's level, how much lies over it, that's level, the fog's level */
+    uvec4 corner(ivec2 c) { uint v = texelFetch(sky, c, 0).r; return uvec4(v, v >> 8, v >> 16, v >> 24) & 255u; }
+    uvec4 between(ivec2 p) {
+      ivec2 c = p >> 4;
+      uvec2 to = uvec2(p & 15);
+      return ((corner(c) * (16u - to.y) + corner(c + ivec2(0, 1)) * to.y) * (16u - to.x)
+        + (corner(c + ivec2(1, 0)) * (16u - to.y) + corner(c + ivec2(1, 1)) * to.y) * to.x) >> 8;
+    }
+#endif
     void main() {
       ivec2 p = ivec2(gl_FragCoord.xy);
 #ifdef SIZED
       shown = vec4(0, 0, 0, 1);
       if (any(lessThan(p, window.xy)) || any(greaterThanEqual(p, window.zw))) return;
-      uint own = 0u;
+      uvec4 given = air.x != 0 ? between(p) : uvec4(0);
+      uint own = given.w << 24, much = given.y + (given.y >> 7);
+      uvec3 c = air.x == 0 ? heaven(p, false) : (rgb(texelFetch(lut, ivec2(given.x, 16), 0).r) * (256u - much) + rgb(texelFetch(lut, ivec2(given.z, sky_over), 0).r) * much) >> 8, s;
 #else
       uint own = texelFetch(sky, p, 0).r;
-#endif
       uvec3 c = air.x != 0 ? rgb(own) : heaven(p, false), s;
+#endif
       float z = texelFetch(depth, p, 0).r * ZONE;
       if (z > 0.0) {
         s = air.y != 0 ? heaven(p, true) : rgb(texelFetch(lut, ivec2(own >> 24, 16), 0).r);
@@ -969,9 +982,9 @@ function flopGpu(X, any = false) {
     for (const t of R.pictures || []) gl.deleteTexture(t);
     for (const f of R.frames || []) gl.deleteFramebuffer(f);
     canvas.width = R.w = w, canvas.height = R.h = h;
-    /* a sized picture has no glow and no sky of its own making, and what it lays on a face is seldom: of those it has one texel until then */
-    const S = !!R.sized, cw = S ? 1 : w >> 3, ch = S ? 1 : h >> 3, ow = S ? 1 : w, oh = S ? 1 : h, half = [S ? w + 1 >> 1 : 1, S ? h + 1 >> 1 : 1];
-    const t = R.pictures = [[gl.R32UI, w, h], [gl.R32UI, w, h], [gl.DEPTH32F_STENCIL8, w, h], [gl.R32UI, ow, oh], [gl.R32UI, w, h],
+    /* a sized picture has no glow, a sky of its own making is its corners (frame.h's fr_sky), and what it lays on a face is seldom: of those it has one texel until then */
+    const S = !!R.sized, cw = S ? 1 : w >> 3, ch = S ? 1 : h >> 3, ow = S ? 1 : w, oh = S ? 1 : h, skyW = S ? (w + 15 >> 4) + 1 : w, skyH = S ? (h + 15 >> 4) + 1 : h, half = [S ? w + 1 >> 1 : 1, S ? h + 1 >> 1 : 1];
+    const t = R.pictures = [[gl.R32UI, w, h], [gl.R32UI, w, h], [gl.DEPTH32F_STENCIL8, w, h], [gl.R32UI, skyW, skyH], [gl.R32UI, w, h],
       [S ? gl.RGBA8 : gl.RGBA8UI, w, h], [gl.R32UI, cw, ch], [gl.R32UI, cw, ch], [gl.RG32UI, h, 1], [gl.RG32UI, w, 1], [gl.DEPTH32F_STENCIL8, ow, oh],
       [gl.R8UI, w, h], [gl.R8UI, w, h], [gl.RGB8, ow, oh]].map(a => texture(...a));
     [R.drawn, R.texel, R.depth, R.sky, R.laid, R.scene, R.warm, R.warm2, R.rows, R.cols, R.under, R.share, R.dusk, R.held] = t;
@@ -1253,7 +1266,7 @@ function flopGpu(X, any = false) {
     /* struct fr_list */
     const L = X.web_list() >> 2, [v, tri, img, nv, ntri, nimg, , lut, sky, dark, w, h, f, op, nop, nfinished, cut, ncut, , , row, col, tone, clouds, cloud, , cells, ncells, sun, tile, mats, made, nsun,
       stride, has, isSized, empty, wx0, wy0, wx1, wy1, tilted, , , , , , laid, fades] = u32.subarray(L, L + 49);
-    const [skySeg, ...hard] = u32.subarray(L + 61, L + 67);   /* sky_seg; flat, haze, hazemax, tones */
+    const [skySeg, ...hard] = u32.subarray(L + 61, L + 68);   /* sky_seg; flat, haze, hazemax, tones, sky_over */
     if (isSized) sized(has & 2);
     else if (has & 2 && !R.tinted) R.poly = program(POLY_V, POLY_F, ["bytes", "words", "images", "under"], "TINT"), R.tinted = true;
     size(w, h);
@@ -1273,7 +1286,7 @@ function flopGpu(X, any = false) {
       fresh(bytes ? Math.min(most, 2 * R.bytes.rows) : R.bytes.rows, bytes ? R.words.rows : Math.min(most, 2 * R.words.rows));
     }
     words(R.lut, 256, 16, lut);
-    if (sky) words(R.sky, w, h, sky);
+    if (sky) words(R.sky, isSized ? (w + 15 >> 4) + 1 : w, isSized ? (h + 15 >> 4) + 1 : h, sky);
     if (row) {                                     /* sky_draw's rows and columns */
       for (const [t, n, p] of [[R.rows, h, row], [R.cols, w, col]]) {
         gl.bindTexture(gl.TEXTURE_2D, t);
@@ -1328,7 +1341,7 @@ function flopGpu(X, any = false) {
       painted.push(p ? p.t : R.none8 ??= texture(gl.R8UI, 1, 1));
     }
     const finish = pass(R.frames[1], w, h, R.finish, [R.drawn, R.texel, R.sky, R.lut, R.words.t, R.depth, R.ops, R.rows, R.cols, R.share, R.dusk, ...painted]);
-    if (isSized) gl.uniform4i(R.finish.at.window, wx0, wy0, wx1, wy1), gl.uniform1ui(R.finish.at.sky_seg, skySeg), gl.uniform3uiv(R.finish.at.hard, hard.slice(0, 3)), gl.uniform2uiv(R.finish.at.tones, hard.slice(3));
+    if (isSized) gl.uniform4i(R.finish.at.window, wx0, wy0, wx1, wy1), gl.uniform1ui(R.finish.at.sky_seg, skySeg), gl.uniform3uiv(R.finish.at.hard, hard.slice(0, 3)), gl.uniform2uiv(R.finish.at.tones, hard.slice(3, 5)), gl.uniform1ui(R.finish.at.sky_over, hard[5]);
     gl.uniform4i(R.finish.at.air, sky ? 1 : 0, row ? 1 : 0, clouds, cloud);
     gl.uniform1ui(R.finish.at.dark, dark);
     gl.uniform3i(R.finish.at.view, w, h, f);
