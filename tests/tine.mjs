@@ -14,7 +14,10 @@ const html = readFileSync(new URL("../web/shell.html", import.meta.url), "utf8")
 const take = name => {
   const src = html.match(new RegExp(`^function ${name}\\([\\s\\S]*?^}$`, "m"));
   assert(src, `no function ${name} in web/shell.html`);
-  return new Function(`return ${src[0]}`)();
+  // Bound each worker batch by slice count. A busy host must not decide
+  // whether it catches the pre-rendered piece before that piece ends.
+  let clock = 0;
+  return new Function("performance", `return ${src[0]}`)({ now: () => clock += 1 / 128 });
 };
 const farSide = take("farSide"), nearSide = take("nearSide");
 const module = await WebAssembly.compile(readFileSync(process.argv[2]));
@@ -47,7 +50,7 @@ function whole(X) {
 // the script played: seed 0, by the module alone; -1, a stalled worker; else one that
 // runs when the seed says, and from tick `back` by the module alone again;
 // pre, one of `before`, in place of the script's first tick
-function play(seed, back = Infinity, pre = null) {
+function play(seed, back = Infinity, pre = null, changes = script) {
   const X = new WebAssembly.Instance(module, {}).exports, mem = X.memory;
   const at = (X.__heap_base.value + 15) & ~15, lr = (at + sec.length + 15) & ~15;
   const need = lr + 8 * N - mem.buffer.byteLength;
@@ -72,7 +75,7 @@ function play(seed, back = Infinity, pre = null) {
   const trace = [];
   for (let t = 0; t < TICKS; t++) {
     if (t === back) music = null, X.tn_away(0);
-    if (t || !pre) script[t]?.(X);
+    if (t || !pre) changes[t]?.(X);
     const w = music ? X.tn_waits() : 0;
     if (w > 0) away++;
     while (music && !music.give()) {
@@ -115,6 +118,11 @@ for (const back of [20, 230])                    // in the first render, and in 
   same(here, play(11, back), `taken back at ${back}`);
 same(play(0, Infinity, before.start), play(-1, Infinity, before.start), "worker timeout");
 same(play(0, Infinity, whole), play(11, Infinity, whole), "custom budget");
+// More restarts than TN_LOG can hold: the core must take over in time.
+const many = Array.from({ length: 40 }, (_, i) => X => X.mu_play(i % 2 ? once : loop, 0));
+const full = play(11, Infinity, null, many);
+same(play(0, Infinity, null, many), full, "render log full");
+assert(full.away > 0 && full.away < many.length, "the full log did not end worker rendering");
 console.log("tine: a render taken back from the worker plays on");
 for (const [name, pre] of Object.entries(before)) {
   const here = play(0, Infinity, pre);
