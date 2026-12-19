@@ -1,5 +1,5 @@
 {
-  "format": "flop-effects",
+  "format": "particle-effects",
   "version": 1,
   "kinds": {
     "dot": { "shape": "glow", "colors": ["FFFFFF", "000000"], "life": [2, 2], "radius": [10, 0], "leaves": { "kind": "dust", "every": 1 }, "becomes": "dust" },

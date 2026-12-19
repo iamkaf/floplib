@@ -1,4 +1,4 @@
-/* fx.c: effects files (format flop-effects, version 1: fire, smoke,
+/* fx.c: effects files (format particle-effects, version 1: fire, smoke,
    sparks and trails as a table, in effects/SET.fx.json) into the packed
    rows a game's core plays them from. FORMAT.md ("Effects") has every
    field, its range and what is written for it.
@@ -602,8 +602,8 @@ static void read_file(void)
     strcpy(what, "the file");
     known(&t, "format version kinds effects", "format version kinds effects");
     v = get(&t, "format");
-    if (v->is != STRING || strcmp(v->text, "flop-effects"))
-        die(v->line, "format: not flop-effects");
+    if (v->is != STRING || strcmp(v->text, "particle-effects"))
+        die(v->line, "format: not particle-effects");
     v = get(&t, "version");
     if (v->is != WHOLE || v->v != 1)
         die(v->line, "version: %.40s, and this reads 1", v->text ? v->text : "no number");

@@ -221,13 +221,13 @@ A model is one kind of what a game's data file holds. Three more are floplib's o
 
 # Effects
 
-Fire, smoke, sparks and trails, as a table a game's core plays. `tools/fx` compiles effects files (`effects/SET.fx.json`: JSON, format `flop-effects`, version 1) into packed rows, and `fx -n NAMES.h` gives each effect its number by name. `tests/fx.py` is the reference, held byte for byte. `render/fx.h` plays them, and says how a tick goes, where the births of a moving emitter fall, and how wide a particle is drawn by the eye.
+Fire, smoke, sparks and trails, as a table a game's core plays. `tools/fx` compiles effects files (`effects/SET.fx.json`: JSON, format `particle-effects`, version 1) into packed rows, and `fx -n NAMES.h` gives each effect its number by name. `tests/fx.py` is the reference, held byte for byte. `render/fx.h` plays them, and says how a tick goes, where the births of a moving emitter fall, and how wide a particle is drawn by the eye.
 
 An effect is a few emitters, each giving birth to one kind of particle on a schedule. A kind says how its particles look, move and end. Every number in a file is whole: millimetres, mm/s, ticks of 1/60 s, degrees, and thousandths for a share. A name is a small letter, then up to 63 more, digits or `_`.
 
 ```json
 {
-  "format": "flop-effects",
+  "format": "particle-effects",
   "version": 1,
   "kinds": {
     "spark": { "shape": "streak", "colors": ["FFF0C0", "FF8020"], "life": [12, 24], "radius": [20, 4], "rise": -9800 }
