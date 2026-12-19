@@ -1,5 +1,6 @@
-/* render/ink.h: what a sized game (floplib.h's GAME_MAX_W, frame.h's
-   bands) lays over its picture, its HUD: boxes, lines and words, smooth
+/* render/ink.h: what a game lays over its picture, its HUD, a sized
+   game's (floplib.h's GAME_MAX_W, frame.h's bands) or one of one size
+   (ink_onto, below): boxes, lines and words, smooth
    at whatever size the picture is, each edge blended by how much of a
    pixel it covers, never a block of pixels made bigger.
 
@@ -27,6 +28,11 @@
 
 extern int ink_w, ink_h;               /* the frame, in the ink's units */
 void ink_begin(void);
+/* A game of one size (no GAME_MAX_W) inks its own picture, GAME_W by
+   GAME_H, a unit a pixel: ink_onto names the picture, each frame
+   before the first of the rest, and each shape is then drawn onto it at
+   once, over what is there. */
+void ink_onto(uint32_t *px);
 void ink_box(int x0, int y0, int x1, int y1, uint32_t rgb, int a);   /* x0 .. x1, y0 .. y1 */
 void ink_line(int x0, int y0, int x1, int y1, int width, uint32_t rgb, int a);   /* round at the ends */
 void ink_dot(int x, int y, int width, uint32_t rgb, int a);   /* a round dot, width across, centred */
@@ -78,6 +84,17 @@ void ink_stroke(int width, uint32_t rgb, int a);   /* round at the joins and end
    so that it reads on light and dark alike. */
 #define INK_EXTRA "\u00b7\u2014\u2013\u2019\u00d7\u2026"   /* the middle dot, the dashes, the apostrophe, the times, the ellipsis */
 extern int ink_track, ink_slant, ink_wide, ink_halo_w;
+/* The words' face: the outline font above, or another made by
+   tools/inkfont with a name (`inkfont FONT.ttf NAME.h NAME`), whose
+   header, included once in one of the game's files after this one,
+   defines `const struct ink_face NAME`. ink_use(&NAME) draws the words
+   after it in that face, ink_use(0) in the first again. */
+struct ink_face {
+    int grid, cap;                     /* font units to a step of its grid; the capitals' height, 1000 to the em */
+    const uint16_t *at;                /* where each glyph begins in glyph */
+    const signed char *glyph;
+};
+void ink_use(const struct ink_face *f);
 extern uint32_t ink_halo;
 int  ink_words(int x, int y, const char *s, int size, uint32_t rgb, int a);   /* the x after */
 int  ink_words_w(const char *s, int size);

@@ -1,0 +1,17 @@
+#!/bin/sh
+# tests/inked: ink (render/ink.h) on a picture of one size, by
+# tests/inked.c, built by gcc and by clang, each run, and their hashes of
+# the picture held alike; ink.c also built freestanding, as a one-size
+# core builds it. Run from the repository's root; into build/inked/.
+set -eu
+out=build/inked
+mkdir -p "$out"
+for cc in gcc clang; do
+    $cc -std=c11 -Os -ffreestanding -fno-builtin -Wall -Wextra -Werror -include example/manifest.h -I tests -I . \
+        -c render/ink.c -o "$out/ink-$cc.o"
+    $cc -O2 -Wall -Wextra -Werror -include example/manifest.h -I tests -I . -o "$out/inked-$cc" tests/inked.c \
+        render/ink.c render/text.c base/fix.c
+    "$out/inked-$cc" "$out/inked-$cc.ppm" > "$out/$cc.txt" || { cat "$out/$cc.txt"; exit 1; }
+    cat "$out/$cc.txt"
+done
+cmp -s "$out/gcc.txt" "$out/clang.txt" || { echo "tests/inked: gcc's and clang's pictures differ" >&2; exit 1; }

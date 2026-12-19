@@ -39,6 +39,7 @@ tests/model
 tests/skin
 tests/cast
 tests/bands
+tests/inked
 tests/parts
 tests/sky
 tests/whole
@@ -78,6 +79,7 @@ What each check holds:
 - `tests/skin`: a model bent on its skin by its clip (`MD_POSED`), every vertex and normal held to glTF's skinning in doubles.
 - `tests/cast`: a square's shadow on a floor, held to the square's outline.
 - `tests/bands`: a sized picture (`render/frame.h`'s bands) at three sizes, the same with the bands done in order, in reverse and on several threads. Also `MD_BOUNCE`, `RD_TINT` gradients, drawing nearest first (`dr_near_first`, `md_near_first`) and the tilt-shift (`fr_tilt`). Builds the renderer's sized files freestanding.
+- `tests/inked`: ink (`render/ink.h`) on a picture of one size (`ink_onto`): boxes, lines, rings, paths and words drawn at once, a second outline face (`ink_use`), alike from gcc and clang; builds `ink.c` freestanding for a one-size core.
 - `tests/parts`: a kit's parts drawn many times, plainly and in bands at three sizes: sets of colours (`md_recolour`) to the pixel, parts placed on a posed node (`md_attach`), no gap between stands' parts, culling by the view, haze on a long floor (`DR_FOG`), and baked light (`md_colour_light`).
 - `tests/sky`: stars, a ringed planet, a moon and a ring across the sky over cloud, the same at three sizes, whole and in bands.
 - `tests/whole`: a picture drawn whole (`RD_WHOLE`) at six sizes, each held to the same picture built at that size.

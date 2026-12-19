@@ -66,6 +66,8 @@ jobs:
         run: tests/cast
       - name: A sized picture, a band at a time
         run: tests/bands
+      - name: Ink on a picture of one size
+        run: tests/inked
       - name: A kit's parts, in colours of their own and seamless
         run: tests/parts
       - name: The sky and what hangs in it, whole and in bands

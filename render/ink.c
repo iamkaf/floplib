@@ -1,6 +1,7 @@
-/* render/ink.c: a sized game's HUD, smooth at any size (ink.h). Each shape
-   is kept as a job of the bands' last stage (frame.h) and drawn a band at
-   a time over the finished picture. Lengths are Q8 of a pixel; a pixel's
+/* render/ink.c: a game's HUD, smooth at any size (ink.h). In a sized
+   game each shape is kept as a job of the bands' last stage (frame.h) and
+   drawn a band at a time over the finished picture; in a game of one
+   size, at once onto its picture. Lengths are Q8 of a pixel; a pixel's
    share of a shape is how much of it the shape covers: exactly, for a
    box's edges; for a stroke, by how far its centre is from the stroke's
    middle, over a pixel's width. */
@@ -11,12 +12,48 @@
 #include "ink.h"
 #include "../base/fix.h"
 
-#if !RD_BANDS
-#error "ink.c lays a HUD over a sized picture (floplib.h's GAME_MAX_W): a game of one size draws with text.h"
-#endif
+static inline int32_t clampi(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 int ink_w = GAME_W, ink_h = GAME_H;
 static int32_t sc = 256;               /* a unit, Q8 pixels */
+
+#if RD_BANDS
+/* each shape a job of the bands' last stage: kept, filled in, then done
+   a band at a time after the picture is finished */
+static void *keep(fr_job *fn, int lo, int hi, uint32_t size) { return fr_defer(fn, lo, hi, size); }
+static void kept(void) {}
+#else
+/* A picture of one size (GAME_W by GAME_H, a unit a pixel): each shape
+   is drawn at once onto ink_onto's picture, over what is there, once its
+   job is filled in. */
+typedef void fr_job(const void *arg, uint32_t *px, int y0, int y1);
+static const int fr_w = GAME_W, fr_h = GAME_H;
+static uint32_t *onto;
+static fr_job *now_fn;
+static int now_lo, now_hi;
+static uint64_t now_arg[65536 / 8];    /* a job's arg, as fr_defer copies it: 65535 bytes at most */
+
+static void *keep(fr_job *fn, int lo, int hi, uint32_t size)
+{
+    if (!onto || size > sizeof now_arg)
+        return 0;
+    now_fn = fn, now_lo = clampi(lo, 0, fr_h), now_hi = clampi(hi, 0, fr_h);
+    return now_arg;
+}
+
+static void kept(void)
+{
+    if (now_fn && now_lo < now_hi)
+        now_fn(now_arg, onto, now_lo, now_hi);
+    now_fn = 0;
+}
+
+void ink_onto(uint32_t *px)
+{
+    onto = px;
+    ink_begin();
+}
+#endif
 
 void ink_begin(void)
 {
@@ -28,7 +65,6 @@ void ink_begin(void)
     ink_h = (int)((i64)fr_h * 256 / sc);
 }
 
-static inline int32_t clampi(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 /* rgb over pixel q, a of 256 */
 static inline void put(uint32_t *q, uint32_t rgb, uint32_t a)
@@ -76,9 +112,9 @@ void ink_box(int x0, int y0, int x1, int y1, uint32_t rgb, int a)
         return;
     X0 = X0 < 0 ? 0 : X0, Y0 = Y0 < 0 ? 0 : Y0;
     X1 = X1 > fr_w * 256 ? fr_w * 256 : X1, Y1 = Y1 > fr_h * 256 ? fr_h * 256 : Y1;
-    b = fr_defer(box_job, (int)(Y0 >> 8), (int)((Y1 + 255) >> 8), sizeof *b);
+    b = keep(box_job, (int)(Y0 >> 8), (int)((Y1 + 255) >> 8), sizeof *b);
     if (b)
-        *b = (struct box){ (int32_t)X0, (int32_t)Y0, (int32_t)X1, (int32_t)Y1, rgb, (uint32_t)(a > 256 ? 256 : a) };
+        *b = (struct box){ (int32_t)X0, (int32_t)Y0, (int32_t)X1, (int32_t)Y1, rgb, (uint32_t)(a > 256 ? 256 : a) }, kept();
 }
 
 /* ---- strokes: a segment with round ends, r its half width */
@@ -156,10 +192,10 @@ void ink_line(int x0, int y0, int x1, int y1, int width, uint32_t rgb, int a)
     if (ax < -(1 << 22) || ax > 1 << 22 || bx < -(1 << 22) || bx > 1 << 22 || ay < -(1 << 22) || ay > 1 << 22
         || by < -(1 << 22) || by > 1 << 22)
         return;                        /* far off the frame */
-    l = fr_defer(line_job, (int)(lo >> 8), (int)(hi >> 8) + 1, sizeof *l);
+    l = keep(line_job, (int)(lo >> 8), (int)(hi >> 8) + 1, sizeof *l);
     if (l)
         *l = (struct line){ (int32_t)ax, (int32_t)ay, (int32_t)bx, (int32_t)by, (int32_t)r, rgb,
-                            (uint32_t)(a > 256 ? 256 : a) };
+                            (uint32_t)(a > 256 ? 256 : a) }, kept();
 }
 
 void ink_dot(int x, int y, int width, uint32_t rgb, int a)
@@ -280,12 +316,13 @@ int ink_text(int x, int y, const char *s, int scale, uint32_t rgb)
         n++;
     if (!n || scale <= 0 || cell * 6 > 256 * GLYPH_W)
         return x + n * 6 * scale;
-    w = fr_defer(words_job, (int)((top - cell) >> 8), (int)((top + 8 * cell + sh) >> 8) + 1,
+    w = keep(words_job, (int)((top - cell) >> 8), (int)((top + 8 * cell + sh) >> 8) + 1,
                  (uint32_t)(sizeof *w + (uint32_t)n));
     if (w) {
         *w = (struct words){ (int32_t)((i64)x * sc), (int32_t)top, (int32_t)cell, (int32_t)sh, rgb, tx_star, tx_shadow,
                              (uint16_t)n };
         __builtin_memcpy(w->s, s, (unsigned)n);
+        kept();
     }
     return x + n * 6 * scale;
 }
@@ -337,9 +374,9 @@ void ink_edges(int reach, uint32_t rgb, int a)
 
     if (a <= 0 || reach <= 0)
         return;
-    e = fr_defer(edges_job, 0, fr_h, sizeof *e);
+    e = keep(edges_job, 0, fr_h, sizeof *e);
     if (e)
-        *e = (struct edges){ (int32_t)((i64)reach * sc), rgb, (uint32_t)a };
+        *e = (struct edges){ (int32_t)((i64)reach * sc), rgb, (uint32_t)a }, kept();
 }
 
 /* ---- toward one side */
@@ -412,9 +449,9 @@ void ink_side(int reach, uint32_t rgb, int a, int dx, int dy)
 
     if (a <= 0 || reach <= 0 || !len)
         return;
-    s = fr_defer(side_job, 0, fr_h, sizeof *s);
+    s = keep(side_job, 0, fr_h, sizeof *s);
     if (s)
-        *s = (struct side){ (int32_t)((i64)reach * sc), rgb, (uint32_t)a, (int32_t)((i64)dx * 4096 / len), (int32_t)((i64)dy * 4096 / len) };
+        *s = (struct side){ (int32_t)((i64)reach * sc), rgb, (uint32_t)a, (int32_t)((i64)dx * 4096 / len), (int32_t)((i64)dy * 4096 / len) }, kept();
 }
 
 
@@ -433,9 +470,9 @@ void ink_rule(int x0, int y0, int x1, int y1, int width, uint32_t rgb, int a)
     if (a <= 0 || width <= 0 || lo >= (i64)fr_h * 256 || hi <= 0 || far_off(ax) || far_off(bx) || far_off(ay) || far_off(by))
         return;
     r = r < 1 ? 1 : r;
-    l = fr_defer(line_job, (int)(lo >> 8), (int)(hi >> 8) + 1, sizeof *l);
+    l = keep(line_job, (int)(lo >> 8), (int)(hi >> 8) + 1, sizeof *l);
     if (l)
-        *l = (struct line){ (int32_t)ax, (int32_t)ay, (int32_t)bx, (int32_t)by, (int32_t)r, rgb, (uint32_t)(a > 256 ? 256 : a) };
+        *l = (struct line){ (int32_t)ax, (int32_t)ay, (int32_t)bx, (int32_t)by, (int32_t)r, rgb, (uint32_t)(a > 256 ? 256 : a) }, kept();
 }
 
 /* ---- rings: how far each pixel's centre is from the circle, exactly */
@@ -496,9 +533,9 @@ void ink_ring(int x, int y, int r, int width, uint32_t rgb, int a)
     if (a <= 0 || width <= 0 || r < 0 || far_off(cx) || far_off(cy) || R > 1 << 20)
         return;
     w = w < 1 ? 1 : w;
-    g = fr_defer(ring_job, (int)((cy - R - w - 256) >> 8), (int)((cy + R + w + 256) >> 8) + 1, sizeof *g);
+    g = keep(ring_job, (int)((cy - R - w - 256) >> 8), (int)((cy + R + w + 256) >> 8) + 1, sizeof *g);
     if (g)
-        *g = (struct ring){ (int32_t)cx, (int32_t)cy, (int32_t)R, (int32_t)w, rgb, (uint32_t)(a > 256 ? 256 : a) };
+        *g = (struct ring){ (int32_t)cx, (int32_t)cy, (int32_t)R, (int32_t)w, rgb, (uint32_t)(a > 256 ? 256 : a) }, kept();
 }
 
 /* ---- areas: each pixel's share of a shape, the area of it inside, from
@@ -711,11 +748,12 @@ static void shape_job_of(const int32_t (*e)[4], int n, uint32_t kind, int32_t r,
     y0 = clampi((ly - r - 256) >> 8, 0, fr_h), y1 = clampi((hy + r + 256 + 255) >> 8, 0, fr_h);
     if (x0 >= x1 || y0 >= y1)
         return;
-    s = fr_defer(shape_job, y0, y1, (uint32_t)(sizeof *s + (unsigned)n * 16));
+    s = keep(shape_job, y0, y1, (uint32_t)(sizeof *s + (unsigned)n * 16));
     if (!s)
         return;
     *s = (struct shape){ x0, x1, r, kind, rgb, edge, (uint32_t)(a > 256 ? 256 : a), (uint32_t)n };
     __builtin_memcpy(s->e, e, (unsigned)n * 16);
+    kept();
 }
 
 /* the path's edges: a fill closes each contour, a stroke follows it as drawn (a contour of one point, a dot) */
@@ -761,6 +799,11 @@ void ink_stroke(int width, uint32_t rgb, int a)
 int ink_track, ink_slant, ink_wide = 256, ink_halo_w;
 uint32_t ink_halo;
 
+static const struct ink_face first = { INK_GRID, INK_CAP, ink_glyph_at, ink_glyph };
+static const struct ink_face *face = &first;
+
+void ink_use(const struct ink_face *f) { face = f ? f : &first; }
+
 /* the next letter of s, UTF-8, as the font's glyph: ASCII's from 0, INK_EXTRA's after; a space for any other */
 static int next_glyph(const char **s)
 {
@@ -784,7 +827,7 @@ static int next_glyph(const char **s)
 
 static int wide_of(void) { return ink_wide < 16 ? 16 : ink_wide > 1024 ? 1024 : ink_wide; }   /* a sixteenth to four times */
 
-static int advance_of(int g) { return (uint8_t)ink_glyph[ink_glyph_at[g]] | (uint8_t)ink_glyph[ink_glyph_at[g] + 1] << 8; }
+static int advance_of(int g) { return (uint8_t)face->glyph[face->at[g]] | (uint8_t)face->glyph[face->at[g] + 1] << 8; }
 
 int ink_words_w(const char *s, int size)
 {
@@ -792,7 +835,7 @@ int ink_words_w(const char *s, int size)
     int n = 0;
     while (*s)
         w += advance_of(next_glyph(&s)), n++;
-    return (int)(w * INK_GRID * size * wide_of() / (INK_CAP * 256)) + (n > 1 ? (n - 1) * ink_track : 0);
+    return (int)(w * face->grid * size * wide_of() / (face->cap * 256)) + (n > 1 ? (n - 1) * ink_track : 0);
 }
 
 /* a letter's lines, as edges from where the pen was */
@@ -808,11 +851,12 @@ static void edge_to(struct pen *p, int32_t x, int32_t y)
    lines, its edges into e */
 static int outline(int g, int32_t ox, int32_t oy, int32_t k, int32_t wide, int32_t slant, int32_t (*e)[4], int max)
 {
-    const signed char *p = ink_glyph + ink_glyph_at[g] + 2;
+    const signed char *p = face->glyph + face->at[g] + 2;
+    i64 grid = face->grid;
     int nc = (uint8_t)*p++;
     struct pen pn = { 0, 0, edge_to, 0, max, e };
-#define FX(X, Y) (ox + (int32_t)(((i64)(X) * INK_GRID * wide + (i64)(Y) * INK_GRID * slant) * k >> 24))
-#define FY(Y) (oy - (int32_t)((i64)(Y) * INK_GRID * k >> 16))
+#define FX(X, Y) (ox + (int32_t)(((i64)(X) * grid * wide + (i64)(Y) * grid * slant) * k >> 24))
+#define FY(Y) (oy - (int32_t)((i64)(Y) * grid * k >> 16))
     for (int c = 0; c < nc; c++) {
         int n = (uint8_t)*p++;
         const uint8_t *on = (const uint8_t *)p;
@@ -854,7 +898,7 @@ static int outline(int g, int32_t ox, int32_t oy, int32_t k, int32_t wide, int32
 int ink_words(int x, int y, const char *s, int size, uint32_t rgb, int a)
 {
     int after = x + ink_words_w(s, size);
-    i64 k = (i64)fine(size) * 65536 / INK_CAP, em = k * 1000 >> 16, r = ink_halo_w > 0 ? fine(ink_halo_w) : 0;
+    i64 k = (i64)fine(size) * 65536 / face->cap, em = k * 1000 >> 16, r = ink_halo_w > 0 ? fine(ink_halo_w) : 0;
     i64 gx = fine(x), base = fine(y), track = fine(ink_track);
     int wide = wide_of();
 
@@ -864,7 +908,7 @@ int ink_words(int x, int y, const char *s, int size, uint32_t rgb, int a)
         return after;                  /* above or below the frame */
     while (*s) {
         int g = next_glyph(&s), n;
-        i64 adv = (i64)advance_of(g) * INK_GRID * k * wide >> 24;
+        i64 adv = (i64)advance_of(g) * face->grid * k * wide >> 24;
         if (g && gx + adv + em / 2 + r > 0 && gx - em / 2 - r < (i64)fr_w * 256) {
             n = outline(g, (int32_t)gx, (int32_t)base, (int32_t)k, wide, ink_slant, edges_buf, INK_PATH);
             shape_job_of((const int32_t (*)[4])edges_buf, n, r ? EDGED : FILL, (int32_t)r, rgb, ink_halo, a);

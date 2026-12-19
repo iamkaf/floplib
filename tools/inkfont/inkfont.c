@@ -11,6 +11,12 @@
 
      inkfont FONT.ttf NAME.h > NAME.h
 
+   or a face beside the first, which ink.h's ink_use draws in: its tables
+   named for FACE, and `const struct ink_face FACE` defined, so that a
+   game holds several:
+
+     inkfont FONT.ttf NAME.h FACE > NAME.h
+
    The table's grid is GRID font units: a point is kept to the grid, as
    a delta from the point before in a signed byte, and a step longer than
    a byte holds is split with points on the curve between. Each glyph is
@@ -173,7 +179,7 @@ int main(int argc, char **argv)
     static long at[128];
     int codes[128], ncodes = 0, upem, cap;
 
-    if (argc != 2 && argc != 3) { fprintf(stderr, "usage: inkfont FONT.ttf [NAME.h] > render/ink-font.h, or NAME.h\n"); return 2; }
+    if (argc < 2 || argc > 4) { fprintf(stderr, "usage: inkfont FONT.ttf [NAME.h [FACE]] > render/ink-font.h, or NAME.h\n"); return 2; }
     in = fopen(argv[1], "rb");
     if (!in) { perror(argv[1]); return 1; }
     f = malloc(1 << 24);
@@ -290,6 +296,19 @@ int main(int argc, char **argv)
     else                               /* a game's own (render/game.h's RD_INK_FONT) */
         printf("/* %s: made by tools/inkfont from a TrueType font; do not edit.\n"
                "   The outlines are the font's, under its licence, which the game's credits carry. */\n\n", argv[2]);
+    if (argc == 4) {                   /* a face of its own, beside the first (ink.h's ink_use) */
+        const char *n = argv[3];
+        printf("static const uint16_t %s_at[%d] = {", n, ncodes + 1);
+        for (int k = 0; k < ncodes; k++)
+            printf("%s%ld,", k % 12 ? " " : "\n    ", at[k]);
+        printf("\n    %ld,\n};\n\n", nout);
+        printf("static const signed char %s_glyph[%ld] = {", n, nout);
+        for (long i = 0; i < nout; i++)
+            printf("%s%d,", i % 20 ? " " : "\n    ", (signed char)out[i]);
+        printf("\n};\n\nconst struct ink_face %s = { %d, %d, %s_at, %s_glyph };\n", n, GRID, cap, n, n);
+        fprintf(stderr, "inkfont: %d glyphs, %ld bytes\n", ncodes, nout);
+        return 0;
+    }
     printf("#define INK_GRID %d          /* font units to a step of the grid, 1000 to the em */\n", GRID);
     printf("#define INK_CAP %d           /* the capitals' height, in font units */\n", cap);
     printf("#define INK_GLYPHS %d\n\n", ncodes);
