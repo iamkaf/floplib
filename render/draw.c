@@ -1985,6 +1985,29 @@ static int grown(const struct sv *s, int n, uint8_t *at, uint8_t *by, i64 slope[
     return m;
 }
 
+/* tri's plane before a back end rounds corners to its raster grid.
+   Use the same topmost corner as tri: fine_grad truncates, so the
+   corner the plane starts at matters even for a tie. */
+static void list_depth(struct fr_lv *o, const struct sv *a, const struct sv *b, const struct sv *c)
+{
+    const struct sv *t;
+    if (b->y < a->y) { t = a; a = b; b = t; }
+    if (c->y < b->y) { t = b; b = c; c = t; }
+    if (b->y < a->y) { t = a; a = b; b = t; }
+    const i64 dx1 = b->x - a->x, dy1 = b->y - a->y, dx2 = c->x - a->x, dy2 = c->y - a->y;
+    const i64 area = dx1 * dy2 - dx2 * dy1;
+    if (!area)
+        return;
+    const uint64_t zx = fine_grad(((i64)(b->z - a->z) * dy2 - (i64)(c->z - a->z) * dy1) * ONE, area);
+    const uint64_t zy = fine_grad(((i64)(c->z - a->z) * dx1 - (i64)(b->z - a->z) * dx2) * ONE, area);
+    const uint64_t kz = ((uint64_t)a->z << 16) + ((zx * (HALF - a->x) + zy * (HALF - a->y)) >> SUB);
+    const uint64_t plane[] = { kz, zx, zy };
+    for (int i = 0; i < 3; i++) {
+        o->z[i] = (uint32_t)(plane[i] >> 16);
+        o->frac[i] = (uint16_t)plane[i];
+    }
+}
+
 /* The polygon set up, v and s its corners, kept in the frame's list
    (list.h). An image's coordinates keep their place in the repeat the
    first corner lies in: whole repeats change no texel. A material's are
@@ -2023,6 +2046,8 @@ static void list_poly(const struct dv *v, const struct sv *s, int n, int ramp, c
         o[k] = (struct fr_lv){ .r = v[i].c.r, .u = v[i].c.u, .a = v[i].c.a < VW_NEAR ? VW_NEAR : v[i].c.a,
                                .w = FR_WORD(ramp, s[i].l >> 16, 0, s[i].f >> 16) | lit, .s = img ? v[i].u - u : tx ? (int32_t)s[i].s : 0,
                                .t = img ? v[i].v - t : tx ? (int32_t)s[i].t : 0, .im = im };
+        if (!lay && k >= 2)
+            list_depth(o + k, s, s + k - 1, s + k);
         if (lay) {
             const i64 z = s[i].z + ((slope[0] * (by[k] & 1 ? -LAY_REACH : LAY_REACH) + slope[1] * (by[k] & 2 ? -LAY_REACH : LAY_REACH)) >> (16 + SUB));
             o[k].s = (int32_t)(z < 1 ? 1 : z > 0x7fffffff ? 0x7fffffff : z), o[k].im |= by[k];

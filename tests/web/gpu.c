@@ -197,6 +197,37 @@ uint32_t flop_want(void) { return 1u << 8 | FLOP_WANT_WINDOW; }
 uint32_t flop_hash(void) { return s.hash; }
 void flop_feel(uint32_t pad, struct flop_feel *f) { (void)pad; *f = (struct flop_feel){ 0 }; }
 
+#if DEPTH
+/* Two sloping faces, already clipped, with just a little between them.
+   Rounding their corners to sixteenths of a pixel reverses which is
+   nearer. In the third pair the depths tie and the first must stay. */
+static void overlap(uint32_t t)
+{
+    static const struct cam pair[][2][3] = {
+        { { { -3252, -4284, 7615 }, { -3252, -4083, 8260 }, { 25, -4083, 8260 } },
+          { { -3049, -3170, 11193 }, { -3048, -4284, 7615 }, { -2798, -4284, 7615 } } },
+        { { { 13126, -7242, 27346 }, { 13125, -6464, 30529 }, { 16401, -6463, 30530 } },
+          { { 9608, -5185, 35762 }, { 11016, -7300, 27114 }, { 19917, -6965, 28483 } } },
+        { { { -4889, -4754, 8451 }, { -4889, -3985, 10980 }, { -1612, -3985, 10980 } },
+          { { -4256, -4754, 8451 }, { -1613, -3985, 10980 }, { -4890, -3985, 10980 } } },
+        { { { 8187, -12262, 21797 }, { 8183, -11915, 23233 }, { 11460, -11913, 23241 } },
+          { { 11460, -11913, 23241 }, { 8183, -11916, 23232 }, { 8187, -12262, 21798 } } },
+        { { { -58, -4284, 7615 }, { 3221, -4100, 8206 }, { 3218, -4284, 7615 } },
+          { { 3219, -4284, 7616 }, { 2810, -4221, 7816 }, { 2823, -4284, 7615 } } },
+    };
+    static const uint32_t colours[] = { 0xffff0000, 0xff00ff00 };
+    for (int i = 0; i < 2; i++) {
+        struct dv d[3] = { 0 };
+        const struct dr_img colour = { .px = &one_px, .pal = colours + i };
+        for (int j = 0; j < 3; j++)
+            d[j].c = pair[t % (sizeof pair / sizeof *pair)][i][j], d[j].l = 255;
+        dr_img = &colour;
+        dr_poly_any(d, 3, 2, DR_FLAT, 0);
+        dr_img = 0;
+    }
+}
+#endif
+
 int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
 {
     uint32_t t = s.tick++;
@@ -212,6 +243,12 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
     fr_img_dark(60);
     fr_clear();
     dr_begin();
+#if DEPTH
+    overlap(t);
+    own_sky();
+    fr_finish(pixels);
+    return 0;
+#endif
     {
         const int32_t ground[4][3] = { { M(-6), 0, M(50) }, { M(6), 0, M(50) }, { M(6), 0, M(-4) }, { M(-6), 0, M(-4) } };
         face(ground, 8 * 65536, 36 * 65536, img, 1, 230);

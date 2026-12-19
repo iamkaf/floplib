@@ -97,7 +97,11 @@
    the last, each across | down << 16; 0 and all ones, its image repeats.
    FR_HAS_TINT, RD_TINT's: the red's and the blue's difference from its
    level, as draw.c's difference() has them, in whole levels, a byte each:
-   68 is none. */
+   68 is none.
+   FR_HAS_DEPTH: the last corner of each triangle (unique in a fan)
+   carries its inverse depth at pixel (0, 0) and steps per column and
+   row, each Q16 split into whole and fractional parts. A zero plane
+   leaves depth to the back end (a laid face or fr_list_far). */
 struct fr_lv {
     int32_t r, u, a;
     uint32_t w;
@@ -109,9 +113,12 @@ struct fr_lv {
 #if RD_TINT
     uint32_t tint;
 #endif
+    uint32_t z[3];
+    uint16_t frac[3], pad;
 };
 #define FR_HAS_BOX  1
 #define FR_HAS_TINT 2
+#define FR_HAS_DEPTH 4
 /* An image of this frame's: draw.h's struct dr_img as it was, its texels
    and colours where the game keeps them. What it names is as it was the
    last time while `changed` is (dr_img_changed). */

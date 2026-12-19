@@ -98,6 +98,9 @@ function flopGpu(X, any = false) {
     layout(location = 5) in uint tint;             /* FR_HAS_TINT's */
     out vec2 rb;
 #endif
+    layout(location = 6) in uvec3 whole;
+    layout(location = 7) in uvec3 frac;
+    flat out uvec3 zWhole, zFrac;
     uniform vec3 view;                             /* the picture's width, its height, VW_F */
     uniform float slack;                           /* not 0: these lie on what is drawn */
     uniform usampler2D images;
@@ -109,6 +112,7 @@ function flopGpu(X, any = false) {
     void main() {
       /* where it lands, 1/256 pixel, cut to whole ones as setup() does; row 0, the picture's top, is the first */
       vec2 p = trunc(at3.xy * view.z * 256.0 / at3.z) * vec2(1, -1);
+      zWhole = whole, zFrac = frac;
       float z = at3.z;
       if (slack > 0.0) p += 32.0 - vec2(image & 1u, image >> 1 & 1u) * 64.0, z = ZK / st.x;
       gl_Position = vec4(p / (view.xy * 128.0) * z, 0, z);
@@ -132,7 +136,18 @@ function flopGpu(X, any = false) {
         uv = st / 65536.0 * vec2(1u << (img.w & 255u), 1u << (img.w >> 8 & 255u));
       }
     }`;
-  const POLY_F = `${HEAD}
+  /* The last vertex gives the triangle's plane. A rasterizer snapping
+     corners to sixteenths of a pixel can otherwise reverse two faces.
+     As in draw.c's tri, only the low 32 whole bits of the sum matter. */
+  const PLANE = `
+    flat in uvec3 zWhole, zFrac;
+    float polyDepth() {
+      if (all(equal(zWhole | zFrac, uvec3(0)))) return floor(gl_FragCoord.w * ZK);
+      uvec2 p = uvec2(gl_FragCoord.xy);
+      uint carry = (zFrac.x + zFrac.y * p.x + zFrac.z * p.y) >> 16;
+      return float(int(zWhole.x + zWhole.y * p.x + zWhole.z * p.y + carry));
+    }`;
+  const POLY_F = `${HEAD}${PLANE}
     in vec2 lf; in vec2 uv;
     flat in uint lit; flat in uint ramp; flat in uvec4 img; flat in uint top; flat in uint seg; flat in uint mat; flat in uint on;   /* img: its texels, its smaller copies, its colours; w: wlog, hlog, cutoff, mips */
     uniform usampler2D bytes, words;
@@ -261,7 +276,7 @@ function flopGpu(X, any = false) {
 #ifdef TINT
       if (on != 0u) { uvec2 k = uvec2(clamp(rb * gl_FragCoord.w + 0.0625, 0.0, 127.0)) >> 3; texel = texel & 0xffffffu | k.x << 28 | k.y << 24; if (texel == 0u) texel = 0x88000000u; }   /* black, however it is lit */
 #endif
-      gl_FragDepth = floor(gl_FragCoord.w * ZK) / ZONE;
+      gl_FragDepth = polyDepth() / ZONE;
     }`;
   /* The shadows, each giving the segment it falls on all before (list.h),
      where it falls on something. What is left out of the light's share, or
@@ -372,12 +387,12 @@ function flopGpu(X, any = false) {
       dusk = uint(seg);
     }`;
   /* a part's own: draw.c's dr_decal, within 1 / 2^ramp of the depth there */
-  const SHADE_F = `${HEAD}${DARK}
+  const SHADE_F = `${HEAD}${DARK}${PLANE}
     in vec2 lf; in vec2 uv; flat in uint ramp; flat in uint seg;
     void main() {
       ivec2 p = ivec2(gl_FragCoord.xy);
       float z = deep(p);
-      if (!lit(p, seg) || abs(floor(gl_FragCoord.w * ZK) - z) >= floor(z / exp2(float(ramp)))) discard;
+      if (!lit(p, seg) || abs(polyDepth() - z) >= floor(z / exp2(float(ramp)))) discard;
       dusk = seg;
     }`;
   const CLEAR_F = `#version 300 es
@@ -1046,6 +1061,14 @@ function flopGpu(X, any = false) {
       gl.enableVertexAttribArray(i);
       gl.vertexAttribIPointer(i, n, gl.UNSIGNED_INT, stride, at);
       at += 4 * n;
+    }
+    if (has & 4) {                                /* FR_HAS_DEPTH */
+      gl.enableVertexAttribArray(6), gl.enableVertexAttribArray(7);
+      gl.vertexAttribIPointer(6, 3, gl.UNSIGNED_INT, stride, at);
+      gl.vertexAttribIPointer(7, 3, gl.UNSIGNED_SHORT, stride, at + 12);
+    } else {                                      /* a list from before FR_HAS_DEPTH */
+      gl.disableVertexAttribArray(6), gl.disableVertexAttribArray(7);
+      gl.vertexAttribI4ui(6, 0, 0, 0, 0), gl.vertexAttribI4ui(7, 0, 0, 0, 0);
     }
   }
   /* the programs a sized picture's finish takes, and its corners', made when there is one: from then on the list is always one */
