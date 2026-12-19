@@ -739,22 +739,26 @@ function input() {
    farSide is the worker's, as its whole source: port is the page, and
    again(f) calls f once the messages waiting are read. It does the render
    asked for a slice at a time, a few ms between looks for another, and
-   posts each slice's end with the samples it changed: those newly ready,
-   and once the piece is over, any its tail fell on. */
+   posts each slice's end, numbered from 1, with the samples it changed:
+   those newly ready, and once the piece is over, any its tail fell on.
+   A render the core had begun before it, asked again, it catches up to
+   the slices the core took, at once and posting nothing. */
 function farSide(port, again) {
   let X, mem, at = 0, room = 0, job = null, running = false, kept;   /* kept: what Tine had kept, after each of a render's slices */
   port.onmessage = e => {
     if (e.data.module) { X = new WebAssembly.Instance(e.data.module, {}).exports; mem = X.memory; return; }
     const { ask: [serial, , len, piece, frames, forget, budget, , took], bank } = e.data;
+    if (job && !forget)
+      while (kept.length <= took) { const r = X.tn_slice_here(job.budget); kept.push(X.tn_kept_here()); if (r) break; }
     if (len > room) {                            /* the bank past the module's own memory */
       at = (X.__heap_base.value + 15) & ~15, room = len;
       const need = at + len - mem.buffer.byteLength;
       if (need > 0) mem.grow(Math.ceil(need / 65536));
     }
     new Uint8Array(mem.buffer, at, len).set(bank);
-    const out = X.tn_begin_here(at, len, piece, frames, forget ? -1 : kept[took]);
+    const out = X.tn_begin_here(at, len, piece, frames, forget || !kept ? -1 : kept[took]);
     kept = [X.tn_kept_here()];
-    job = { serial, out, frames, budget, sent: 0, had: new Int16Array(out ? frames : 0) };
+    job = { serial, out, frames, budget, n: 0, sent: 0, had: new Int16Array(out ? frames : 0) };
     if (!running) running = true, again(run);
   };
   function slice() {
@@ -771,7 +775,7 @@ function farSide(port, again) {
         if (i < b) part(a, b);
       }
     }
-    return { r, ready, parts };
+    return { n: ++job.n, r, ready, parts };
   }
   function run() {
     const serial = job.serial, slices = [], until = performance.now() + 8;
@@ -781,29 +785,40 @@ function farSide(port, again) {
     if (r) job = null, running = false; else again(run);
   }
 }
-/* nearSide is the page's: ask() after a tick sends the render the core
-   asks for; give() before one hands it its slice's end, or is false while
-   the worker has yet to do it. */
+/* nearSide is the page's, or null where the core keeps its music: ask()
+   after a tick sends the renders the core asks for, the first time every
+   one it did before; give() before one hands it its slice's end, or is
+   false while the worker has yet to do it. Taking over, the ends of
+   slices the core did itself are let go, and one not come yet is done here. */
 function nearSide(X, mem, port) {
   let serial = 0, to = 0, ends = [];
   port.onmessage = e => { if (e.data.serial === serial) ends.push(...e.data.slices); };
-  X.tn_away(1);
-  return {
+  if (!X.tn_away(1)) return null;
+  const music = {
     ask() {
-      const ask = new Uint32Array(mem.buffer, X.tn_asked(), 9).slice();
-      if (ask[0] === serial) return;
-      serial = ask[0], to = ask[7], ends = [];
-      port.postMessage({ ask, bank: new Uint8Array(mem.buffer, ask[1], ask[2]).slice() });
+      const at = X.tn_asked(), n = new Int32Array(mem.buffer, at, 1)[0];
+      if (n <= 0) return;
+      const asks = new Uint32Array(mem.buffer, at + 4, 9 * n).slice(), last = asks.subarray(9 * n - 9);
+      if (last[0] === serial) return;
+      for (let i = serial ? n - 1 : 0; i < n; i++) {
+        const ask = asks.slice(9 * i, 9 * i + 9);
+        port.postMessage({ ask, bank: new Uint8Array(mem.buffer, ask[1], ask[2]).slice() });
+      }
+      serial = last[0], to = last[7], ends = [];
     },
     give() {
-      if (!X.tn_waits()) return true;
+      const w = X.tn_waits(), n = Math.abs(w);
+      if (!w) return true;
+      while (ends.length && ends[0].n < n) ends.shift();
       const s = ends.shift();
-      if (!s) return false;
+      if (!s) return w < 0;
       for (const [a, pcm] of s.parts) new Int16Array(mem.buffer, to + 2 * a, pcm.length).set(pcm);
       X.tn_give(s.r, s.ready);
       return true;
     },
   };
+  music.ask();
+  return music;
 }
 let music = null, musicWorker = null, musicLate = 0;
 function musicHere() {                           /* the render back on this thread */
@@ -822,6 +837,7 @@ function musicAway() {
     musicWorker.onerror = musicHere;
     musicWorker.postMessage({ module });
     music = nearSide(X, mem, musicWorker);
+    if (!music) musicWorker.terminate();
   } catch (e) {}
 }
 /* whether the next tick may run: not while its slice is the worker's yet.

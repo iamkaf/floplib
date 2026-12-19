@@ -32,12 +32,20 @@ static uint64_t tn_keep[TN_KEEP / 8];  /* the bank's templates, between its piec
 
 #if TN_AWAY
 static struct {
-    int32_t on, have;                  /* a worker renders; a slice's end given, not yet taken */
+    int32_t on;                        /* 0: rendered here; 1: by a worker; 2: here until the worker's end of the next slice comes */
+    int32_t have;                      /* a slice's end given, not yet taken */
     int32_t r;                         /* tine_step's answer after it */
     uint32_t ready;                    /* tine_ready's */
     uint32_t forget;                   /* what was kept is to be forgotten before the next render */
-    uint32_t ask[9];                   /* tn_asked's */
+    uint32_t serial;                   /* the last render's number */
 } tn_afar;
+/* tn_asked's: the renders since what was kept was last forgotten, the
+   newest last (away, the newest alone), each as the worker is asked it;
+   n < 0 when there were more than TN_LOG, and no worker can take over */
+static struct {
+    int32_t n;
+    uint32_t a[TN_LOG][9];
+} tn_log;
 #endif
 
 static uint32_t tn_u32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
@@ -46,7 +54,7 @@ static void tn_forget(void)
 {
     tine_keep(tn_keep, TN_KEEP);
 #if TN_AWAY
-    tn_afar.forget = 1, tn_afar.have = 0;
+    tn_afar.forget = 1, tn_afar.have = 0, tn_log.n = 0;
 #endif
 }
 
@@ -124,14 +132,19 @@ static void tn_begin(int i)
     const uint8_t *e = sfx_entry(s->n), *bank = tn_sec + tn_u32(e);
     int which = e[22] | e[23] << 8;
 #if TN_AWAY
-    if (tn_afar.on) {
-        uint32_t *a = tn_afar.ask;
+    /* noted as the worker is asked it, here too, so a worker can take over
+       later by doing again every render since what was kept was forgotten */
+    if (tn_afar.on)
+        tn_afar.on = 1, tn_log.n = 0;  /* away: this render's alone, and the worker's from its start */
+    if (tn_log.n >= 0 && tn_log.n < TN_LOG) {
+        uint32_t *a = tn_log.a[tn_log.n++];
         a[8] = (uint32_t)t.slices;
-        a[0] += a[0] + 1 ? 1 : 2;      /* never 0 */
+        a[0] = tn_afar.serial += tn_afar.serial + 1 ? 1 : 2;   /* never 0 */
         a[1] = (uint32_t)(uintptr_t)(bank + 4), a[2] = tn_u32(bank), a[3] = (uint32_t)which, a[4] = s->frames;
         a[5] = tn_afar.forget, a[6] = TN_BUDGET, a[7] = (uint32_t)(uintptr_t)(tn_out + s->at);
         tn_afar.forget = 0, tn_afar.have = 0;
-    }
+    } else
+        tn_log.n = -1;
 #endif
     t.job = i, t.slices = 0;
 #if TN_AWAY
@@ -161,10 +174,10 @@ void tn_step(int64_t budget)
         return;                        /* only begun, or nothing to render */
     s = t.s + t.job;
 #if TN_AWAY
-    if (tn_afar.on && !tn_afar.have)
+    if (tn_afar.on == 1 && !tn_afar.have)
         tn_away(0);                    /* a tick the page did not hold: the render comes back here */
-    if (tn_afar.on)
-        r = tn_afar.r, ready = tn_afar.ready, tn_afar.have = 0;
+    if (tn_afar.on && tn_afar.have)    /* taking over, the first end given: the worker's from now */
+        r = tn_afar.r, ready = tn_afar.ready, tn_afar.have = 0, tn_afar.on = 1;
     else
 #endif
         r = tn_slice(budget, &ready);
@@ -191,11 +204,14 @@ const int16_t *tn_pcm(int n, uint32_t *ready)
 }
 
 #if TN_AWAY
-void tn_away(int on)
+int tn_away(int on)
 {
-    if (on == tn_afar.on || (on && t.job >= 0))
-        return;
-    if (!on && t.job >= 0) {           /* its slices so far, done here at once */
+    if (on) {
+        if (!tn_afar.on && tn_log.n >= 0)
+            tn_afar.on = t.job >= 0 ? 2 : 1, tn_afar.have = 0;
+        return tn_afar.on != 0;
+    }
+    if (tn_afar.on == 1 && t.job >= 0) {   /* its slices so far, done here at once */
         const struct tn_slot *s = t.s + t.job;
         const uint8_t *e = sfx_entry(s->n), *bank = tn_sec + tn_u32(e);
         uint32_t ready;
@@ -205,11 +221,17 @@ void tn_away(int on)
             if (tn_slice(TN_BUDGET, &ready))
                 break;
     }
-    tn_afar.on = on, tn_afar.have = 0, tn_afar.forget = 1;
+    tn_afar.on = tn_afar.have = 0, tn_log.n = -1;
+    return 0;
 }
 
-const uint32_t *tn_asked(void) { return tn_afar.ask; }
-int tn_waits(void) { return tn_afar.on && t.job >= 0 && !tn_afar.have; }
+const uint32_t *tn_asked(void) { return (const uint32_t *)&tn_log; }
+int tn_waits(void)
+{
+    if (!tn_afar.on || t.job < 0 || tn_afar.have)
+        return 0;
+    return tn_afar.on == 1 ? t.slices + 1 : -(t.slices + 1);
+}
 void tn_give(int r, uint32_t ready) { tn_afar.r = r, tn_afar.ready = ready, tn_afar.have = 1; }
 
 static uint32_t tn_far_ready;          /* the worker's instance: what its last slice left ready */

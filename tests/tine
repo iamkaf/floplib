@@ -70,7 +70,7 @@ for f in sound/tine sound/music sound/sfx sound/place sound/opus base/fix base/r
     objs="$objs $out/web-${f##*/}.o"
 done
 exports=
-for f in sfx_load sfx_reset mu_reset mu_play mu_prepare mu_render mu_hash tn_reset tn_away tn_asked tn_waits tn_give \
+for f in sfx_load sfx_reset mu_reset mu_play mu_prepare mu_render mu_hash tn_reset tn_need tn_step tn_pcm tn_away tn_asked tn_waits tn_give \
          tn_begin_here tn_slice_here tn_ready_here tn_kept_here __heap_base; do exports="$exports --export=$f"; done
 # shellcheck disable=SC2086
 wasm-ld --no-entry --gc-sections -z stack-size=8388608 --stack-first $exports -o "$out/tine.wasm" $objs

@@ -80,7 +80,14 @@ uint32_t tn_hash(void);
    So a piece is ready on the tick it would be were it rendered here. A
    tick whose slice the worker has not done yet is one the page holds.
    Off until tn_away(1), before the first tick, and off again with tn_away(0), when the render
-   under way starts again here, at once, as far as it had come. */
+   under way starts again here, at once, as far as it had come.
+   tn_away(1) takes the renders the core has done since what was kept was
+   last forgotten (at most TN_LOG of them; with more it says 0 and the
+   music stays here): the worker does them again, so a game may render a
+   piece's start in flop_init, here, as a desktop does, and play it from
+   the first tick. Until the worker has caught up, the render under way
+   goes on here, a slice a tick, and the first slice's end the page gives
+   moves it away. */
 #ifndef TN_AWAY
 #ifdef __wasm__
 #define TN_AWAY 1
@@ -89,20 +96,28 @@ uint32_t tn_hash(void);
 #endif
 #endif
 #if TN_AWAY
-void tn_away(int on);
-/* the render wanted of the worker: its number (0: none yet), the bank's
-   address and bytes, the piece, its frames, whether what was kept is to
-   be forgotten first, a slice's units, its samples' address here, and how
+#ifndef TN_LOG
+#define TN_LOG 8                       /* renders before tn_away(1) a worker can take over */
+#endif
+int  tn_away(int on);                  /* whether a worker renders now */
+/* the renders wanted of the worker, the newest last: how many (an int32),
+   then nine numbers for each: its number (never 0), the bank's address
+   and bytes, the piece, its frames, whether what was kept is to be
+   forgotten first, a slice's units, its samples' address here, and how
    many slices of the render before it the core took */
 const uint32_t *tn_asked(void);
-int  tn_waits(void);                   /* the next tick wants a slice's end that it has not been given */
+/* the slice whose end the next tick wants, counted from 1 in its render:
+   n, and the tick waits for it; -n, taking over, when the tick does it
+   here if it is not given; 0: none */
+int  tn_waits(void);
 void tn_give(int r, uint32_t ready);   /* a slice's end: tine_step's answer, and tine_ready's after it */
 /* the worker's side: the render asked for begun, on a copy of the bank at
    p: its samples' address, or 0 where it can never play; then a slice,
    its answer and how much is ready. The worker does slices the core never
-   takes of a render it leaves, so it notes tn_kept_here after each, and
-   begins the next render from its note of the last the core took (kept;
-   -1: everything kept forgotten). */
+   takes of a render it leaves, and some fewer than it took of one it did
+   again only to catch up, so it notes tn_kept_here after each, does any
+   it lacks, and begins the next render from its note of the last the
+   core took (kept; -1: everything kept forgotten). */
 int16_t *tn_begin_here(const uint8_t *p, uint32_t len, int which, uint32_t frames, int32_t kept);
 int  tn_slice_here(int32_t budget);
 uint32_t tn_ready_here(void);
