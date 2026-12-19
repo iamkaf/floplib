@@ -391,8 +391,8 @@ addEventListener("focus", () => { away = false; last = performance.now(); acc = 
 /* ---- the mouse ---- */
 let buttons = 0, clicked = 0, mx = -1, my = -1, dx = 0, dy = 0, wheel = 0, want = 0, locked = false, shape = -1;
 let freeing = false, escAt = -1e9;               /* the shell letting the mouse go; when Escape last came */
-const BIT = [1, 4, 2];                           /* left, middle, right to floplib's bits */
-function mouseBits(b) { return (b & 1 ? 1 : 0) | (b & 2 ? 2 : 0) | (b & 4 ? 4 : 0); }
+const BIT = [1, 4, 2, 32, 64];                   /* left, middle, right, back, forward to floplib's bits */
+function mouseBits(b) { return (b & 1 ? 1 : 0) | (b & 2 ? 2 : 0) | (b & 4 ? 4 : 0) | (b & 8 ? 32 : 0) | (b & 16 ? 64 : 0); }
 canvas.addEventListener("contextmenu", e => e.preventDefault());
 addEventListener("pointerdown", e => {
   if (e.pointerType !== "mouse") return;
@@ -406,6 +406,8 @@ addEventListener("pointerdown", e => {
   if (BIT[e.button]) stamp(2, BIT[e.button], 1, e.timeStamp);
   mx = e.clientX, my = e.clientY;
 });
+/* the side buttons are the game's: never the browser's back and forward, which they make on their release */
+for (const t of ["mousedown", "mouseup", "auxclick"]) addEventListener(t, e => { if (e.button === 3 || e.button === 4) e.preventDefault(); });
 addEventListener("pointerup", e => { if (e.pointerType === "mouse") { if (BIT[e.button] && buttons & BIT[e.button]) stamp(2, BIT[e.button], 0, e.timeStamp); buttons = mouseBits(e.buttons); } });
 addEventListener("pointermove", e => {
   if (e.pointerType !== "mouse") return;

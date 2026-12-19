@@ -1014,6 +1014,19 @@ static LRESULT proc(HANDLE h, UINT m, WPARAM w, LPARAM l)
         button &= ~b;
         return 0;
     }
+    case 0x020B: case 0x020C: {                     /* WM_XBUTTONDOWN, UP: the side buttons, XBUTTON1 back, 2 forward */
+        uint32_t b = (w >> 16 & 0xffff) == 1 ? FLOP_MOUSE_BACK : FLOP_MOUSE_FORWARD;
+        if (m == 0x020B) {
+            if (captured || want & FLOP_WANT_POINTER) {
+                button |= b, btapped |= b;
+                STAMP(FLOP_STAMP_MOUSE, b, 1);
+            }
+        } else {
+            if (button & b) STAMP(FLOP_STAMP_MOUSE, b, 0);
+            button &= ~b;
+        }
+        return 1;                                   /* TRUE: handled, as WM_XBUTTON* asks */
+    }
     case 0x020A:                                    /* WM_MOUSEWHEEL: 120 a notch, away from the player above 0 */
         wheel += (short)(w >> 16);
         return 0;

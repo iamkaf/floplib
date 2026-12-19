@@ -914,7 +914,8 @@ static void events(void)
         if (window_seq && t != 11 && (short)(*(u16 *)(e + 2) - frame_seq) >= 4)
             window_seq = 0;
         u32 k = hid(e[1]), bit = 1u << (k & 7), m = e[1] == 1 ? FLOP_MOUSE_LEFT : e[1] == 3 ? FLOP_MOUSE_RIGHT
-                                                    : e[1] == 2 ? FLOP_MOUSE_MIDDLE : 0;
+                                                    : e[1] == 2 ? FLOP_MOUSE_MIDDLE : e[1] == 8 ? FLOP_MOUSE_BACK
+                                                    : e[1] == 9 ? FLOP_MOUSE_FORWARD : 0;   /* X's 8 and 9: the side buttons */
         switch (t) {
         case 0:
             if (window_seq && (*(u16 *)(e + 2) == window_seq ||

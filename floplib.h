@@ -201,6 +201,8 @@ _Static_assert(FLOP_MAX_W >= FLOP_W && FLOP_MAX_H >= FLOP_H && FLOP_MAX_W <= 819
                                   captured; held to the picture on its border, -1 off the window */
 #define FLOP_MOUSE_SHOWN  16u    /* with FLOP_MOUSE_AT: the system's pointer is shown, in flop_pointer's shape,
                                   so the core draws none */
+#define FLOP_MOUSE_BACK   32u    /* the side buttons, where the mouse has them: the thumb's nearer one, */
+#define FLOP_MOUSE_FORWARD 64u   /* a browser's back, and the one past it, its forward */
 
 /* A gamepad. Its first twelve bytes are XInput's XINPUT_GAMEPAD, byte
    for byte: the face buttons by place, whatever is printed on them (A the
