@@ -18,6 +18,7 @@
      fr_light     all the picture lit by coloured lamps
      fr_dim, fr_toward   all the picture, or a part, darker or nearer a colour
      fr_grade     all the picture graded, each pixel by its colour and place
+     fr_sea       a sheet of liquid over what is drawn
      the game's own pixels: opaque, or by fr_keep and fr_mix, which read
      what is under them
      fr_hold      the picture kept, or
@@ -111,6 +112,30 @@ struct fr_grade {
     int32_t wdiv;
 };
 void fr_grade(uint32_t *px, const struct fr_grade *g);
+
+/* A level sheet of liquid at height y over what is drawn (it reads the
+   depth), seen by v. Where the eye is over it, each pixel whose ray
+   reaches it before what is drawn there is the liquid's: its colour from
+   trough to crest by two waves drifting across it (each pair of pixels
+   along a row sharing them), the sky (`far`) in it at grazing angles, a
+   glint and a fleck here and there (in 2 m squares, changing every eighth
+   tick), and what is drawn under it seen through, the more of the liquid
+   and the more toward `deep` the deeper it is, as deep as it goes at
+   `clear` under it; where nothing is drawn, the liquid out to the haze
+   (`far`), more of it the farther and the more grazing. Past 1 km it is
+   never over what is drawn. With the eye under it, everything is seen
+   through it, from trough toward deep, the farther the murkier, as murky
+   as it goes at `murk`, the surface over the eye as far as it goes. The
+   disc (cx, cy) of radius rad pixels, with what is drawn there nearer than
+   `a`, is kept readable: the liquid thinned over it (rad 0: none). Q12
+   metres. In a listed frame the GPU does the sums to its picture, and the
+   game's own pixels laid before it go under it there too: one a frame. */
+struct fr_sea {
+    int32_t y, clear, murk, tick;
+    uint32_t crest, trough, deep, far, glint, fleck;
+    int32_t cx, cy, rad, a;
+};
+void fr_sea(const struct view *v, uint32_t *px, const struct fr_sea *s);
 
 /* The finished picture lit by coloured lamps, before any of the game's own
    pixels: each channel (red, green, blue) of what is drawn times the light

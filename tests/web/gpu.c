@@ -6,7 +6,8 @@
    image is made again every half second; and every pass of render/pass.h:
    shadows under the posts, breath on a pane of glass, a hole in the end
    wall with a place of its own behind it, the glow of what is bright, the
-   picture dimmed but for what is spared and drawn towards a colour; patches
+   picture dimmed but for what is spared and drawn towards a colour, graded,
+   a sheet of liquid over the floor and by turns over the eye; patches
    that lie on the floor and the walls (draw.h's dr_lay); behind it all, a
    sky with a sun's glow and streaks of cloud, and by turns stars, which the
    core draws itself, and one of the place's own, its glow an overlay; over
@@ -277,6 +278,13 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
         ((struct fr_lv *)(uintptr_t)fr_list.v)[i].tint = 68 | 68 << 8;
 #endif
     fr_glow(pixels, (struct fr_glow){ .over = 150, .warm_under = 110, .warm = 12, .cool = 2, .warm_by = { 1, 2, 8 }, .cool_by = { 3, 1, 2 } });
+    for (int y = 250; t % 100 < 45 && y < 280; y++)   /* a band laid before it, under it */
+        for (int x = 60; x < FR_W - 60; x++)
+            pixels[y * FR_W + x] = fr_mix(pixels[y * FR_W + x], 0xffa040, 150);
+    if (t % 100 < 45)                  /* by turns a sheet of liquid over the floor, the posts standing out of it, or the eye under it */
+        fr_sea(&vw, pixels, &(struct fr_sea){ .y = t % 100 < 30 ? M(0.4) : M(2), .clear = M(3), .murk = M(7), .tick = (int32_t)t, .crest = 0x20bf8a,
+                                             .trough = 0x11a487, .deep = 0x0a4a50, .far = 0x9fd8d0, .glint = 0xffffff, .fleck = 0x9be22d,
+                                             .cx = FR_W / 2, .cy = FR_H * 2 / 3, .rad = t % 20 < 10 ? 40 : 0, .a = M(6) });
     if (t % 90 > 45) {
         const struct fr_lamp lamp[3] = { { M(-2), M(1.5), vw.z + M(6), M(5), { 250, 120, 40 } }, { M(3), M(0.4), vw.z + M(4), M(3), { 30, 90, 230 } },
                                          { M(0), M(2), M(28), M(9), { 60, 200, 80 } } };

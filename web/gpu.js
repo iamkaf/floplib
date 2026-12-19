@@ -775,6 +775,61 @@ function flopGpu(X, any = false) {
       }
       return uvec3(clamp(ch, 0, 255));
     }
+#ifndef SIZED
+    uniform usampler2D below;                      /* the game's own pixels laid before fr_sea, under it */
+    /* FR_OP_SEA: pass.c's fr_sea, in floats where its depths and rays are, whole where its waves and glints are */
+    int fxsin(int a) {                             /* fix.c's fx_sin */
+      int t = (a & 0xffff) >> 4, u = t & 2047;
+      float q = float(u) * float(2048 - u);
+      int s = int(floor(q * 262144.0 / (20971520.0 - 4.0 * q)));
+      return t < 2048 ? s : -s;
+    }
+    uint fxhash(uint x, uint y) {                  /* fix.c's fx_hash */
+      uint h = x * 0x9e3779b1u ^ y * 0x85ebca77u;
+      h = (h ^ h >> 15) * 0x2c1b3c6du;
+      h = (h ^ h >> 12) * 0x297a2d39u;
+      return h ^ h >> 15;
+    }
+    uvec3 toward(uvec3 c, ivec3 b, int t) { t = clamp(t, 0, 256); return (c * uint(256 - t) + uvec3(b) * uint(t)) >> 8; }
+    uvec3 sea(uvec3 c, ivec2 p, int i) {
+      uint g = texelFetch(below, p, 0).r, s = g >> 24;
+      c = min((c * (s + (s >> 7)) >> 8) + rgb(g), 255u);
+      ivec4 a1 = op(i, 1), a2 = op(i, 2), a3 = op(i, 3), a4 = op(i, 4), a5 = op(i, 5), b1 = op(i + 1, 1), b2 = op(i + 1, 2), b3 = op(i + 1, 3);
+      float h = float(a1.w), ahead = float(a2.x), zf = texelFetch(depth, p, 0).r * ZONE, clear = float(a5.x), murk = float(a5.y), a = float(b1.w);
+      int tick = a4.w;
+      vec3 r0 = vec3(a2.zw, a3.x), dx = vec3(a3.yzw), dy = vec3(a4.xyz);
+      float sc = exp2(float(a2.y) - 12.0);         /* VW_FINE + 4 */
+      vec3 d = (r0 + dx * float(p.x) + dy * float(p.y)) * sc;
+      ivec2 m = ivec2(lo16(a5.z), a5.z >> 16) - p;
+      bool on = a5.w > 0 && m.x * m.x + m.y * m.y <= a5.w * a5.w;
+      if (h >= 0.0) {
+        if (d.y >= 0.0 || zf > 0.0 && h * ahead * zf >= ZK * -d.y) return c;
+        vec3 e = (r0 + dx * float(p.x & ~1) + dy * float(p.y)) * sc;   /* each pair of pixels shares the waves */
+        if (e.y >= 0.0) e = d;
+        float q = floor(-h * 65536.0 / e.y), hit = floor(ahead * q / 65536.0);
+        int hx = b3.z + int(floor(e.x * q / 65536.0)), hz = b3.w + int(floor(e.z * q / 65536.0));
+        int graze = 256 - clamp(int(-e.y * 256.0 / max(length(e), 1.0)), 0, 256);
+        int wv = fxsin((hx >> 4) + (hz >> 5) + tick * 300) + fxsin((hz >> 4) - (hx >> 6) - tick * 230);
+        uvec3 col = toward(uvec3(rgb3(b2.y)), rgb3(b2.x), 128 + dv(wv, 256));
+        uint glint = fxhash(uint(hx >> 13), uint(hz >> 13) * 31u + uint(tick >> 3));
+        if (zf > 0.0 && (hit > 4096000.0 || hit * zf >= ZK)) return c;
+        float pix = zf <= 0.0 ? 1638400.0 : (hit + clear) * zf <= ZK && !on ? hit + clear : floor(ZK / zf);
+        if (hit >= pix) return c;
+        if (zf <= 0.0) return toward(col, rgb3(b2.w), clamp(int(hit / 2048.0), 0, 230) * graze / 256);
+        col = toward(col, rgb3(b2.w), graze * graze >> 9);
+        if ((glint & 1023u) < 3u) col = toward(col, rgb3(b3.x), 200);
+        else if ((glint & 511u) < 6u) col = toward(col, rgb3(b3.y), 150);
+        int t = clamp(int((pix - hit) * 256.0 / clear), 0, 256);
+        if (pix <= a && on) t /= 3;
+        return toward(c, ivec3(toward(col, rgb3(b2.z), t * 3 / 4)), 110 + t * 145 / 256);
+      }
+      float nh = -h, pix = zf <= 0.0 ? 1638400.0 : murk * zf <= ZK && !on ? murk : floor(ZK / zf), w = pix;
+      if (d.y > 0.0 && nh * ahead < murk * d.y && nh * ahead < w * d.y) w = min(w, floor(nh * ahead / d.y));
+      int t = clamp(int(w * 256.0 / murk), 0, 256);
+      if (pix <= a && on) t = t * 2 / 3;
+      return toward(c, ivec3(toward(uvec3(rgb3(b2.y)), rgb3(b2.z), t)), 40 + (t * t >> 8) * 216 / 256);
+    }
+#endif
     out vec4 o;
     void main() {
       ivec2 p = ivec2(gl_FragCoord.xy);
@@ -791,6 +846,10 @@ function flopGpu(X, any = false) {
           c = uvec3(ivec3(c) + sign(way) * (abs(way) / v5.y));
         } else if (a.x == 10) {                    /* FR_OP_GRADE: pass.c's fr_grade */
           c = graded(c, p, i);
+#ifndef SIZED
+        } else if (a.x == 11) {                    /* FR_OP_SEA: pass.c's fr_sea, its FR_OP_SEA_MORE after it */
+          c = sea(c, p, i);
+#endif
         } else if (a.x == 32) {                    /* FR_OP_LIGHT: pass.c's fr_light */
           if (texelFetch(depth, p, 0).r <= 0.0) {
             uint last = uint(textureSize(scene, 0).y - 1), y = uint(p.y);
@@ -960,7 +1019,7 @@ function flopGpu(X, any = false) {
   function make() {
     R = { w: 0, h: 0, poly: program(POLY_V, POLY_F, ["bytes", "words", "images", "under"]),
       finish: program(QUAD, FINISH_F, ["drawn", "texels", "sky", "lut", "words", "depth", "ops", "rows", "cols", "shares", "dusks"]),
-      gather: program(QUAD, GATHER_F, ["scene"]), blur: program(QUAD, BLUR_F, ["cells"]), show: program(QUAD, SHOW_F, ["scene", "cells", "laid", "ops", "depth", "held"]),
+      gather: program(QUAD, GATHER_F, ["scene"]), blur: program(QUAD, BLUR_F, ["cells"]), show: program(QUAD, SHOW_F, ["scene", "cells", "laid", "ops", "depth", "held", "below"]),
       clear: program(QUAD, CLEAR_F, []), ops: texture(gl.RGBA32I, 6, 256),
       sun: program(QUAD, SUN_F, ["shares", "words", "depth", "grids"]), cast: program(CAST_V, CAST_F, ["shares", "words", "depth", "ops", "cells"]),
       shade: program(POLY_V, SHADE_F, ["shares", "words", "depth", "images"]), cells: null, cellRows: 0, grids: null, made: [0, 0, 0], opRows: 256, last: [],
@@ -1399,7 +1458,13 @@ function flopGpu(X, any = false) {
       pass(R.frames[2], bw, bh, R.blur, [R.warm2]).go();
     }
     const whole = fades ? extra("whole", gl.RGBA8) : null;
-    const show = pass(whole && whole.f, w, h, R.show, [seen, R.warm, R.laid, R.ops, R.depth, ...isSized ? [] : [R.held]]);
+    /* fr_sea's: what the game laid before it, under it */
+    let below = R.laid;
+    for (let i = nfinished; !isSized && i < nop; i++) {
+      const o = (op >> 2) + 24 * i;
+      if (u32[o] === 11) words(below = extra("below", gl.R32UI).t, w, h, u32[o + 6]);
+    }
+    const show = pass(whole && whole.f, w, h, R.show, [seen, R.warm, R.laid, R.ops, R.depth, ...isSized ? [] : [R.held, below]]);
     if (isSized) gl.uniform1i(R.show.at.up, whole ? 0 : 1);
     gl.uniform1i(R.show.at.from, nfinished), gl.uniform1i(R.show.at.to, nop), gl.uniform1f(R.show.at.f, f);
     /* from one picture of one size to the next, the last of its passes (pass.h's fr_hold and fr_held) */

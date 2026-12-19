@@ -362,6 +362,149 @@ void fr_grade(uint32_t *px, const struct fr_grade *g)
             px[y * FR_W + x] = graded(px[y * FR_W + x], x, y, g);
 }
 
+/* ---- a sheet of liquid ---- */
+
+static uint32_t blend(uint32_t c, uint32_t b, int32_t t)   /* t of 256 of the way to b; the top byte none */
+{
+    t = clamp(t, 0, 256);
+    return ((((c & 0xff00ff) * (uint32_t)(256 - t) + (b & 0xff00ff) * (uint32_t)t) >> 8) & 0xff00ff)
+         | ((((c & 0x00ff00) * (uint32_t)(256 - t) + (b & 0x00ff00) * (uint32_t)t) >> 8) & 0x00ff00);
+}
+
+static int32_t root(i64 v) { return v <= 0 ? 0 : (int32_t)fx_sqrt((uint64_t)v); }
+
+void fr_sea(const struct view *v, uint32_t *px, const struct fr_sea *s)
+{
+    struct vw_rays rs;
+    vw_depth_rays(v, &rs);
+    /* the rays' length ahead: the same for every pixel of depth rays */
+    i64 dm[3];
+    for (int k = 0; k < 3; k++)
+        dm[k] = (rs.o[k] + rs.x[k] * (FR_W / 2) + rs.y[k] * (FR_H / 2)) >> (VW_FINE + 4);
+    struct cam mc = vw_cam(v, (int32_t)(v->x + dm[0]), (int32_t)(v->y + dm[1]), (int32_t)(v->z + dm[2]));
+    const i64 ahead = mc.a > 0 ? mc.a : 1;         /* Q12 m a ray's length */
+    const i64 h = (i64)v->y - s->y;                /* the eye over the surface, Q12 m: < 0 under */
+    const int under = h < 0;
+    const i64 nh = -h;
+    const int32_t tick = s->tick;
+#define ON_DISC(x, y) (s->rad && ((x) - s->cx) * ((x) - s->cx) + ((y) - s->cy) * ((y) - s->cy) <= s->rad * s->rad)
+
+#if RD_LIST
+    if (fr_list.listed) {              /* the GPU's picture by the op; the rays shifted to fit a word */
+        static uint32_t below[FR_MAX_W * FR_MAX_H];   /* the game's own pixels laid before it, under it */
+        struct fr_op *o = fr_list_op(FR_OP_SEA, 0, 0, FR_W, FR_H), *m = o ? fr_list_op(FR_OP_SEA_MORE, 0, 0, 0, 0) : 0;
+        if (o && m) {
+            for (int i = 0; i < FR_W * FR_H; i++)
+                below[i] = px[i], px[i] = FR_CLEAR;
+            o->img = below;
+            i64 most = 1;
+            for (int k = 0; k < 3; k++) {
+                i64 a[3] = { rs.o[k], rs.x[k] * FR_W, rs.y[k] * FR_H };
+                for (int j = 0; j < 3; j++)
+                    most = a[j] < 0 && -a[j] > most ? -a[j] : a[j] > most ? a[j] : most;
+            }
+            int shift = 0;
+            while (most >> shift >= (i64)1 << 29)
+                shift++;
+            o->v[0] = (int32_t)h, o->v[1] = (int32_t)ahead, o->v[2] = shift;
+            for (int k = 0; k < 3; k++)
+                o->v[3 + k] = (int32_t)(rs.o[k] >> shift), o->v[6 + k] = (int32_t)(rs.x[k] >> shift), o->v[9 + k] = (int32_t)(rs.y[k] >> shift);
+            o->v[12] = tick, o->v[13] = s->clear, o->v[14] = s->murk;
+            o->v[15] = (int32_t)((uint32_t)(uint16_t)s->cx | (uint32_t)(uint16_t)s->cy << 16), o->v[16] = s->rad;
+            const int32_t more[9] = { s->a, (int32_t)s->crest, (int32_t)s->trough, (int32_t)s->deep, (int32_t)s->far,
+                                      (int32_t)s->glint, (int32_t)s->fleck, v->x, v->z };
+            for (int k = 0; k < 9; k++)
+                m->v[k] = more[k];
+        }
+        return;
+    }
+#endif
+    for (int y = 0; y < FR_H; y++) {
+        /* the rays along the row, stepped: the unshifted ray at its first pixel and its step across */
+        i64 r0[3];
+        for (int k = 0; k < 3; k++)
+            r0[k] = rs.o[k] + rs.y[k] * y;
+        /* a row all looking up from over the surface meets none of it */
+        if (!under && r0[1] >= 0 && r0[1] + rs.x[1] * (FR_W - 1) >= 0)
+            continue;
+        int have = 0;
+        int32_t graze = 0;
+        i64 a_hit = 0;
+        uint32_t base = 0, glint = 0;
+        for (int x = 0; x < FR_W; x++, r0[0] += rs.x[0], r0[1] += rs.x[1], r0[2] += rs.x[2]) {
+            int i = y * FR_W + x;
+            i64 d[3] = { r0[0] >> (VW_FINE + 4), r0[1] >> (VW_FINE + 4), r0[2] >> (VW_FINE + 4) };
+            int32_t z = fr_z[i];
+            if (!under) {
+                if (d[1] >= 0) {
+                    have = 0;
+                    continue;
+                }
+                /* drawn over the surface, told before any division: the surface's depth along the ray,
+                   h ahead / -d[1], past what was drawn's, FR_ZK / z */
+                if (z && h * ahead * z >= FR_ZK * -d[1]) {
+                    have = 0;
+                    continue;
+                }
+                if (!have || !(x & 1)) {
+                    i64 q = (nh << 16) / d[1];   /* the eye's height over the ray's drop, Q16 */
+                    a_hit = ahead * q >> 16;
+                    i64 hx = v->x + (d[0] * q >> 16), hz = v->z + (d[2] * q >> 16);
+                    i64 dl = root(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                    graze = 256 - clamp((int32_t)(-d[1] * 256 / (dl ? dl : 1)), 0, 256);   /* 256 skimming */
+                    /* two drifting waves hundreds of metres long, lighter on their crests */
+                    int32_t wv = fx_sin((uint32_t)((hx >> 4) + (hz >> 5) + tick * 300) & 0xffff)
+                               + fx_sin((uint32_t)((hz >> 4) - (hx >> 6) - tick * 230) & 0xffff);
+                    base = blend(s->trough, s->crest, 128 + wv / 256);
+                    glint = fx_hash((uint32_t)(hx >> 13), (uint32_t)(hz >> 13) * 31u + (uint32_t)(tick >> 3));
+                    have = 1;
+                }
+                /* drawn over the surface: past 1 km, never under it */
+                if (z && (a_hit > (i64)FX_M * 1000 || a_hit * z >= FR_ZK))
+                    continue;
+                /* what was drawn's depth, Q12 m (far for none): `clear` or more under the surface is as deep
+                   as the tint goes, told without the division (the disc reads it) */
+                i64 a_pix = !z ? (i64)FX_M * 400 : (a_hit + s->clear) * z <= FR_ZK && !ON_DISC(x, y) ? a_hit + s->clear : FR_ZK / z;
+                if (a_hit >= a_pix)
+                    continue;
+                uint32_t col = base;
+                if (!z) {
+                    px[i] = blend(col, s->far, clamp((int32_t)(a_hit / (FX_M / 2)), 0, 230) * graze / 256);
+                    continue;
+                }
+                col = blend(col, s->far, graze * graze >> 9);
+                if ((glint & 1023) < 3)
+                    col = blend(col, s->glint, 200);
+                else if ((glint & 511) < 6)
+                    col = blend(col, s->fleck, 150);
+                i64 deep = a_pix - a_hit;      /* how far under the surface what was drawn is, along the ray */
+                int32_t t = clamp((int32_t)(deep * 256 / s->clear), 0, 256);
+                if (a_pix <= s->a && ON_DISC(x, y))
+                    t /= 3;
+                col = blend(col, s->deep, t * 3 / 4);
+                px[i] = blend(px[i], col, 110 + t * 145 / 256);
+            } else {
+                /* the eye under it: what is seen through it, the farther the murkier, `murk` or more as murky
+                   as it goes, told without the division (the disc reads it) */
+                i64 a_pix = !z ? (i64)FX_M * 400 : (i64)s->murk * z <= FR_ZK && !ON_DISC(x, y) ? (i64)s->murk : FR_ZK / z;
+                i64 w = a_pix;
+                if (d[1] > 0 && nh * ahead < (i64)s->murk * d[1] && nh * ahead < w * d[1]) {   /* the surface nearer than both */
+                    i64 a_up = nh * ahead / d[1];
+                    if (a_up < w)
+                        w = a_up;
+                }
+                /* lighter near the eye, so what is a few metres ahead reads */
+                int32_t t = clamp((int32_t)(w * 256 / s->murk), 0, 256);
+                if (a_pix <= s->a && ON_DISC(x, y))
+                    t = t * 2 / 3;
+                uint32_t col = blend(s->trough, s->deep, t);
+                px[i] = blend(px[i], col, 40 + (t * t >> 8) * 216 / 256);
+            }
+        }
+    }
+#undef ON_DISC
+}
+
 void fr_light(const struct view *v, uint32_t *px, const struct fr_lit *l)
 {
     const int n = least(l->n, FR_LAMPS);

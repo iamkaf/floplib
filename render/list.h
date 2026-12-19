@@ -137,9 +137,15 @@ struct fr_limg { const uint8_t *px; const uint32_t *pal, *mip; uint8_t wlog, hlo
        high | high_span << 16, low_y | tint << 16, edge | of << 24,
        cx | cy << 16, rx | ry << 16, tall | from << 16, span | most << 16,
        warm, wx | wy << 16, wtall | wmost << 16 and wdiv, a colour's red
-       its third byte and a pair's halves signed */
+       its third byte and a pair's halves signed
+     FR_OP_SEA, on the finished picture: fr_sea's, v the eye over the
+       sheet, the ray's length ahead (vw_cam's a), how many bits the rays
+       were shifted down, the rays o, x and y of vw_depth_rays, tick, clear,
+       murk, cx | cy << 16 and rad, img the game's own pixels laid before
+       it, as the frame's are, under it; then an FR_OP_SEA_MORE, on no pixels,
+       v a, crest, trough, deep, far, glint, fleck, and the eye's x and z */
 enum { FR_OP_LAY, FR_OP_SHADOW, FR_OP_DIM, FR_OP_TOWARD, FR_OP_GLOW, FR_OP_CAST,
-       FR_OP_STAMP, FR_OP_MIST, FR_OP_VEIL, FR_OP_BEND, FR_OP_GRADE };
+       FR_OP_STAMP, FR_OP_MIST, FR_OP_VEIL, FR_OP_BEND, FR_OP_GRADE, FR_OP_SEA, FR_OP_SEA_MORE };
 /* Likewise, on the finished picture. fr_light's: v how many lamps, the light
    everywhere, red, green and blue, and `none`, its two. After it its lamps,
    two an op, v from 1 and from 9: right, up and ahead of the eye, the reach, and
