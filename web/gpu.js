@@ -716,15 +716,17 @@ function flopGpu(X, any = false) {
     void main() {
       o = 0u;
       for (int i = 0; i < 64; i++) {
-        uvec3 c = texelFetch(scene, ivec2(gl_FragCoord.xy) * 8 + ivec2(i & 7, i >> 3), 0).rgb;
+        ivec2 p = ivec2(gl_FragCoord.xy) * 8 + ivec2(i & 7, i >> 3);
+        if (any(greaterThanEqual(p, textureSize(scene, 0)))) continue;
+        uvec3 c = texelFetch(scene, p, 0).rgb;
         if (c.g > k.x) o += c.b < k.y ? k.z << 16 : k.w;
       }
     }`;
   const BLUR_F = `${HEAD}
-    uniform usampler2D cells;
+    uniform usampler2D cells; uniform ivec2 lastCell;
     out uint o;
     void main() {
-      ivec2 p = ivec2(gl_FragCoord.xy), m = textureSize(cells, 0) - 1;
+      ivec2 p = ivec2(gl_FragCoord.xy), m = lastCell;
       uint n = 0u;
       for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++)
         n += uint((2 - abs(x)) * (2 - abs(y))) * texelFetch(cells, clamp(p + ivec2(x, y), ivec2(0), m), 0).r;
@@ -789,7 +791,7 @@ function flopGpu(X, any = false) {
           if (max(texelFetch(depth, p, 0).r, texelFetch(depth, ivec2(to, p.y), 0).r) * ZONE < float(v1.w)) c = seen(ivec2(to, p.y));
 #endif
         } else {                                   /* FR_OP_GLOW: between the cells' middles */
-          ivec2 m = textureSize(cells, 0) - 1, q = max(p - 4, ivec2(0)), l = q / 8, h = min(l + 1, m);
+          ivec2 m = max(textureSize(scene, 0) / 8 - 1, ivec2(0)), q = max(p - 4, ivec2(0)), l = q / 8, h = min(l + 1, m);
           uvec2 f = uvec2(q & 7);
           uint g = (texelFetch(cells, l, 0).r * (8u - f.x) + texelFetch(cells, ivec2(h.x, l.y), 0).r * f.x) * (8u - f.y)
                  + (texelFetch(cells, ivec2(l.x, h.y), 0).r * (8u - f.x) + texelFetch(cells, h, 0).r * f.x) * f.y;
@@ -983,7 +985,7 @@ function flopGpu(X, any = false) {
     for (const f of R.frames || []) gl.deleteFramebuffer(f);
     canvas.width = R.w = w, canvas.height = R.h = h;
     /* a sized picture has no glow, a sky of its own making is its corners (frame.h's fr_sky), and what it lays on a face is seldom: of those it has one texel until then */
-    const S = !!R.sized, cw = S ? 1 : w >> 3, ch = S ? 1 : h >> 3, ow = S ? 1 : w, oh = S ? 1 : h, skyW = S ? (w + 15 >> 4) + 1 : w, skyH = S ? (h + 15 >> 4) + 1 : h, half = [S ? w + 1 >> 1 : 1, S ? h + 1 >> 1 : 1];
+    const S = !!R.sized, cw = S ? 1 : (w + 7) >> 3, ch = S ? 1 : (h + 7) >> 3, ow = S ? 1 : w, oh = S ? 1 : h, skyW = S ? (w + 15 >> 4) + 1 : w, skyH = S ? (h + 15 >> 4) + 1 : h, half = [S ? w + 1 >> 1 : 1, S ? h + 1 >> 1 : 1];
     const t = R.pictures = [[gl.R32UI, w, h], [gl.R32UI, w, h], [gl.DEPTH32F_STENCIL8, w, h], [gl.R32UI, skyW, skyH], [gl.R32UI, w, h],
       [S ? gl.RGBA8 : gl.RGBA8UI, w, h], [gl.R32UI, cw, ch], [gl.R32UI, cw, ch], [gl.RG32UI, h, 1], [gl.RG32UI, w, 1], [gl.DEPTH32F_STENCIL8, ow, oh],
       [gl.R8UI, w, h], [gl.R8UI, w, h], [gl.RGB8, ow, oh]].map(a => texture(...a));
@@ -1353,11 +1355,15 @@ function flopGpu(X, any = false) {
     }
     }
     if (glow) {
-      const gather = pass(R.frames[2], w >> 3, h >> 3, R.gather, [R.scene]);
+      const gather = pass(R.frames[2], (w + 7) >> 3, (h + 7) >> 3, R.gather, [R.scene]);
       gl.uniform4ui(R.gather.at.k, ...glow);
       gather.go();
-      pass(R.frames[3], w >> 3, h >> 3, R.blur, [R.warm]).go();
-      pass(R.frames[2], w >> 3, h >> 3, R.blur, [R.warm2]).go();
+      /* As in fr_glow, leave partial cells as gathered in R.warm. */
+      const bw = Math.max(1, w >> 3), bh = Math.max(1, h >> 3);
+      const blur = pass(R.frames[3], bw, bh, R.blur, [R.warm]);
+      gl.uniform2i(R.blur.at.lastCell, bw - 1, bh - 1);
+      blur.go();
+      pass(R.frames[2], bw, bh, R.blur, [R.warm2]).go();
     }
     const whole = fades ? extra("whole", gl.RGBA8) : null;
     const show = pass(whole && whole.f, w, h, R.show, [seen, R.warm, R.laid, R.ops, R.depth, ...isSized ? [] : [R.held]]);

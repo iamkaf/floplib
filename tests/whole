@@ -10,6 +10,11 @@ out=build/whole
 mkdir -p "$out"
 files="render/draw.c render/frame.c render/view.c render/tex.c render/text.c base/fix.c"
 for cc in gcc clang; do
+    for size in 1920x1080 1366x769; do
+        $cc -O2 -Wall -Wextra -Werror -DRD_WHOLE=1 -DGAME_MAX_W=${size%x*} -DGAME_MAX_H=${size#*x} \
+            -I tests -I . -o "$out/glow-$cc" tests/glow.c
+        "$out/glow-$cc"
+    done
     for f in render/draw.c render/frame.c render/view.c render/sky.c render/shadow.c render/particle.c render/text.c render/cast.c render/model.c; do
         $cc -std=c11 -Os -ffreestanding -fno-builtin -Wall -Wextra -Werror -DRD_WHOLE=1 -DGAME_MAX_W=640 -DGAME_MAX_H=960 \
             -include example/manifest.h -I tests -I . -c "$f" -o "$out/$(basename "$f" .c)-$cc.o"

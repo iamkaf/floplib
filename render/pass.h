@@ -129,9 +129,12 @@ void fr_list_glow(const struct fr_glow *k);
 #endif
 static inline void fr_glow(uint32_t *px, const struct fr_glow k)
 {
-    enum { W = FR_MAX_W / 8, H = FR_MAX_H / 8 };
+    enum { W = (FR_MAX_W + 7) / 8, H = (FR_MAX_H + 7) / 8 };
     static uint32_t a[H][W], b[H][W];
-    const int w = FR_W / 8, h = FR_H / 8;
+    const int cols = (FR_W + 7) / 8, rows = (FR_H + 7) / 8;
+    /* Gather and interpolate even a partial cell. Keep the original blur
+       and far neighbour at the last whole cell (or the only cell). */
+    const int w = FR_W < 8 ? cols : FR_W / 8, h = FR_H < 8 ? rows : FR_H / 8;
 
 #if RD_LIST
     if (fr_list.listed) {
@@ -162,7 +165,7 @@ static inline void fr_glow(uint32_t *px, const struct fr_glow k)
         /* the row's two rows of cells blended once for it: the same sums as blending each pixel's four */
         uint32_t col[W];
         int any = 0;
-        for (int l = 0; l < w; l++)
+        for (int l = 0; l < cols; l++)
             col[l] = a[r][l] * (8 - g) + a[s][l] * g, any |= a[r][l] | a[s][l];
         if (!any)
             continue;
