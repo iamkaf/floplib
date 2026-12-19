@@ -20,6 +20,23 @@ static uint32_t draw(int edge)
     return h;
 }
 
+/* Each full cell contributes 64 times its strength before division.
+   Check both channels at the first overflow of the packed interpolation,
+   a larger strength, and the largest possible input to the blur. */
+static int field(int warm, int cool, uint32_t expected)
+{
+    fr_w = 32, fr_h = 16;
+    for (int i = 0; i < fr_w * fr_h; i++)
+        pixels[i] = 0xff00;
+    fr_glow(pixels, (struct fr_glow){ 200, !!warm, warm, cool, { 64, 255, 128 }, { 128, 255, 64 } });
+    for (int i = 0; i < fr_w * fr_h; i++)
+        if (pixels[i] != expected) {
+            printf("FAIL glow at strengths %d and %d: %06x, expected %06x\n", warm, cool, pixels[i], expected);
+            return 1;
+        }
+    return 0;
+}
+
 int main(void)
 {
     static const struct { int w, h; uint32_t hash; } sizes[] = {
@@ -44,5 +61,9 @@ int main(void)
         printf("FAIL glow at the right edge: %08x\n", edge);
         fails++;
     }
+    fails += field(16, 0, 0x10ff08);
+    fails += field(0, 22, 0x0bff16);
+    fails += field(255, 0, 0xffff7f);
+    fails += field(0, 255, 0x7fffff);
     return !!fails;
 }

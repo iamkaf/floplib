@@ -709,28 +709,28 @@ function flopGpu(X, any = false) {
       o = vec4(vec3(c) / 255.0, 1);
 #endif
     }`;
-  /* the glow's cells, warm << 16 | cool (pass.h's fr_glow): gathered, then blurred twice */
+  /* the glow's cells, warm and cool (pass.h's fr_glow): gathered, then blurred twice */
   const GATHER_F = `${HEAD}
     uniform usampler2D scene; uniform uvec4 k;     /* over, warm_under, warm, cool */
-    out uint o;
+    out uvec2 o;
     void main() {
-      o = 0u;
+      o = uvec2(0);
       for (int i = 0; i < 64; i++) {
         ivec2 p = ivec2(gl_FragCoord.xy) * 8 + ivec2(i & 7, i >> 3);
         if (any(greaterThanEqual(p, textureSize(scene, 0)))) continue;
         uvec3 c = texelFetch(scene, p, 0).rgb;
-        if (c.g > k.x) o += c.b < k.y ? k.z << 16 : k.w;
+        if (c.g > k.x) o += c.b < k.y ? uvec2(k.z, 0) : uvec2(0, k.w);
       }
     }`;
   const BLUR_F = `${HEAD}
     uniform usampler2D cells; uniform ivec2 lastCell;
-    out uint o;
+    out uvec2 o;
     void main() {
       ivec2 p = ivec2(gl_FragCoord.xy), m = lastCell;
-      uint n = 0u;
+      uvec2 n = uvec2(0);
       for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++)
-        n += uint((2 - abs(x)) * (2 - abs(y))) * texelFetch(cells, clamp(p + ivec2(x, y), ivec2(0), m), 0).r;
-      o = n >> 4 & 0x0fff0fffu;
+        n += uint((2 - abs(x)) * (2 - abs(y))) * texelFetch(cells, clamp(p + ivec2(x, y), ivec2(0), m), 0).rg;
+      o = n >> 4;
     }`;
   const SHOW_F = `${HEAD}${OPS}
     uniform usampler2D cells, laid;
@@ -793,9 +793,9 @@ function flopGpu(X, any = false) {
         } else {                                   /* FR_OP_GLOW: between the cells' middles */
           ivec2 m = max(textureSize(scene, 0) / 8 - 1, ivec2(0)), q = max(p - 4, ivec2(0)), l = q / 8, h = min(l + 1, m);
           uvec2 f = uvec2(q & 7);
-          uint g = (texelFetch(cells, l, 0).r * (8u - f.x) + texelFetch(cells, ivec2(h.x, l.y), 0).r * f.x) * (8u - f.y)
-                 + (texelFetch(cells, ivec2(l.x, h.y), 0).r * (8u - f.x) + texelFetch(cells, h, 0).r * f.x) * f.y;
-          c = min(c + (g >> 22) / uvec3(v1.w, v5.xy) + (g & 65535u) / 64u / uvec3(v5.zw, op(i, 4).x), 255u);
+          uvec2 g = (texelFetch(cells, l, 0).rg * (8u - f.x) + texelFetch(cells, ivec2(h.x, l.y), 0).rg * f.x) * (8u - f.y)
+                 + (texelFetch(cells, ivec2(l.x, h.y), 0).rg * (8u - f.x) + texelFetch(cells, h, 0).rg * f.x) * f.y;
+          c = min(c + g.x / 64u / uvec3(v1.w, v5.xy) + g.y / 64u / uvec3(v5.zw, op(i, 4).x), 255u);
         }
       }
       uint g = texelFetch(laid, p, 0).r, t = g >> 24;
@@ -987,7 +987,7 @@ function flopGpu(X, any = false) {
     /* a sized picture has no glow, a sky of its own making is its corners (frame.h's fr_sky), and what it lays on a face is seldom: of those it has one texel until then */
     const S = !!R.sized, cw = S ? 1 : (w + 7) >> 3, ch = S ? 1 : (h + 7) >> 3, ow = S ? 1 : w, oh = S ? 1 : h, skyW = S ? (w + 15 >> 4) + 1 : w, skyH = S ? (h + 15 >> 4) + 1 : h, half = [S ? w + 1 >> 1 : 1, S ? h + 1 >> 1 : 1];
     const t = R.pictures = [[gl.R32UI, w, h], [gl.R32UI, w, h], [gl.DEPTH32F_STENCIL8, w, h], [gl.R32UI, skyW, skyH], [gl.R32UI, w, h],
-      [S ? gl.RGBA8 : gl.RGBA8UI, w, h], [gl.R32UI, cw, ch], [gl.R32UI, cw, ch], [gl.RG32UI, h, 1], [gl.RG32UI, w, 1], [gl.DEPTH32F_STENCIL8, ow, oh],
+      [S ? gl.RGBA8 : gl.RGBA8UI, w, h], [gl.RG16UI, cw, ch], [gl.RG16UI, cw, ch], [gl.RG32UI, h, 1], [gl.RG32UI, w, 1], [gl.DEPTH32F_STENCIL8, ow, oh],
       [gl.R8UI, w, h], [gl.R8UI, w, h], [gl.RGB8, ow, oh]].map(a => texture(...a));
     [R.drawn, R.texel, R.depth, R.sky, R.laid, R.scene, R.warm, R.warm2, R.rows, R.cols, R.under, R.share, R.dusk, R.held] = t;
     R.holds = 0;                                   /* the number of the picture in held (pass.c's fr_hold), or none */

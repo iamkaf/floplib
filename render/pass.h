@@ -120,7 +120,7 @@ static inline uint32_t fr_mix(uint32_t c, uint32_t to, int k)
 /* The light round what is bright, straight after fr_finish: every pixel
    whose green is over `over` is gathered, warm if its blue is under
    `warm_under`, else cool, in cells of 8 by 8, each counting for warm or
-   cool; blurred over the cells twice, and laid back smoothly, divided for
+   cool (0 .. 255); blurred over the cells twice, and laid back smoothly, divided for
    each channel (red, green, blue). Here, whole, so that a game's constants
    are the compiler's. */
 struct fr_glow { uint8_t over, warm_under, warm, cool, warm_by[3], cool_by[3]; };
@@ -130,7 +130,9 @@ void fr_list_glow(const struct fr_glow *k);
 static inline void fr_glow(uint32_t *px, const struct fr_glow k)
 {
     enum { W = (FR_MAX_W + 7) / 8, H = (FR_MAX_H + 7) / 8 };
-    static uint32_t a[H][W], b[H][W];
+    /* 64 pixels at 255, weighted by up to 16 in the blur and 64 in
+       interpolation. Give each sum its own 32 bits. */
+    static uint64_t a[H][W], b[H][W];
     const int cols = (FR_W + 7) / 8, rows = (FR_H + 7) / 8;
     /* Gather and interpolate even a partial cell. Keep the original blur
        and far neighbour at the last whole cell (or the only cell). */
@@ -145,11 +147,11 @@ static inline void fr_glow(uint32_t *px, const struct fr_glow k)
     __builtin_memset(a, 0, sizeof a);
     for (int y = 0; y < FR_H; y++) {
         const uint32_t *row = px + y * FR_W;
-        uint32_t *cells = a[y / 8];
+        uint64_t *cells = a[y / 8];
         for (int x = 0; x < FR_W; x++) {
             uint32_t c = row[x];
             if ((c >> 8 & 255) > k.over)
-                cells[x / 8] += (c & 255) < k.warm_under ? (uint32_t)k.warm << 16 : k.cool;
+                cells[x / 8] += (c & 255) < k.warm_under ? (uint64_t)k.warm << 32 : k.cool;
         }
     }
     for (int pass = 0; pass < 2; pass++) {
@@ -158,13 +160,12 @@ static inline void fr_glow(uint32_t *px, const struct fr_glow k)
                 b[y][x] = a[y][x ? x - 1 : 0] + 2 * a[y][x] + a[y][x + 1 < w ? x + 1 : w - 1];
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
-                a[y][x] = (b[y ? y - 1 : 0][x] + 2 * b[y][x] + b[y + 1 < h ? y + 1 : h - 1][x]) >> 4 & 0x0fff0fff;
+                a[y][x] = (b[y ? y - 1 : 0][x] + 2 * b[y][x] + b[y + 1 < h ? y + 1 : h - 1][x]) >> 4 & 0xffff0000ffffULL;
     }
     for (int y = 0; y < FR_H; y++) {
         int v = y < 4 ? 0 : y - 4, r = v / 8, s = r + 1 < h ? r + 1 : h - 1, g = v % 8;
         /* the row's two rows of cells blended once for it: the same sums as blending each pixel's four */
-        uint32_t col[W];
-        int any = 0;
+        uint64_t col[W], any = 0;
         for (int l = 0; l < cols; l++)
             col[l] = a[r][l] * (8 - g) + a[s][l] * g, any |= a[r][l] | a[s][l];
         if (!any)
@@ -173,8 +174,8 @@ static inline void fr_glow(uint32_t *px, const struct fr_glow k)
             int u = x < 4 ? 0 : x - 4, l = u / 8, m = l + 1 < w ? l + 1 : w - 1;
             if (!(a[r][l] | a[s][l] | a[r][m] | a[s][m]))
                 continue;
-            uint32_t q = col[l] * (8 - u % 8) + col[m] * (u % 8);
-            uint32_t cool = (q & 65535) / 64, warm = q >> 22, c = px[y * FR_W + x];
+            uint64_t q = col[l] * (8 - u % 8) + col[m] * (u % 8);
+            uint32_t cool = (uint32_t)q / 64, warm = q >> 38, c = px[y * FR_W + x];
             uint32_t R = (c >> 16) + warm / k.warm_by[0] + cool / k.cool_by[0];
             uint32_t G = (c >> 8 & 255) + warm / k.warm_by[1] + cool / k.cool_by[1];
             uint32_t B = (c & 255) + warm / k.warm_by[2] + cool / k.cool_by[2];
