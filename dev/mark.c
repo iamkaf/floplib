@@ -57,7 +57,7 @@ uint32_t    flop_keep_ticks(void);
 #define GAME_MARK_NAME "Tab"
 #endif
 #define CHORD   (FLOP_PAD_LS | FLOP_PAD_RS) /* both sticks pressed: the pad's mark */
-#define BUTTONS (FLOP_MOUSE_LEFT | FLOP_MOUSE_RIGHT | FLOP_MOUSE_MIDDLE)
+#define BUTTONS (FLOP_MOUSE_LEFT | FLOP_MOUSE_RIGHT | FLOP_MOUSE_MIDDLE | FLOP_MOUSE_BACK | FLOP_MOUSE_FORWARD)
 #define LEFT    (FLOP_W / 16)            /* the box's margin */
 #define WRAP    ((FLOP_W - 2 * LEFT) / 6) /* letters a line of it holds */
 #define WORDS   (4 * WRAP)               /* four lines at most */

@@ -31,6 +31,11 @@ srcs="tests/timed/core.c base/rt.c base/data.c heddle/unpack.c heddle/unsplit.c 
 # shellcheck disable=SC2086
 check/harness/build --keep "$m" "$o/harness" $srcs
 h="$o/harness -d build/example/EXAMPLE.DAT"
+# Back and Forward while left stays down: one stamp for each change.
+printf '0 lmb\n1 lmb,mback,mforward\n3 lmb\n' > "$o/mouse"
+$h -s "$o/mouse" -n 4 -k "$o/buttons" > /dev/null
+awk '$1 == "t" && $2 > 0 { print $2, substr($3, 17) }' "$o/buttons/session.txt" > "$o/stamps"
+printf '1 02012000000000000201400000000000\n3 02002000000000000200400000000000\n' | cmp - "$o/stamps"
 $h -s example/check/script -n 240 -k "$o/s1" > "$o/1.txt"
 [ "$(grep -c '^t ' "$o/s1/session.txt")" -gt 5 ] || { echo "FAIL clock: a timed session keeps no times"; exit 1; }
 $h -p "$o/s1/session.txt" -k "$o/s2" > "$o/2.txt"

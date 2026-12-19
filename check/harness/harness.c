@@ -40,8 +40,8 @@
    and dx, dy of the mouse's motion. <held> is '-' for nothing, or names
    joined by ',': a key by its name (a to z, 0 to 9, space, enter,
    escape, tab, backspace, up, down, left, right, lshift, rshift, lctrl,
-   rctrl, lalt, ralt, f1 to f12), a mouse button (lmb, rmb, mmb), a button
-   of pad 0 (pad, which only puts a pad in slot 0; pad.a, pad.b, pad.x,
+   rctrl, lalt, ralt, f1 to f12), a mouse button (lmb, rmb, mmb, mback,
+   mforward), a button of pad 0 (pad, which only puts a pad in slot 0; pad.a, pad.b, pad.x,
    pad.y, pad.lb, pad.rb, pad.start, pad.back, pad.up, pad.down,
    pad.left, pad.right), a stick or a trigger of pad 0 at a value
    (pad.lx=V, pad.ly=V, pad.rx=V, pad.ry=V, pad.lt=V, pad.rt=V), or what
@@ -107,6 +107,11 @@ static const struct { const char *name; uint8_t hid; } KEYS[] = {
     {"lctrl", FLOP_KEY_LCTRL}, {"rctrl", FLOP_KEY_RCTRL}, {"lalt", FLOP_KEY_LALT}, {"ralt", FLOP_KEY_RALT},
 };
 
+static const struct { const char *name; uint8_t bit; } MOUSE[] = {
+    {"lmb", FLOP_MOUSE_LEFT}, {"rmb", FLOP_MOUSE_RIGHT}, {"mmb", FLOP_MOUSE_MIDDLE},
+    {"mback", FLOP_MOUSE_BACK}, {"mforward", FLOP_MOUSE_FORWARD},
+};
+
 static const struct { const char *name; uint16_t bit; } PAD[] = {
     {"a", FLOP_PAD_A}, {"b", FLOP_PAD_B}, {"x", FLOP_PAD_X}, {"y", FLOP_PAD_Y}, {"lb", FLOP_PAD_LB},
     {"rb", FLOP_PAD_RB}, {"start", FLOP_PAD_START}, {"back", FLOP_PAD_BACK}, {"up", FLOP_PAD_UP},
@@ -134,12 +139,9 @@ static int held(struct flop_input *in, const char *w, int *once)
     for (i = 0; i < sizeof KEYS / sizeof *KEYS; i++)
         if (!strcmp(w, KEYS[i].name))
             return key(in, KEYS[i].hid), 0;
-    if (!strcmp(w, "lmb"))
-        return in->mouse |= FLOP_MOUSE_LEFT, 0;
-    if (!strcmp(w, "rmb"))
-        return in->mouse |= FLOP_MOUSE_RIGHT, 0;
-    if (!strcmp(w, "mmb"))
-        return in->mouse |= FLOP_MOUSE_MIDDLE, 0;
+    for (i = 0; i < sizeof MOUSE / sizeof *MOUSE; i++)
+        if (!strcmp(w, MOUSE[i].name))
+            return in->mouse |= MOUSE[i].bit, 0;
     if (!strncmp(w, "type=", 5)) {
         size_t n = 0;
         for (w += 5; *w; w++) {
@@ -365,9 +367,11 @@ static struct flop_time time_at(size_t *at, uint32_t t, const struct flop_input 
     for (unsigned k = 0; k < 256; k++)
         if ((last->keys[k >> 3] ^ in->keys[k >> 3]) >> (k & 7) & 1)
             stamp(&tm, FLOP_STAMP_KEY, k, in->keys[k >> 3] >> (k & 7) & 1);
-    for (unsigned b = 1; b <= FLOP_MOUSE_MIDDLE; b <<= 1)
+    for (size_t i = 0; i < sizeof MOUSE / sizeof *MOUSE; i++) {
+        unsigned b = MOUSE[i].bit;
         if ((last->mouse ^ in->mouse) & b)
             stamp(&tm, FLOP_STAMP_MOUSE, b, !!(in->mouse & b));
+    }
     for (unsigned p = 0; p < FLOP_PADS; p++) {
         unsigned was = last->pads >> p & 1 ? last->pad[p].buttons : 0, now = in->pads >> p & 1 ? in->pad[p].buttons : 0;
         for (unsigned b = 1; b < 0x10000; b <<= 1)

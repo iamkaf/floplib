@@ -101,15 +101,22 @@ int main(int argc, char **argv)
     CHECK(frame("\be is red"), "typing was not held");
     key(0x4f, 1);                            /* Right, down while typing */
     key(0x28, 1);                            /* Enter */
+    unsigned sides = FLOP_MOUSE_BACK | FLOP_MOUSE_FORWARD;
+    in.mouse = sides | FLOP_MOUSE_AT | FLOP_MOUSE_SHOWN;
     CHECK(frame("\n"), "Enter's frame was not held");
     CHECK(!frame(""), "the game was held after Enter");
     CHECK(!(in.keys[0x28 >> 3] & 1u << (0x28 & 7)) && !(in.keys[0x4f >> 3] & 1u << (0x4f & 7)),
           "keys down when the mark ended reached the game");
+    CHECK(in.mouse == (FLOP_MOUSE_AT | FLOP_MOUSE_SHOWN), "the mark let side buttons through or hid the pointer");
+    in.mouse = 0;
     key(0x28, 0);
     key(0x4f, 0);
     CHECK(!frame(""), "a frame after the mark was held");
+    in.mouse = sides;
     key(0x4f, 1);
     CHECK(!frame("") && (in.keys[0x4f >> 3] & 1u << (0x4f & 7)), "Right pressed again did not reach the game");
+    CHECK(in.mouse == sides, "side buttons pressed again did not reach the game");
+    in.mouse = 0;
     key(0x4f, 0);
     key(0x2b, 1);
     CHECK(frame(""), "a second Tab did not hold the game");
