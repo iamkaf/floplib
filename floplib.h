@@ -58,6 +58,12 @@
      FLOP_W * FLOP_H pixels and every one of the FLOP_SAMPLES * FLOP_CHANNELS
      samples; the shell never needs to clear either buffer. Neither pointer
      is ever NULL.
+   - But for a harness's unseen tick (struct flop_input's unseen): the
+     core may leave the pixels as they were and skip drawing, as a harness
+     that hashes or keeps only some pictures asks, so that a long run is
+     quick. The game plays the same, and its sound and state are the same,
+     drawn or not; a tick drawn after unseen ones is the picture it would
+     have been.
    - pixels: 0x00RRGGBB, row 0 at the top, rows packed with no padding. The
      shell scales the picture to its window, by whole numbers, centred.
      A game with GAME_MAX_W draws at the window's size instead, a band at
@@ -261,7 +267,8 @@ struct flop_input {
     uint8_t  pads;             /* bit n: a pad is in slot n */
     uint8_t  ntyped;           /* characters in typed */
     char     typed[FLOP_TYPED];
-    uint8_t  spare;            /* 0 */
+    uint8_t  unseen;           /* 0 from a shell; 1 from a harness that keeps no picture of this
+                                  tick: the core may write no pixel (above) */
     int32_t  x, y;             /* FLOP_MOUSE_AT's */
     int32_t  dx, dy;           /* the mouse's motion since the last tick while it is captured: +x right, +y down */
     struct flop_pad pad[FLOP_PADS];
