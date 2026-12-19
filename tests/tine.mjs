@@ -27,8 +27,6 @@ const loop = 0x400, once = 0x401;                 // SFX_RECORDING and the one a
 const script = { 0: X => (X.mu_play(loop, 0), X.mu_prepare(once)), 40: X => X.mu_play(once, 10),
                  200: X => X.mu_play(loop, 20), 700: X => X.mu_play(once, 5) };
 
-const fnv = b => { let h = 2166136261; for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 16777619) >>> 0; return h; };
-
 // before the first tick, as a game's flop_init: the loop's start rendered
 // here, its render under way (start: it renders whole in about 215 slices,
 // its first half in 190); or the loop's and then the other's begun, so the
@@ -40,7 +38,13 @@ const before = {
               X.mu_prepare(once), X.tn_need(once); for (let i = 0; i < 15; i++) X.tn_step(BUDGET); },
 };
 
-// the script played: seed 0, by the module alone; else with a worker that
+function whole(X) {
+  X.mu_play(loop, 0), X.tn_need(loop);
+  for (let i = 0; i < 2; i++) X.tn_step(0x7fffffffffffffffn);
+  X.mu_prepare(once);
+}
+
+// the script played: seed 0, by the module alone; -1, a stalled worker; else one that
 // runs when the seed says, and from tick `back` by the module alone again;
 // pre, one of `before`, in place of the script's first tick
 function play(seed, back = Infinity, pre = null) {
@@ -52,6 +56,7 @@ function play(seed, back = Infinity, pre = null) {
   assert.equal(X.sfx_load(at, sec.length), 0, "the section is refused");
   X.sfx_reset(), X.mu_reset(), X.tn_reset();
   if (pre) pre(X);
+  const stalled = seed === -1;
   const random = n => (seed = Math.imul(seed, 1103515245) + 12345 >>> 0, (seed >>> 8) % n);
   let music = null, next = null, waits = 0, away = 0, over = 0;
   const page = { postMessage: data => worker.onmessage({ data }) };
@@ -61,7 +66,8 @@ function play(seed, back = Infinity, pre = null) {
     farSide(worker, f => { next = f; });
     page.postMessage({ module });
     music = nearSide(X, mem, page);
-    assert(music, "the worker cannot take over the renders done before it");
+    if (pre === whole) assert(!music, "the worker took over a render with a different budget");
+    else assert(music, "the worker cannot take over the renders done before it");
   }
   const trace = [];
   for (let t = 0; t < TICKS; t++) {
@@ -69,37 +75,53 @@ function play(seed, back = Infinity, pre = null) {
     if (t || !pre) script[t]?.(X);
     const w = music ? X.tn_waits() : 0;
     if (w > 0) away++;
-    while (music && !music.give()) waits++, assert(next, "the worker has nothing to do, and the page waits"), run();
+    while (music && !music.give()) {
+      waits++;
+      if (stalled) {
+        if (waits === 120) music = null, X.tn_away(0);  // the page's timeout at 60 Hz
+      } else assert(next, "the worker has nothing to do, and the page waits"), run();
+    }
     if (w < 0 && !X.tn_waits()) over++;           // taking over, the worker's end given: away from this slice
     new Int32Array(mem.buffer, lr, 2 * N).fill(0);
     X.mu_render(lr, N);
-    if (music) music.ask(), random(3) || run();
-    trace.push(`${t} ${fnv(new Uint8Array(mem.buffer, lr, 8 * N))} ${X.mu_hash() >>> 0}`);
+    if (music) music.ask(), stalled || random(3) || run();
+    trace.push({ pcm: Buffer.from(new Uint8Array(mem.buffer, lr, 8 * N)), hash: X.mu_hash() });
+  }
+  if (stalled) assert.equal(waits, 120, "the worker never timed out");
+  if (pre === whole && seed) {
+    X.tn_reset();
+    assert(X.tn_away(1), "reset did not allow a worker again");
   }
   return { trace, waits, away, over };
 }
-const silence = fnv(new Uint8Array(8 * N));
-const heard = l => l.trace.findIndex(x => +x.split(" ")[1] !== silence);
+const silence = Buffer.alloc(8 * N);
+const heard = l => l.trace.findIndex(x => !x.pcm.equals(silence));
+function same(here, far, what) {
+  here.trace.forEach(({ pcm, hash }, t) => {
+    assert.equal(far.trace[t].hash, hash, `${what}: state at tick ${t}`);
+    assert(far.trace[t].pcm.equals(pcm), `${what}: samples at tick ${t}`);
+  });
+}
 
 const here = play(0);
-assert(new Set(here.trace.map(l => l.split(" ")[1])).size > 100, "the pieces are silent");
+assert(new Set(here.trace.map(l => l.pcm.toString("base64"))).size > 100, "the pieces are silent");
 for (const seed of [11, 12, 13]) {
   const far = play(seed);
-  here.trace.forEach((l, t) => assert.equal(far.trace[t], l, "rendered by a worker, a tick is another"));
+  same(here, far, "worker");
   assert(far.waits > 1, "no tick waited for the worker");
 }
 console.log(`tine: rendered by a page's worker as by the core, ${TICKS} ticks`);
-for (const back of [20, 230]) {                   // in the first render, and in the one after one was left
-  const sound = l => l.trace.slice(-150).map(x => x.split(" ")[1]).join();
-  assert.equal(sound(play(11, back)), sound(here), "a render taken back from the worker plays another sound");
-}
+for (const back of [20, 230])                    // in the first render, and in the one after one was left
+  same(here, play(11, back), `taken back at ${back}`);
+same(play(0, Infinity, before.start), play(-1, Infinity, before.start), "worker timeout");
+same(play(0, Infinity, whole), play(11, Infinity, whole), "custom budget");
 console.log("tine: a render taken back from the worker plays on");
 for (const [name, pre] of Object.entries(before)) {
   const here = play(0, Infinity, pre);
   if (name === "start") assert.equal(heard(here), 0, "rendered before the first tick, the loop is not heard from it");
   for (const seed of [11, 12, 13]) {
     const far = play(seed, Infinity, pre);
-    here.trace.forEach((l, t) => assert.equal(far.trace[t], l, `${name}: the worker taking over, tick ${t} is another`));
+    same(here, far, name);
     if (name === "start") assert.equal(far.over, 1, "start: the worker never took over the render under way");
     else assert(far.away > 100, "two: the worker never took the renders over");
   }

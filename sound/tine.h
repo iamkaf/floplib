@@ -79,11 +79,12 @@ uint32_t tn_hash(void);
    into this instance's pool and hands the core one slice's end a tick.
    So a piece is ready on the tick it would be were it rendered here. A
    tick whose slice the worker has not done yet is one the page holds.
-   Off until tn_away(1), before the first tick, and off again with tn_away(0), when the render
-   under way starts again here, at once, as far as it had come.
-   tn_away(1) takes the renders the core has done since what was kept was
-   last forgotten (at most TN_LOG of them; with more it says 0 and the
-   music stays here): the worker does them again, so a game may render a
+   Off until tn_away(1), before the first tick, and off again with
+   tn_away(0). Each handover replays the renders since tn_reset, as far
+   as each had come, to leave the same templates and room ready. Past
+   TN_LOG renders or after a slice of any other budget, the core does
+   the work and tn_away(1) says 0 until tn_reset.
+   The worker can take over a render under way, so a game may render a
    piece's start in flop_init, here, as a desktop does, and play it from
    the first tick. Until the worker has caught up, the render under way
    goes on here, a slice a tick, and the first slice's end the page gives
@@ -97,7 +98,7 @@ uint32_t tn_hash(void);
 #endif
 #if TN_AWAY
 #ifndef TN_LOG
-#define TN_LOG 8                       /* renders before tn_away(1) a worker can take over */
+#define TN_LOG (2 * TN_PIECES)         /* renders kept for a handover, including restarts */
 #endif
 int  tn_away(int on);                  /* whether a worker renders now */
 /* the renders wanted of the worker, the newest last: how many (an int32),

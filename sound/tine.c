@@ -40,11 +40,12 @@ static struct {
     uint32_t serial;                   /* the last render's number */
 } tn_afar;
 /* tn_asked's: the renders since what was kept was last forgotten, the
-   newest last (away, the newest alone), each as the worker is asked it;
-   n < 0 when there were more than TN_LOG, and no worker can take over */
+   newest last, each as the worker is asked it. Keep them while away too:
+   the core needs the same history to take over from the worker. */
 static struct {
     int32_t n;
     uint32_t a[TN_LOG][9];
+    uint8_t slot[TN_LOG];
 } tn_log;
 #endif
 
@@ -125,6 +126,25 @@ static int tn_slice(int64_t budget, uint32_t *ready)
     return r;
 }
 
+#if TN_AWAY
+/* Replay just the slices taken, even of a render left unfinished: they
+   decide which templates and room the next piece finds ready. */
+static void tn_replay(void)
+{
+    uint32_t ready;
+    tine_keep(tn_keep, TN_KEEP);
+    for (int i = 0; i < tn_log.n; i++) {
+        const uint32_t *a = tn_log.a[i];
+        const struct tn_slot *s = t.s + tn_log.slot[i];
+        uint32_t slices = i + 1 < tn_log.n ? tn_log.a[i + 1][8] : (uint32_t)t.slices;
+        tn_start(tn_sec + tn_u32(sfx_entry(s->n)) + 4, a[2], (int)a[3], tn_out + s->at, a[4]);
+        for (uint32_t j = 0; j < slices; j++)
+            if (tn_slice(TN_BUDGET, &ready))
+                break;
+    }
+}
+#endif
+
 /* slot i's render begun, here or away */
 static void tn_begin(int i)
 {
@@ -134,17 +154,19 @@ static void tn_begin(int i)
 #if TN_AWAY
     /* noted as the worker is asked it, here too, so a worker can take over
        later by doing again every render since what was kept was forgotten */
+    if (tn_log.n == TN_LOG)
+        tn_away(0);                    /* back here while the history still fits */
     if (tn_afar.on)
-        tn_afar.on = 1, tn_log.n = 0;  /* away: this render's alone, and the worker's from its start */
-    if (tn_log.n >= 0 && tn_log.n < TN_LOG) {
-        uint32_t *a = tn_log.a[tn_log.n++];
+        tn_afar.on = 1;
+    if (tn_log.n >= 0) {
+        uint32_t *a = tn_log.a[tn_log.n];
+        tn_log.slot[tn_log.n++] = (uint8_t)i;
         a[8] = (uint32_t)t.slices;
         a[0] = tn_afar.serial += tn_afar.serial + 1 ? 1 : 2;   /* never 0 */
         a[1] = (uint32_t)(uintptr_t)(bank + 4), a[2] = tn_u32(bank), a[3] = (uint32_t)which, a[4] = s->frames;
         a[5] = tn_afar.forget, a[6] = TN_BUDGET, a[7] = (uint32_t)(uintptr_t)(tn_out + s->at);
         tn_afar.forget = 0, tn_afar.have = 0;
-    } else
-        tn_log.n = -1;
+    }
 #endif
     t.job = i, t.slices = 0;
 #if TN_AWAY
@@ -174,6 +196,8 @@ void tn_step(int64_t budget)
         return;                        /* only begun, or nothing to render */
     s = t.s + t.job;
 #if TN_AWAY
+    if (budget != TN_BUDGET)
+        tn_away(0);                    /* the log counts equal slices only */
     if (tn_afar.on == 1 && !tn_afar.have)
         tn_away(0);                    /* a tick the page did not hold: the render comes back here */
     if (tn_afar.on && tn_afar.have)    /* taking over, the first end given: the worker's from now */
@@ -211,16 +235,8 @@ int tn_away(int on)
             tn_afar.on = t.job >= 0 ? 2 : 1, tn_afar.have = 0;
         return tn_afar.on != 0;
     }
-    if (tn_afar.on == 1 && t.job >= 0) {   /* its slices so far, done here at once */
-        const struct tn_slot *s = t.s + t.job;
-        const uint8_t *e = sfx_entry(s->n), *bank = tn_sec + tn_u32(e);
-        uint32_t ready;
-        tine_keep(tn_keep, TN_KEEP);
-        tn_start(bank + 4, tn_u32(bank), e[22] | e[23] << 8, tn_out + s->at, s->frames);
-        for (int32_t i = 0; i < t.slices; i++)
-            if (tn_slice(TN_BUDGET, &ready))
-                break;
-    }
+    if (tn_afar.on == 1 && tn_sec == sfx_section())
+        tn_replay();                   /* between pieces too: the next may use what was kept */
     tn_afar.on = tn_afar.have = 0, tn_log.n = -1;
     return 0;
 }
