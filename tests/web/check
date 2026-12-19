@@ -84,6 +84,7 @@ node tests/web/opus.mjs "$o/sqrt/opus.wasm"
 
 # The shell's pacing (web/shell.html's pace) against made-up displays.
 node tests/web/pace.mjs
+node tests/web/mouse.mjs
 
 # The icons (--icons): the tab's inside the page, the others beside it and
 # in the manifest, with the manifest's GAME_COLOR; a manifest that includes
