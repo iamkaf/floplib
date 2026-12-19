@@ -25,7 +25,9 @@ MsgWaitForMultipleObjects
 PeekMessageA
 RegisterClassA
 RegisterRawInputDevices
+ReleaseCapture
 SendMessageA
+SetCapture
 SetCursor
 SetCursorPos
 SetProcessDPIAware

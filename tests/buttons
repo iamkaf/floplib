@@ -1,0 +1,13 @@
+#!/bin/sh
+# Cross-build the hidden window test after example/build.
+set -eu
+o=build/example
+w=$o/windows
+{ cat windows/user32.def; echo GetCapture; } > "$w/buttons.def"
+llvm-dlltool -m i386:x86-64 -d "$w/buttons.def" -l "$w/buttons.lib"
+clang --target=x86_64-pc-windows-msvc -std=c11 -Oz -ffreestanding -nostdlib -fno-stack-protector \
+    -ffunction-sections -fdata-sections -Wall -Wextra -Werror -DHEDDLE_CHECKED -include example/manifest.h \
+    -c tests/buttons.c -o "$w/buttons.o"
+lld-link -nologo -nodefaultlib -subsystem:console -entry:probe -opt:ref -out:"$o/buttons.exe" \
+    "$w/buttons.o" "$w/card.o" "$w/unpack.o" "$w/unsplit.o" "$o"/core-windows/*.o \
+    "$w/kernel32.lib" "$w/buttons.lib" "$w/gdi32.lib" "$w/winmm.lib"

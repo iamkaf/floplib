@@ -107,8 +107,9 @@ What each check holds:
 
 Most checks build what they test with gcc and with clang and hold the two alike, and build what a game ships freestanding. All of it takes about a minute. A pull request needs CI to pass.
 
-Five things CI does not run:
+Six things CI does not run:
 
+- `tests/buttons` after `example/build` builds `build/example/buttons.exe`. Run it on Windows to check that a hidden window keeps mouse capture through a chord and lets it go on the last release, loss of capture or loss of focus. A nonzero exit code is the failing line in `tests/buttons.c`.
 - `example/feel/wave` builds `wave.exe`, which tests the Windows shell's haptics: run it on Windows when you change `windows/hap.c`.
 - `tests/parts --time W H [frames]` times a sized frame of 22 posed figures and 200 placements, with sets of colours and without, and with a tilt-shift and without; it prints the median CPU ms of each and what three sets cost to make.
 - `tests/bench [frames]` times seven fixed 640 × 360 scenes (101 frames each by default) and prints the median CPU ms per frame of each and their sum, checking every picture's hash. Both timings run headless, built with `CC` (default `cc`) at a core's `-Os`.

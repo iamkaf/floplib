@@ -136,6 +136,8 @@ API int      PeekMessageA(MSG *, HANDLE, UINT, UINT, UINT);
 API int      TranslateMessage(const MSG *);
 API uint16_t RegisterClassA(const WNDCLASSA *);
 API int      RegisterRawInputDevices(const RAWINPUTDEVICE *, UINT, UINT);
+API HANDLE   SetCapture(HANDLE);
+API int      ReleaseCapture(void);
 API HANDLE   SetCursor(HANDLE);
 API int      SetProcessDPIAware(void);
 API int      StretchDIBits(HANDLE, int, int, int, int, int, int, int, int,
@@ -172,7 +174,7 @@ static struct flop_input in;
 static uint8_t  keys[32];      /* bit k: the key of usage k is down */
 static uint8_t  tapped[32];    /* the same, pressed since the last tick: a tap
                                   inside one drain still reaches the core */
-static uint32_t button, btapped; /* FLOP_MOUSE_LEFT, _RIGHT and _MIDDLE: down; pressed since the last tick */
+static uint32_t button, btapped; /* mouse buttons down; pressed since the last tick */
 #if FLOP_TIMED
 /* The song clock (../base/clock.h), for a timed game (GAME_TIME): on
    QueryPerformanceCounter's clock, in ns from qbase. Each press is
@@ -437,6 +439,32 @@ static void raw_motion(const RAWMOUSEINPUT *r)
     in.dy += r->dy;
 }
 
+/* Keep receiving button releases outside the window through the last
+   button up. This is separate from clipping the pointer to turn a view. */
+static void drop_buttons(void)
+{
+    if (button) {
+        button = 0;
+        ReleaseCapture();
+    }
+}
+
+static void mouse_button(HANDLE h, uint32_t b, int down)
+{
+    if (down) {
+        if (captured || want & FLOP_WANT_POINTER) {
+            if (!button) SetCapture(h);
+            button |= b, btapped |= b;
+            STAMP(FLOP_STAMP_MOUSE, b, 1);
+        } else if (b == FLOP_MOUSE_LEFT)
+            arm = 1;
+    } else if (button & b) {
+        STAMP(FLOP_STAMP_MOUSE, b, 0);
+        button &= ~b;
+        if (!button) ReleaseCapture();
+    }
+}
+
 static void capture(int on)
 {
     RECT r;
@@ -447,7 +475,7 @@ static void capture(int on)
         return;
 #endif
     absolute_seen = 0;
-    button = 0;
+    drop_buttons();
     arm = 0;
     if (on) {
         if (!GetClientRect(win, &r)) return;
@@ -739,7 +767,8 @@ static void lost(void)
 {
     __builtin_memset(keys, 0, sizeof keys);
     __builtin_memset(tapped, 0, sizeof tapped);
-    button = btapped = 0;
+    drop_buttons();
+    btapped = 0;
     arm = wheel = 0;
 }
 
@@ -999,34 +1028,21 @@ static LRESULT proc(HANDLE h, UINT m, WPARAM w, LPARAM l)
             in.typed[in.ntyped++] = (char)c;
         return 0;
     }
-    case 0x0201: case 0x0204: case 0x0207: {        /* WM_LBUTTONDOWN, R, M */
-        uint32_t b = m == 0x0201 ? FLOP_MOUSE_LEFT : m == 0x0204 ? FLOP_MOUSE_RIGHT : FLOP_MOUSE_MIDDLE;
-        if (captured || want & FLOP_WANT_POINTER) {
-            button |= b, btapped |= b;
-            STAMP(FLOP_STAMP_MOUSE, b, 1);
-        } else if (m == 0x0201)
-            arm = 1;
+    case 0x0215:                                    /* WM_CAPTURECHANGED: releases may go elsewhere */
+        button = 0;
         return 0;
-    }
-    case 0x0202: case 0x0205: case 0x0208: {        /* WM_LBUTTONUP, R, M */
-        uint32_t b = m == 0x0202 ? FLOP_MOUSE_LEFT : m == 0x0205 ? FLOP_MOUSE_RIGHT : FLOP_MOUSE_MIDDLE;
-        if (button & b) STAMP(FLOP_STAMP_MOUSE, b, 0);
-        button &= ~b;
+    case 0x0201: case 0x0202:                       /* WM_LBUTTONDOWN, UP */
+        mouse_button(h, FLOP_MOUSE_LEFT, m == 0x0201);
         return 0;
-    }
-    case 0x020B: case 0x020C: {                     /* WM_XBUTTONDOWN, UP: the side buttons, XBUTTON1 back, 2 forward */
-        uint32_t b = (w >> 16 & 0xffff) == 1 ? FLOP_MOUSE_BACK : FLOP_MOUSE_FORWARD;
-        if (m == 0x020B) {
-            if (captured || want & FLOP_WANT_POINTER) {
-                button |= b, btapped |= b;
-                STAMP(FLOP_STAMP_MOUSE, b, 1);
-            }
-        } else {
-            if (button & b) STAMP(FLOP_STAMP_MOUSE, b, 0);
-            button &= ~b;
-        }
+    case 0x0204: case 0x0205:                       /* WM_RBUTTONDOWN, UP */
+        mouse_button(h, FLOP_MOUSE_RIGHT, m == 0x0204);
+        return 0;
+    case 0x0207: case 0x0208:                       /* WM_MBUTTONDOWN, UP */
+        mouse_button(h, FLOP_MOUSE_MIDDLE, m == 0x0207);
+        return 0;
+    case 0x020B: case 0x020C:                       /* WM_XBUTTONDOWN, UP: XBUTTON1 back, 2 forward */
+        mouse_button(h, (w >> 16 & 0xffff) == 1 ? FLOP_MOUSE_BACK : FLOP_MOUSE_FORWARD, m == 0x020B);
         return 1;                                   /* TRUE: handled, as WM_XBUTTON* asks */
-    }
     case 0x020A:                                    /* WM_MOUSEWHEEL: 120 a notch, away from the player above 0 */
         wheel += (short)(w >> 16);
         return 0;
