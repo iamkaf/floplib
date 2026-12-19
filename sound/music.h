@@ -56,7 +56,7 @@ void mu_reset(void);                   /* silence: nothing playing, at a rate of
    an Opus recording (or a Tine piece, with MU_TINE), when nothing changes. The piece playing already is
    left as it is. */
 int  mu_play(int n, int ticks);
-void mu_stop(int ticks);               /* the piece playing faded out over ticks */
+void mu_stop(int ticks);               /* discard a pending start and fade out the audible piece over ticks */
 void mu_fade(int layer, int32_t gain, int ticks);   /* layer 0 .. of the piece playing to gain over ticks */
 void mu_rate(int32_t rate, int ticks); /* every piece's rate eased to rate (Q16, 1/4 to 4) over ticks */
 void mu_level(int32_t gain);           /* the music's own level, under the meter's (each layer's vol) */
@@ -69,9 +69,10 @@ uint32_t mu_hash(void);
 /* Tine's piece n rendered ahead, after those asked for before it: 0, or
    -1 if it is not Tine's or the pool cannot hold it */
 int  mu_prepare(int n);
-/* Tine's piece n as mu_play, but held at its start, rendered first and the
-   one playing playing on as it was, until mu_go: to start it on a tick of
-   the game's own (a beat). 0, or -1 as mu_play. */
+/* Tine's piece n as mu_play, but held at its start until mu_go, to
+   start it on a tick of the game's own (a beat). The audible piece
+   plays on, taking render priority when its lead runs low. Both fades
+   begin on release. 0, or -1 for non-Tine or a failed mu_play. */
 int  mu_cue(int n, int ticks);
 int  mu_cued(void);                    /* the piece cued: 1 its start not yet ready, 2 ready to go; 0 none */
 void mu_go(void);                      /* the piece cued plays, from this tick's mu_render on */

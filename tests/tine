@@ -25,6 +25,13 @@ done
 gcc -std=c11 -O2 -Wall -Wextra -Werror -include example/manifest.h -I . $defs '-DTN_KEEP=(8u<<20)' -o "$out/tine-keep" tests/tine.c $src -lm
 cp tests/music.tine "$out/"
 printf 'loop music.tine tine piece=0 loop=1 class=music\nonce music.tine tine piece=1 class=music\n' > "$out/sounds.txt"
+python3 - "$out/short.wav" <<'PYTHON'
+import sys, wave
+with wave.open(sys.argv[1], "wb") as f:
+    f.setparams((1, 2, 48000, 0, "NONE", ""))
+    f.writeframes(bytes(1920))
+PYTHON
+echo 'short short.wav opus class=music' >> "$out/sounds.txt"
 "$out/sounds" --sounds "$out/sounds.txt" > "$out/snds"
 for cc in gcc clang; do
     "$out/tine-$cc" run "$out/snds" > "$out/trace-$cc" || { grep FAIL "$out/trace-$cc" >&2; exit 1; }

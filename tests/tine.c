@@ -180,11 +180,11 @@ static int run(void)
     }
     printf("the old piece played on for %d ticks\n", k);
     check(k > 1 && k < 2000, "while the new piece waits for its start, the old one plays on as it was");
-    play(10);                                  /* the old one fades from the tick after the new one starts */
+    play(9);                                   /* the first of the ten ticks has already played */
     n = play(10);
     ok = 1;
     for (long i = 0; i < n && ok; i++)
-        ok = lr[2 * i] == rb[11 * TICK + i];
+        ok = lr[2 * i] == rb[10 * TICK + i];
     check(ok, "after its ticks, the new piece alone, exactly");
     n = play(15);
     check(mu_playing() < 0 && silent(n - TICK, n), "a piece that plays once ends");
@@ -210,12 +210,65 @@ static int run(void)
     check(ok && mu_cued() == 2, "ready, a cued piece waits for mu_go, and the old one plays on as it was");
     mu_go();
     check(mu_cued() == 0, "mu_go lets it go");
-    play(11);                                  /* from the tick it goes, and its crossfade */
+    play(10);                                  /* both fades start on the release tick */
     n = play(10);
     ok = 1;
     for (long i = 0; i < n && ok; i++)
-        ok = lr[2 * i] == rb[11 * TICK + i];
+        ok = lr[2 * i] == rb[10 * TICK + i];
     check(ok, "then from the tick it went, after its ticks, the new piece alone, exactly");
+
+    fresh();
+    mu_prepare(a);
+    mu_prepare(b);
+    rendered();
+    mu_play(a, 0);
+    play(10);
+    {
+        int op = sfx_find("short");
+        uint32_t hash = mu_hash();
+        check(op >= 0 && mu_cue(op, 0) == -1 && mu_hash() == hash, "cueing Opus is refused without changing playback");
+    }
+    mu_reset();
+    mu_play(a, 0);
+    play(10);
+    mu_cue(b, 0);
+    play(1);
+    check(mu_cued() == 2 && !mu_cue(b, 0) && mu_cued() == 2, "cueing the same piece again leaves it ready");
+    mu_stop(0);
+    check(mu_cued() == 0 && mu_playing() < 0, "a stop cancels a ready cue");
+    play(1);
+    n = play(120);
+    check(silent(0, n), "a stop with a ready cue stops the piece heard");
+
+    mu_reset();                                /* both pieces still rendered */
+    mu_play(a, 0);
+    play(10);
+    mu_cue(b, 0);
+    play(1);
+    mu_go();
+    play(1);
+    ok = 1;
+    for (int i = 0; i < TICK && ok; i++)
+        ok = lr[2 * i] == rb[i] && lr[2 * i + 1] == rb[i];
+    check(ok, "a cut on mu_go plays only the new piece from its very first sample");
+
+    fresh();                                   /* the loop is still rendering when the cue arrives */
+    mu_rate(2 * 65536, 0);
+    mu_play(a, 0);
+    for (k = 0; k < 2000; k++) {
+        play(1);
+        if (!silent(0, TICK))
+            break;
+    }
+    check(k < 2000 && !mu_cue(b, 0), "cue at twice the rate as soon as the loop is heard");
+    ok = 1;
+    for (k = 0; k < 2000 && mu_cued() != 2; k++) {
+        play(1);
+        if (silent(0, TICK))
+            ok = 0;
+    }
+    check(k < 2000 && mu_cued() == 2, "the cue gets ready at twice the rate");
+    check(ok, "the loop plays without a gap until the cue is ready");
 
     {                                          /* damaged banks: none plays, none reads past its bytes */
         uint8_t *copy = malloc(nsec);
