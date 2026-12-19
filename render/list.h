@@ -131,9 +131,15 @@ struct fr_limg { const uint8_t *px; const uint32_t *pal, *mip; uint8_t wlog, hlo
      FR_OP_MIST, particle.c's: img its mask, 128 by 128 bytes; v its x, y,
        r, dx, dy, alpha, front, back and rgb
      FR_OP_VEIL: v its colour and how much of it, of 256
-     FR_OP_BEND, on the finished picture: fr_list_bend's */
+     FR_OP_BEND, on the finished picture: fr_list_bend's
+     FR_OP_GRADE, on the finished picture: fr_grade's struct, v[0] sat |
+       contrast << 16; then top | bright << 24, low | bright_span << 24,
+       high | high_span << 16, low_y | tint << 16, edge | of << 24,
+       cx | cy << 16, rx | ry << 16, tall | from << 16, span | most << 16,
+       warm, wx | wy << 16, wtall | wmost << 16 and wdiv, a colour's red
+       its third byte and a pair's halves signed */
 enum { FR_OP_LAY, FR_OP_SHADOW, FR_OP_DIM, FR_OP_TOWARD, FR_OP_GLOW, FR_OP_CAST,
-       FR_OP_STAMP, FR_OP_MIST, FR_OP_VEIL, FR_OP_BEND };
+       FR_OP_STAMP, FR_OP_MIST, FR_OP_VEIL, FR_OP_BEND, FR_OP_GRADE };
 /* Likewise, on the finished picture. fr_light's: v how many lamps, the light
    everywhere, red, green and blue, and `none`, its two. After it its lamps,
    two an op, v from 1 and from 9: right, up and ahead of the eye, the reach, and

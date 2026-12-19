@@ -744,6 +744,37 @@ function flopGpu(X, any = false) {
     const bool up = true;
     uvec3 seen(ivec2 p) { return texelFetch(scene, p, 0).rgb; }
 #endif
+    /* FR_OP_GRADE: pass.c's graded(), its quotients cut toward 0 as C's are */
+    int dv(int a, int b) { int q = abs(a) / max(abs(b), 1); return (a < 0) != (b < 0) ? -q : q; }
+    int lo16(int v) { return v << 16 >> 16; }
+    ivec3 rgb3(int v) { return ivec3(v >> 16, v >> 8, v) & 255; }
+    uvec3 graded(uvec3 u, ivec2 p, int i) {
+      ivec4 v0 = op(i, 1), v1 = op(i, 2), v5 = op(i, 3), v9 = op(i, 4), v13 = op(i, 5);
+      ivec3 ch = ivec3(u);
+      int l = (ch.r * 77 + ch.g * 150 + ch.b * 29) >> 8;
+      ch = clamp(128 + ((l + ((ch - l) * lo16(v0.w) >> 8) - 128) * (v0.w >> 16) >> 8), 0, 255);
+      int tint = v1.w >> 16;
+      if (tint != 0) {
+        int at = clamp(dv((l - (v1.x >> 24 & 255)) * 256, v1.y >> 24 & 255), 0, 256) * clamp(dv((lo16(v1.z) - p.y) * 256, v1.z >> 16), 0, 256) >> 8;
+        int f = clamp(dv(p.y * 256, lo16(v1.w)), 0, 256);
+        ivec3 top = rgb3(v1.x), t = top + ((rgb3(v1.y) - top) * f >> 8);
+        ch -= (ch - (ch * t >> 8)) * at * tint >> 11;
+      }
+      int most = v9.x >> 16;
+      if (most != 0) {
+        int dx = dv((p.x - lo16(v5.y)) * 256, lo16(v5.z)), dy = dv((p.y - (v5.y >> 16)) * 256, v5.z >> 16);
+        int d = (dx * dx + (dy * dy * lo16(v5.w) >> 8)) >> 8;
+        int e = clamp(dv((d - (v5.w >> 16)) * most, lo16(v9.x)), 0, most);
+        ch += (rgb3(v5.x) - ch) * e >> 8;
+      }
+      int wmost = v9.w >> 16;
+      if (wmost != 0) {
+        int dx = p.x - lo16(v9.z), dy = p.y - (v9.z >> 16);
+        int w = clamp(wmost - dv(dx * dx + dy * dy * lo16(v9.w), v13.x), 0, wmost);
+        ch += w * rgb3(v9.y) / max(v5.x >> 24 & 255, 1);
+      }
+      return uvec3(clamp(ch, 0, 255));
+    }
     out vec4 o;
     void main() {
       ivec2 p = ivec2(gl_FragCoord.xy);
@@ -758,6 +789,8 @@ function flopGpu(X, any = false) {
         } else if (a.x == 3) {                     /* FR_OP_TOWARD */
           ivec3 by = ivec3(v1.zw, v5.x), way = (ivec3(b.w, v1.xy) - ivec3(c)) * by;
           c = uvec3(ivec3(c) + sign(way) * (abs(way) / v5.y));
+        } else if (a.x == 10) {                    /* FR_OP_GRADE: pass.c's fr_grade */
+          c = graded(c, p, i);
         } else if (a.x == 32) {                    /* FR_OP_LIGHT: pass.c's fr_light */
           if (texelFetch(depth, p, 0).r <= 0.0) {
             uint last = uint(textureSize(scene, 0).y - 1), y = uint(p.y);

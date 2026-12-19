@@ -17,6 +17,7 @@
      fr_glow      the light round what is bright
      fr_light     all the picture lit by coloured lamps
      fr_dim, fr_toward   all the picture, or a part, darker or nearer a colour
+     fr_grade     all the picture graded, each pixel by its colour and place
      the game's own pixels: opaque, or by fr_keep and fr_mix, which read
      what is under them
      fr_hold      the picture kept, or
@@ -78,6 +79,38 @@ void fr_dim(uint32_t *px, int x0, int y0, int x1, int y1, int keep, const struct
    `of` of the way, cut to a whole step. */
 struct fr_hue { uint8_t to[3], by[3]; int of; };
 void fr_toward(uint32_t *px, const struct fr_hue *h);
+
+/* All of it graded, each pixel made again from its own colour and where it
+   is, in five steps, each left out by a 0 where it says:
+     its colours richer, each channel's way from its lightness (77 red, 150
+     green and 29 blue of 256) times sat of 256; then its contrast, the way
+     from 128 times contrast of 256; each cut to 0 .. 255;
+     the bright tinted: tint of 2048 of the way to the channel times a
+     colour of 255, the colour top at row 0 to low at row low_y and on, so
+     far as its lightness (before the first step) is over bright, all of it
+     at bright + bright_span, and its row over high, all of it at
+     high - high_span;
+     toward a colour, edge, farther from (cx, cy): dx and dy 256 at rx and
+     ry pixels from it, d = (dx dx + (dy dy tall >> 8)) >> 8, by
+     (d - from) most / span of 256, cut to 0 .. most;
+     light added round (wx, wy): l = wmost - (dx dx + dy dy wtall) / wdiv,
+     dx and dy in pixels, cut to 0 .. wmost, and each channel l warm / of
+     more, cut to 255.
+   Each in whole numbers, its quotients cut toward 0 and its shifts down
+   toward less. In a listed frame the GPU does the sums to its picture, and
+   a pixel of the game's own is graded here, one that lets some of the
+   picture through as if its own colour were all of it. */
+struct fr_grade {
+    int16_t sat, contrast;
+    uint8_t top[3], low[3], bright, bright_span;
+    int16_t high, high_span, low_y, tint;
+    uint8_t edge[3];
+    int16_t cx, cy, rx, ry, tall, from, span, most;
+    uint8_t warm[3], of;
+    int16_t wx, wy, wtall, wmost;
+    int32_t wdiv;
+};
+void fr_grade(uint32_t *px, const struct fr_grade *g);
 
 /* The finished picture lit by coloured lamps, before any of the game's own
    pixels: each channel (red, green, blue) of what is drawn times the light

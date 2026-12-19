@@ -292,6 +292,12 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
     fr_dim(pixels, 100, 20, 420, 60, 90, 0);
     if (t % 70 > 40)
         fr_toward(pixels, &(struct fr_hue){ .to = { 255, 238, 196 }, .by = { 10, 8, 5 }, .of = 40 });
+    if (t % 60 > 35)                   /* graded: richer, the bright tinted, the edges darker, a warm corner */
+        fr_grade(pixels, &(struct fr_grade){ .sat = 300, .contrast = 276, .top = { 226, 150, 184 }, .low = { 255, 214, 204 },
+                                             .bright = 150, .bright_span = 60, .high = 250, .high_span = 140, .low_y = 230, .tint = 7,
+                                             .edge = { 74, 15, 40 }, .cx = FR_W / 2, .cy = FR_H * 9 / 20, .rx = FR_W / 2, .ry = FR_H / 2,
+                                             .tall = 384, .from = 120, .span = 400, .most = 110, .warm = { 12, 9, 4 }, .of = 12,
+                                             .wx = FR_W, .wy = 0, .wtall = 2, .wmost = 60, .wdiv = 2400 });
     for (int y = 0; y < FR_H; y++)
         for (int x = 0; x < FR_W; x++)
             if (x < 3 || x >= FR_W - 3 || (y > 330 && y < 350 && x > 20 && x < 20 + (int)(t % 200)))

@@ -286,6 +286,82 @@ void fr_toward(uint32_t *px, const struct fr_hue *h)
     }
 }
 
+static int32_t clamp(int32_t a, int32_t lo, int32_t hi) { return a < lo ? lo : a > hi ? hi : a; }
+
+/* fr_grade's sums, of one pixel's colour at (x, y); web/gpu.js does them again */
+static uint32_t graded(uint32_t c, int32_t x, int32_t y, const struct fr_grade *g)
+{
+    int32_t ch[3] = { (int32_t)(c >> 16 & 255), (int32_t)(c >> 8 & 255), (int32_t)(c & 255) };
+    const int32_t l = (ch[0] * 77 + ch[1] * 150 + ch[2] * 29) >> 8;
+    for (int k = 0; k < 3; k++) {
+        int32_t u = l + ((ch[k] - l) * g->sat >> 8);
+        ch[k] = clamp(128 + ((u - 128) * g->contrast >> 8), 0, 255);
+    }
+    if (g->tint) {
+        int32_t at = clamp((l - g->bright) * 256 / (g->bright_span ? g->bright_span : 1), 0, 256)
+                   * clamp((g->high - y) * 256 / (g->high_span ? g->high_span : 1), 0, 256) >> 8;
+        int32_t f = clamp(y * 256 / (g->low_y ? g->low_y : 1), 0, 256);
+        for (int k = 0; k < 3; k++) {
+            int32_t t = g->top[k] + ((g->low[k] - g->top[k]) * f >> 8);
+            ch[k] -= (ch[k] - (ch[k] * t >> 8)) * at * g->tint >> 11;
+        }
+    }
+    if (g->most) {
+        int32_t dx = (x - g->cx) * 256 / g->rx, dy = (y - g->cy) * 256 / g->ry;
+        int32_t d = (dx * dx + (dy * dy * g->tall >> 8)) >> 8;
+        int32_t v = clamp((d - g->from) * g->most / g->span, 0, g->most);
+        for (int k = 0; k < 3; k++)
+            ch[k] += (g->edge[k] - ch[k]) * v >> 8;
+    }
+    if (g->wmost) {
+        int32_t dx = x - g->wx, dy = y - g->wy;
+        int32_t w = clamp(g->wmost - (dx * dx + dy * dy * g->wtall) / g->wdiv, 0, g->wmost);
+        for (int k = 0; k < 3; k++)
+            ch[k] += w * g->warm[k] / g->of;
+    }
+    return (uint32_t)clamp(ch[0], 0, 255) << 16 | (uint32_t)clamp(ch[1], 0, 255) << 8 | (uint32_t)clamp(ch[2], 0, 255);
+}
+
+#if RD_LIST
+static int32_t pair(int a, int b) { return (int32_t)((uint32_t)(uint16_t)a | (uint32_t)(uint16_t)b << 16); }
+static int32_t rgb(const uint8_t c[3], int top) { return (int32_t)((uint32_t)c[0] << 16 | (uint32_t)c[1] << 8 | c[2] | (uint32_t)top << 24); }
+#endif
+
+void fr_grade(uint32_t *px, const struct fr_grade *g)
+{
+#if RD_LIST
+    if (fr_list.listed) {              /* the GPU's picture by the op; what the game has laid, here */
+        struct fr_op *o = fr_list_op(FR_OP_GRADE, 0, 0, FR_W, FR_H);
+        if (o) {
+            const int32_t v[14] = { pair(g->sat, g->contrast), rgb(g->top, g->bright), rgb(g->low, g->bright_span),
+                                    pair(g->high, g->high_span), pair(g->low_y, g->tint), rgb(g->edge, g->of),
+                                    pair(g->cx, g->cy), pair(g->rx, g->ry), pair(g->tall, g->from), pair(g->span, g->most),
+                                    rgb(g->warm, 0), pair(g->wx, g->wy), pair(g->wtall, g->wmost), g->wdiv };
+            for (int k = 0; k < 14; k++)
+                o->v[k] = v[k];
+        }
+        for (int y = 0; y < FR_H; y++)
+            for (int x = 0; x < FR_W; x++) {
+                uint32_t c = px[y * FR_W + x], show = (c >> 24) + (c >> 31), own = 256 - show;
+                if (c == FR_CLEAR || !own)
+                    continue;
+                if (!show) {
+                    px[y * FR_W + x] = graded(c, x, y, g);
+                    continue;
+                }
+                /* its own colour, as if all of it, graded, and as much of it again */
+                uint32_t r = (c >> 16 & 255) * 256 / own, gg = (c >> 8 & 255) * 256 / own, b = (c & 255) * 256 / own;
+                uint32_t d = graded((r > 255 ? 255 : r) << 16 | (gg > 255 ? 255 : gg) << 8 | (b > 255 ? 255 : b), x, y, g);
+                px[y * FR_W + x] = (c & 0xff000000u) | ((d >> 16 & 255) * own >> 8) << 16 | ((d >> 8 & 255) * own >> 8) << 8 | ((d & 255) * own >> 8);
+            }
+        return;
+    }
+#endif
+    for (int y = 0; y < FR_H; y++)
+        for (int x = 0; x < FR_W; x++)
+            px[y * FR_W + x] = graded(px[y * FR_W + x], x, y, g);
+}
+
 void fr_light(const struct view *v, uint32_t *px, const struct fr_lit *l)
 {
     const int n = least(l->n, FR_LAMPS);
