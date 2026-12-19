@@ -70,7 +70,12 @@ static long glyph_at(int g, long *len)
     return glyf + a;
 }
 
-static int advance(int g) { return u16(hmtx + 4 * (g < nmetrics ? g : nmetrics - 1)); }
+static int upem = 1000;
+
+/* font units to the table's, 1000 to the em, rounded half away from 0: the same for a font of 1000 */
+static int em(int v) { return upem == 1000 ? v : (v * 1000 + (v < 0 ? -upem / 2 : upem / 2)) / upem; }
+
+static int advance(int g) { return em((int)u16(hmtx + 4 * (g < nmetrics ? g : nmetrics - 1))); }
 
 /* a glyph's points, flattened: contour ends, x, y, on the curve */
 struct pts { int n, nc, end[256], x[MAXP], y[MAXP]; unsigned char on[MAXP]; };
@@ -103,7 +108,7 @@ static void points(int g, int dx, int dy, struct pts *p, int depth)
                 v += fg & 16 ? (int)u8(at) : -(int)u8(at), at++;
             else if (!(fg & 16))
                 v += s16(at), at += 2;
-            p->x[base + k] = v + dx;
+            p->x[base + k] = em(v + dx);
         }
         v = 0;
         for (k = 0; k < n; k++) {      /* y */
@@ -112,7 +117,7 @@ static void points(int g, int dx, int dy, struct pts *p, int depth)
                 v += fg & 32 ? (int)u8(at) : -(int)u8(at), at++;
             else if (!(fg & 32))
                 v += s16(at), at += 2;
-            p->y[base + k] = v + dy;
+            p->y[base + k] = em(v + dy);
             p->on[base + k] = flags[k] & 1;
         }
         p->n += n;
@@ -177,7 +182,7 @@ int main(int argc, char **argv)
     FILE *in;
     static struct pts p;
     static long at[128];
-    int codes[128], ncodes = 0, upem, cap;
+    int codes[128], ncodes = 0, cap;
 
     if (argc < 2 || argc > 4) { fprintf(stderr, "usage: inkfont FONT.ttf [NAME.h [FACE]] > render/ink-font.h, or NAME.h\n"); return 2; }
     in = fopen(argv[1], "rb");
@@ -191,8 +196,8 @@ int main(int argc, char **argv)
     nglyphs = (int)u16(maxp + 4);
     nmetrics = (int)u16(hhea + 34);
     hmtx = table("hmtx"), loca = table("loca"), glyf = table("glyf");
-    cap = s16(os2 + 88);               /* sCapHeight, OS/2 version 2 on */
-    if (upem != 1000) { fprintf(stderr, "inkfont: %d units to the em; the table assumes 1000\n", upem); return 1; }
+    if (upem < 16 || upem > 16384) { fprintf(stderr, "inkfont: %d units to the em\n", upem); return 1; }
+    cap = em(s16(os2 + 88));           /* sCapHeight, OS/2 version 2 on */
     for (unsigned c = 32; c < 127; c++) codes[ncodes++] = (int)c;
     for (unsigned i = 0; i < sizeof extra / sizeof *extra; i++) codes[ncodes++] = (int)extra[i];
 
