@@ -140,10 +140,14 @@ static inline void fr_glow(uint32_t *px, const struct fr_glow k)
     }
 #endif
     __builtin_memset(a, 0, sizeof a);
-    for (int i = 0; i < FR_W * FR_H; i++) {
-        uint32_t c = px[i];
-        if ((c >> 8 & 255) > k.over)
-            a[i / FR_W / 8][i % FR_W / 8] += (c & 255) < k.warm_under ? (uint32_t)k.warm << 16 : k.cool;
+    for (int y = 0; y < FR_H; y++) {
+        const uint32_t *row = px + y * FR_W;
+        uint32_t *cells = a[y / 8];
+        for (int x = 0; x < FR_W; x++) {
+            uint32_t c = row[x];
+            if ((c >> 8 & 255) > k.over)
+                cells[x / 8] += (c & 255) < k.warm_under ? (uint32_t)k.warm << 16 : k.cool;
+        }
     }
     for (int pass = 0; pass < 2; pass++) {
         for (int y = 0; y < h; y++)
@@ -154,12 +158,19 @@ static inline void fr_glow(uint32_t *px, const struct fr_glow k)
                 a[y][x] = (b[y ? y - 1 : 0][x] + 2 * b[y][x] + b[y + 1 < h ? y + 1 : h - 1][x]) >> 4 & 0x0fff0fff;
     }
     for (int y = 0; y < FR_H; y++) {
-        int v = y < 4 ? 0 : y - 4, r = v / 8, s = r + 1 < h ? r + 1 : h - 1;
+        int v = y < 4 ? 0 : y - 4, r = v / 8, s = r + 1 < h ? r + 1 : h - 1, g = v % 8;
+        /* the row's two rows of cells blended once for it: the same sums as blending each pixel's four */
+        uint32_t col[W];
+        int any = 0;
+        for (int l = 0; l < w; l++)
+            col[l] = a[r][l] * (8 - g) + a[s][l] * g, any |= a[r][l] | a[s][l];
+        if (!any)
+            continue;
         for (int x = 0; x < FR_W; x++) {
             int u = x < 4 ? 0 : x - 4, l = u / 8, m = l + 1 < w ? l + 1 : w - 1;
             if (!(a[r][l] | a[s][l] | a[r][m] | a[s][m]))
                 continue;
-            uint32_t q = (a[r][l] * (8 - u % 8) + a[r][m] * (u % 8)) * (8 - v % 8) + (a[s][l] * (8 - u % 8) + a[s][m] * (u % 8)) * (v % 8);
+            uint32_t q = col[l] * (8 - u % 8) + col[m] * (u % 8);
             uint32_t cool = (q & 65535) / 64, warm = q >> 22, c = px[y * FR_W + x];
             uint32_t R = (c >> 16) + warm / k.warm_by[0] + cool / k.cool_by[0];
             uint32_t G = (c >> 8 & 255) + warm / k.warm_by[1] + cool / k.cool_by[1];
