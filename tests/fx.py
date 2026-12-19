@@ -1,5 +1,5 @@
 """tests/fx.py: the reference tools/fx/fx.c is held to: an effects file
-(format catkit-effects, version 1) checked, and made into the rows FORMAT.md
+(format flop-effects, version 1) checked, and made into the rows FORMAT.md
 says ("Effects").
 
     rows([(name, text)], only) -> bytes, kinds' names, effects' names
@@ -138,8 +138,8 @@ def check(t):
     """the kinds each kind gives birth to"""
     top = ["format", "version", "kinds", "effects"]
     known(t, top, top, "the file")
-    if t["format"] != "catkit-effects":
-        raise Bad("format: not catkit-effects")
+    if t["format"] != "flop-effects":
+        raise Bad("format: not flop-effects")
     if type(t["version"]) is not int or t["version"] != 1:
         raise Bad("version: not 1")
     kinds, effects = t["kinds"], t["effects"]
@@ -391,7 +391,7 @@ def at_random(r):
                 a["space"] = r.choice(["world", "local"])
             e["emit"].append(a)
         effects[f"{r.choice('pqr')}{i}"] = e
-    return {"format": "catkit-effects", "version": 1, "kinds": kinds, "effects": effects}
+    return {"format": "flop-effects", "version": 1, "kinds": kinds, "effects": effects}
 
 
 def places(v, at=()):
@@ -498,7 +498,7 @@ def main():
     one = list(json.loads(every[-1])["effects"])[-1]
     if not alike(compilers, "one effect alone", every, [one])[0] or alike(compilers, "an effect not there", every, ["none"])[0]:
         fail("-e did not pick")
-    many = {"format": "catkit-effects", "version": 1, "kinds": {"k": json.loads(own["rules.fx.json"])["kinds"]["seven"]}, "effects": {}}
+    many = {"format": "flop-effects", "version": 1, "kinds": {"k": json.loads(own["rules.fx.json"])["kinds"]["seven"]}, "effects": {}}
     for n, emitters in ((255, 1), (256, 1), (1, 255), (1, 256)):
         many["effects"] = {f"e{i}": {"emit": [{"kind": "k"}] * emitters} for i in range(n)}
         if (alike(compilers, f"{n} effects of {emitters}", [json.dumps(many).encode()])[0] is None) != (256 in (n, emitters)):
