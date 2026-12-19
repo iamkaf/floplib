@@ -16,6 +16,9 @@
    - a piece played while one plays waits for its start with the other
      playing on as it was, then crossfades, and after its ticks is
      exactly the new piece alone; one that plays once ends;
+   - a piece cued (mu_cue) waits at its start, ready, with the other
+     playing on as it was, until mu_go, then plays from that tick, after
+     its crossfade exactly the new piece alone;
    - sfx_start never plays one; a damaged bank never plays, and a bank
      cut short, or an entry Tine's cannot be, is refused, whatever bytes
      it holds. */
@@ -185,6 +188,34 @@ static int run(void)
     check(ok, "after its ticks, the new piece alone, exactly");
     n = play(15);
     check(mu_playing() < 0 && silent(n - TICK, n), "a piece that plays once ends");
+
+    fresh();                                   /* a cue: the new piece held at its start, ready, until it goes */
+    mu_prepare(a);
+    rendered();
+    mu_play(a, 0);
+    play(10);
+    check(!mu_cue(b, 10) && mu_cued() == 1, "a piece is cued");
+    for (k = 0; k < 2000 && mu_cued() != 2; k++)
+        play(1);
+    check(k > 0 && k < 2000 && mu_cued() == 2, "a cued piece's start gets ready");
+    for (int w = 0; w < 30; w++) {             /* ready, it waits on; the old one plays on as it was */
+        long at = (10 + k + w) * TICK;
+        play(1);
+        ok = 1;
+        for (long i = 0; i < TICK && ok; i++)
+            ok = lr[2 * i] == ra[(at + i) % 48000];
+        if (!ok)
+            break;
+    }
+    check(ok && mu_cued() == 2, "ready, a cued piece waits for mu_go, and the old one plays on as it was");
+    mu_go();
+    check(mu_cued() == 0, "mu_go lets it go");
+    play(11);                                  /* from the tick it goes, and its crossfade */
+    n = play(10);
+    ok = 1;
+    for (long i = 0; i < n && ok; i++)
+        ok = lr[2 * i] == rb[11 * TICK + i];
+    check(ok, "then from the tick it went, after its ticks, the new piece alone, exactly");
 
     {                                          /* damaged banks: none plays, none reads past its bytes */
         uint8_t *copy = malloc(nsec);

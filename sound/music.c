@@ -21,7 +21,7 @@ struct piece {
     int32_t n;                         /* its number: sfx_find's of its first layer */
     uint8_t live, layers;
     uint8_t held;                      /* Tine's: 2 waiting for its start, 1 for what follows; 0 playing */
-    uint8_t spare;
+    uint8_t cued;                      /* Tine's, mu_cue: 1 held at its start until it is ready, 2 ready, until mu_go */
     int32_t fade, fade_to, fade_step;  /* Q16 */
     uint32_t frac;                     /* where between w[1] and w[2], Q32 */
     struct layer l[MU_LAYERS];
@@ -217,6 +217,30 @@ void mu_rate(int32_t rate, int ticks)
 
 void mu_level(int32_t gain) { s.level = gain < 0 ? 0 : gain; }
 
+#if MU_TINE
+int mu_cue(int n, int ticks)
+{
+    struct piece *p;
+    if (mu_play(n, ticks))
+        return -1;
+    p = s.p + s.newest;
+    if (p->held == 2)
+        p->cued = 1;                   /* begun now, not the piece playing left as it is */
+    return 0;
+}
+
+int mu_cued(void)
+{
+    const struct piece *p = s.p + s.newest;
+    return p->live ? p->cued : 0;
+}
+
+void mu_go(void)
+{
+    s.p[s.newest].cued = 0;
+}
+#endif
+
 int mu_playing(void)
 {
     const struct piece *p = s.p + s.newest;
@@ -241,6 +265,10 @@ static int held(struct piece *p, int k, int n, uint64_t step)
         return 1;
     }
     if (ready >= l->frames || ready >= want) {   /* ready is under frames until all of it is */
+        if (p->cued) {
+            p->cued = 2;               /* ready, held at its start until mu_go */
+            return 1;
+        }
         if (p->held == 2)
             for (int i = 1; i < 4; i++)   /* w[1] .. w[3]: frames 0 to 2 */
                 shift(p, k);
