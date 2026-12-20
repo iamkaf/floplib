@@ -688,7 +688,7 @@ function pads(dv) {
    with the rumble, as the native shells send them. The Gamepad API still
    reads it. Each DualSense the page holds goes with the next slot whose pad
    is Sony's and has none. */
-const held = [], hids = new Set();
+const dsHeld = [], hids = new Set();
 const isDS5 = d => d.vendorId === 0x054c && (d.productId === 0x0ce6 || d.productId === 0x0df2);
 async function hidLook() {
   if (!navigator.hid || !X.web_ds5_feel) return;
@@ -724,15 +724,15 @@ function hidSend(d, k) {
 }
 function hidSlots(list) {
   for (let n = 0; n < 4; n++) {
-    const p = list[n], d = held[n];
-    if (d && (!p || !/054c/i.test(p.id) || !d.opened)) d.slot = -1, held[n] = undefined;
+    const p = list[n], d = dsHeld[n];
+    if (d && (!p || !/054c/i.test(p.id) || !d.opened)) d.slot = -1, dsHeld[n] = undefined;
   }
   for (const d of hids) {
     if (!d.opened || d.slot >= 0) continue;
     for (let n = 0; n < 4; n++) {
       const p = list[n];
-      if (!held[n] && p && p.connected && /054c/i.test(p.id)) {
-        held[n] = d, d.slot = n;
+      if (!dsHeld[n] && p && p.connected && /054c/i.test(p.id)) {
+        dsHeld[n] = d, d.slot = n;
         const fw = d.fw || new Uint8Array(0), b = new Uint8Array(mem.buffer, X.web_ds5_buf(), 512);
         b.set(fw.subarray(0, 512));
         X.web_ds5_begin(n, d.bt ? 1 : 0, d.productId === 0x0df2 ? 1 : 0, Math.min(fw.length, 512));
@@ -743,14 +743,14 @@ function hidSlots(list) {
 }
 if (navigator.hid) {
   navigator.hid.addEventListener("connect", () => hidLook());
-  navigator.hid.addEventListener("disconnect", e => { hids.delete(e.device); if (e.device.slot >= 0) held[e.device.slot] = undefined; });
+  navigator.hid.addEventListener("disconnect", e => { hids.delete(e.device); if (e.device.slot >= 0) dsHeld[e.device.slot] = undefined; });
 }
 function feel(bits) {
   const list = gamepads();
   if (hids.size) hidSlots(list);
   for (let n = 0; n < 4; n++) {
     const p = list[n];
-    if (bits >> n & 1 && held[n]) { const k = X.web_ds5_feel(n); if (k) hidSend(held[n], k); continue; }
+    if (bits >> n & 1 && dsHeld[n]) { const k = X.web_ds5_feel(n); if (k) hidSend(dsHeld[n], k); continue; }
     if (!(bits >> n & 1) || !p || !p.vibrationActuator) continue;
     const f = new Uint8Array(mem.buffer, X.web_feel(n), 2), key = f[0] << 8 | f[1];
     if (key === rumbling[n]) continue;
@@ -760,7 +760,7 @@ function feel(bits) {
   }
 }
 function still() {
-  for (let n = 0; n < 4; n++) if (held[n]) { const k = X.web_ds5_still(n); if (k) hidSend(held[n], k); }
+  for (let n = 0; n < 4; n++) if (dsHeld[n]) { const k = X.web_ds5_still(n); if (k) hidSend(dsHeld[n], k); }
   const list = gamepads();
   for (let n = 0; n < 4; n++) if (rumbling[n] && list[n] && list[n].vibrationActuator && list[n].vibrationActuator.reset) list[n].vibrationActuator.reset().catch(() => {});
   rumbling.fill(0);
