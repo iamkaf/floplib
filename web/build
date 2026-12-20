@@ -133,6 +133,7 @@ fi
 # memory grows as the page puts the data file after it.
 EXPORTS=
 for f in web_info web_input web_touch web_time web_pixels web_rgba web_audio web_feel web_slot web_pointer web_pointer_px web_kept \
+         web_ds5_buf web_ds5_out web_ds5_begin web_ds5_read web_ds5_feel web_ds5_still \
          web_start web_tick flop_init flop_save flop_saved flop_want flop_hash; do
     EXPORTS="$EXPORTS --export=$f"
 done
