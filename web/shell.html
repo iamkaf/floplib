@@ -681,10 +681,76 @@ function pads(dv) {
   }
   return bits;
 }
+/* A DualSense the page may hold by WebHID (a browser that has it, and has
+   let this page have the pad: Floppy Club does, a browser only once the
+   player has granted it): flop_feel goes to it as its own reports
+   (web/main.c's web_ds5_*), its triggers' effects, lights and haptics
+   with the rumble, as the native shells send them. The Gamepad API still
+   reads it. Each DualSense the page holds goes with the next slot whose pad
+   is Sony's and has none. */
+const held = [], hids = new Set();
+const isDS5 = d => d.vendorId === 0x054c && (d.productId === 0x0ce6 || d.productId === 0x0df2);
+async function hidLook() {
+  if (!navigator.hid || !X.web_ds5_feel) return;
+  let all = [];
+  try { all = await navigator.hid.getDevices(); } catch (e) { return; }
+  for (const d of all) {
+    if (!isDS5(d) || hids.has(d)) continue;
+    hids.add(d);
+    try {
+      if (!d.opened) await d.open();
+      /* by Bluetooth its output report is 0x31; by USB, 0x02 */
+      const bt = d.collections.some(c => (c.outputReports || []).some(r => r.reportId === 0x31));
+      let fw = null;
+      try { fw = new Uint8Array((await d.receiveFeatureReport(0x20)).buffer); } catch (e) {}
+      d.bt = bt, d.fw = fw && fw[0] !== 0x20 ? Uint8Array.of(0x20, ...fw) : fw, d.slot = -1, d.queue = Promise.resolve();
+      d.addEventListener("inputreport", e => {
+        if (d.slot < 0) return;
+        const r = new Uint8Array(e.data.buffer, e.data.byteOffset, e.data.byteLength), n = Math.min(r.length + 1, 512);
+        const b = new Uint8Array(mem.buffer, X.web_ds5_buf(), 512);
+        b[0] = e.reportId; b.set(r.subarray(0, n - 1), 1);
+        X.web_ds5_read(d.slot, n);
+      });
+    } catch (e) { hids.delete(d); }
+  }
+}
+function hidSend(d, k) {
+  const out = new Uint8Array(mem.buffer, X.web_ds5_out(), k).slice();
+  for (let i = 0; i + 2 <= k;) {
+    const m = out[i] | out[i + 1] << 8, r = out.subarray(i + 2, i + 2 + m);
+    i += 2 + m;
+    d.queue = d.queue.then(() => d.sendReport(r[0], r.subarray(1))).catch(() => {});
+  }
+}
+function hidSlots(list) {
+  for (let n = 0; n < 4; n++) {
+    const p = list[n], d = held[n];
+    if (d && (!p || !/054c/i.test(p.id) || !d.opened)) d.slot = -1, held[n] = undefined;
+  }
+  for (const d of hids) {
+    if (!d.opened || d.slot >= 0) continue;
+    for (let n = 0; n < 4; n++) {
+      const p = list[n];
+      if (!held[n] && p && p.connected && /054c/i.test(p.id)) {
+        held[n] = d, d.slot = n;
+        const fw = d.fw || new Uint8Array(0), b = new Uint8Array(mem.buffer, X.web_ds5_buf(), 512);
+        b.set(fw.subarray(0, 512));
+        X.web_ds5_begin(n, d.bt ? 1 : 0, d.productId === 0x0df2 ? 1 : 0, Math.min(fw.length, 512));
+        break;
+      }
+    }
+  }
+}
+if (navigator.hid) {
+  navigator.hid.addEventListener("connect", () => hidLook());
+  navigator.hid.addEventListener("disconnect", e => { hids.delete(e.device); if (e.device.slot >= 0) held[e.device.slot] = undefined; });
+}
 function feel(bits) {
   const list = gamepads();
+  if (hids.size) hidSlots(list);
   for (let n = 0; n < 4; n++) {
     const p = list[n];
+    if (bits >> n & 1 && held[n]) { const k = X.web_ds5_feel(n); if (k) hidSend(held[n], k); continue; }
     if (!(bits >> n & 1) || !p || !p.vibrationActuator) continue;
     const f = new Uint8Array(mem.buffer, X.web_feel(n), 2), key = f[0] << 8 | f[1];
     if (key === rumbling[n]) continue;
@@ -694,6 +760,7 @@ function feel(bits) {
   }
 }
 function still() {
+  for (let n = 0; n < 4; n++) if (held[n]) { const k = X.web_ds5_still(n); if (k) hidSend(held[n], k); }
   const list = gamepads();
   for (let n = 0; n < 4; n++) if (rumbling[n] && list[n] && list[n].vibrationActuator && list[n].vibrationActuator.reset) list[n].vibrationActuator.reset().catch(() => {});
   rumbling.fill(0);
@@ -917,6 +984,7 @@ const vw = window.innerWidth * (window.devicePixelRatio || 1), vh = window.inner
 const bad = X.web_start(dataAt, data.length, saveAt, saved ? saved.length : 0, Math.max(1, Math.min(8, Math.floor(Math.min(vw / W, vh / H)))));
 want = X.flop_want();
 startSound();                                    /* where the browser lets it start on its own; else on the first tap or key */
+hidLook();
 addEventListener("resize", layout);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) { poll(1); still(); if (audio) audio.suspend(); }

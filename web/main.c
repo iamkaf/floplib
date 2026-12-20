@@ -23,6 +23,20 @@
      web_rgba(n)          the picture's first n pixels as a canvas's bytes
      web_audio()          the tick's sound
      web_feel(n)          pad n's struct flop_feel, as flop_feel wrote it
+     web_ds5_buf()        a report the page hands in: 512 bytes, its id first
+     web_ds5_begin(n, bt, edge, nfw)
+                          pad n is a DualSense the page holds (by WebHID), by
+                          Bluetooth or USB, an Edge or not, its firmware's
+                          feature report 0x20 in web_ds5_buf (nfw 0: none)
+     web_ds5_read(n, len) its input report, len bytes in web_ds5_buf
+     web_ds5_feel(n)      flop_feel for pad n made into its own reports, as
+                          the native shells send them (../base/ds5.c): the
+                          triggers' effects, the motors, the lights and the
+                          haptic waveform; their bytes in web_ds5_out
+     web_ds5_still(n)     its motors, triggers and waveform stopped, the
+                          same way; their bytes in web_ds5_out
+     web_ds5_out()        those reports: each its length (two bytes, low
+                          first), then its bytes, its id first
      web_slot()           the save's slot, FLOP_SLOT bytes, as flop_save wrote it
      web_pointer()        flop_pointer, into web_pointer_px()'s FLOP_POINTER_W
                           by FLOP_POINTER_H words: its number
@@ -86,6 +100,58 @@ WEB struct flop_feel *web_feel(uint32_t n)
     flop_feel(n, &feel);
     return &feel;
 }
+
+/* A DualSense the page holds by WebHID: the Gamepad API reads it, but
+   gives a page no way to its triggers' effects, lights or haptics, so
+   flop_feel goes to it as its own reports, made as the native shells make
+   them (../base/ds5.c, ds5-native's protocol). The page sends each. */
+#include "../base/ds5.c"
+
+static struct ds5 ds5s[FLOP_PADS];
+static uint8_t ds5_in[512];
+static uint8_t ds5_out[4096];
+static uint32_t ds5_n;
+
+static void ds5_put(void *to, const uint8_t *r, uint32_t n)
+{
+    (void)to;
+    if (ds5_n + 2 + n > sizeof ds5_out)
+        return;                        /* more than a tick sends: the rest waits for the session's next */
+    ds5_out[ds5_n++] = (uint8_t)n, ds5_out[ds5_n++] = (uint8_t)(n >> 8);
+    for (uint32_t i = 0; i < n; i++)
+        ds5_out[ds5_n++] = r[i];
+}
+
+WEB uint8_t *web_ds5_buf(void) { return ds5_in; }
+WEB uint8_t *web_ds5_out(void) { return ds5_out; }
+WEB void web_ds5_begin(uint32_t n, int bt, int edge, uint32_t nfw)
+{
+    if (n < FLOP_PADS)
+        ds5_begin(&ds5s[n], bt, edge, 0, 0, nfw ? ds5_in : 0, nfw > sizeof ds5_in ? sizeof ds5_in : nfw);
+}
+WEB void web_ds5_read(uint32_t n, uint32_t len)
+{
+    if (n < FLOP_PADS)
+        ds5_read(&ds5s[n], ds5_in, len > sizeof ds5_in ? sizeof ds5_in : len);
+}
+WEB uint32_t web_ds5_feel(uint32_t n)
+{
+    ds5_n = 0;
+    if (n < FLOP_PADS) {
+        flop_feel(n, &feel);
+        ds5_feel(&ds5s[n], &feel, ds5_put, 0);
+    }
+    return ds5_n;
+}
+WEB uint32_t web_ds5_still(uint32_t n)
+{
+    ds5_n = 0;
+    if (n < FLOP_PADS)
+        ds5_still(&ds5s[n], ds5_put, 0);
+    return ds5_n;
+}
+/* the pad is the Gamepad API's here (shell.html), and the waveform never goes to a sound card */
+static void (*const ds5_unused[])(void) __attribute__((unused)) = {(void (*)(void))ds5_pad, (void (*)(void))ds5_usb};
 
 /* flop_pointer into the buffer web_pointer_px gives: its number, which
    changes whenever the shape does. */
