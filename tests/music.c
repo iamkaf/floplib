@@ -223,6 +223,32 @@ static int run(void)
     check(mu_playing() < 0 && energy(n - TICK, n) == 0, "a piece that plays once ends");
     check(mu_play(SFX_RECORDING + 999, 0) < 0 && mu_play(0, 0) < 0, "no piece of what is not Opus");
 
+    fresh();                                   /* a piece over the music: summed onto it, once, the music left as it was */
+    {
+        static int16_t c[24000];
+        alone(cue, c, 24000);
+        mu_play(fight, 0);
+        check(!mu_over(cue, 4096) && mu_playing() == fight, "a piece over the music leaves the music playing");
+        n = play(60);
+        ok = 1;
+        for (long i = 0; i < n && ok; i++) {
+            int32_t want = bed[i % 48000] + (i < 24000 ? c[i] : 0);
+            ok = lr[2 * i] == want && lr[2 * i + 1] == want;
+            if (!ok)
+                printf("frame %ld: %d, not %d\n", i, lr[2 * i], want);
+        }
+        check(ok, "over the music: summed onto it exactly, once, to its end");
+        mu_over(cue, 2048);                    /* again, at half: replaced from its start; under a stop, it plays on */
+        mu_stop(5);
+        n = play(40);                          /* the cue's half second is 30 ticks */
+        check(energy(n - 5 * TICK, n) == 0 && mu_playing() < 0, "the music stopped and the over piece ended");
+        ok = 1;
+        for (long i = 5 * TICK; i < 24000 && ok; i++)
+            ok = lr[2 * i] == (int32_t)((int64_t)c[i] * 2048 >> 12) || lr[2 * i] == c[i] / 2;
+        check(ok, "the over piece again from its start, at its gain, on under a stop");
+        check(mu_over(SFX_RECORDING + 999, 4096) < 0 && mu_over(0, 4096) < 0, "no over piece of what is not Opus");
+    }
+
     fresh();                                   /* a stop fades out */
     mu_play(fight, 0);
     play(5);

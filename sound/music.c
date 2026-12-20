@@ -29,12 +29,14 @@ struct piece {
 
 static struct {
     struct piece p[MU_PIECES];
+    struct piece over;                 /* mu_over's: once, over the two */
     int32_t newest;
     int32_t rate, rate_to, rate_step, level;
 } s;
 
 /* each layer's decoder, apart from the hashed state: it holds a pointer */
-static struct op_dec1 dec[MU_PIECES][MU_LAYERS];
+static struct op_dec1 dec[MU_PIECES + 1][MU_LAYERS];   /* the last row the over piece's */
+#define OVER MU_PIECES                 /* the over piece's row of decoders */
 static const uint8_t *played;          /* the section the pieces are of, never hashed */
 
 static uint32_t u16(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
@@ -69,6 +71,7 @@ void mu_reset(void)
     zero(&s, sizeof s);
     for (int k = 0; k < MU_PIECES; k++)
         s.p[k].n = -1;
+    s.over.n = -1;
     s.rate = s.rate_to = 65536;
     s.level = 4096;
     played = 0;
@@ -218,6 +221,39 @@ void mu_stop(int ticks)
     fade_out(s.p + s.newest, ticks);
 }
 
+int mu_over(int n, int32_t gain)
+{
+    const uint8_t *e = sfx_entry(n);
+    struct piece *p = &s.over;
+    struct layer *l = p->l;
+#if MU_TINE
+    if (e && e[16] == 3 && tn_want(n))
+        return -1;
+    if (!e || (e[16] != 2 && e[16] != 3))
+#else
+    if (!e || e[16] != 2)
+#endif
+        return -1;
+    zero(p, sizeof *p);
+    p->n = n, p->live = 1, p->layers = 1;
+    p->fade = p->fade_to = 65536;
+    played = sfx_section();
+    l->e = (uint16_t)(n - SFX_RECORDING + 1);
+    l->frames = u32(e + 4);            /* never round again: once, to its end */
+    l->gain = l->to = gain < 0 ? 0 : gain > 65535 ? 65535 : gain;
+    l->on = 1;
+#if MU_TINE
+    if (e[16] == 3) {
+        p->held = 3;                   /* primed when its start is rendered */
+        return 0;
+    }
+#endif
+    op_seek(&l->op, &dec[OVER][0], sfx_section() + u32(e), op_packets(l->frames), 1, 0);
+    for (int i = 1; i < 4; i++)
+        shift(p, OVER);
+    return 0;
+}
+
 void mu_fade(int layer, int32_t gain, int ticks)
 {
     struct piece *p = s.p + s.newest;
@@ -287,7 +323,7 @@ static int held(struct piece *p, int k, int n, uint64_t step)
     struct layer *l = p->l;
     uint32_t ready;
     /* the frames it reads this tick: the three that prime it first, those the clock passes, and the lead to start */
-    uint64_t want = l->pos + (p->held == 2 ? 3 : 0) + ((p->frac + step * (uint64_t)n) >> 32) + (p->held ? TN_LEAD : 0);
+    uint64_t want = l->pos + (p->held >= 2 ? 3 : 0) + ((p->frac + step * (uint64_t)n) >> 32) + (p->held ? TN_LEAD : 0);
     if (!tn_pcm(SFX_RECORDING + l->e - 1, &ready)) {
         if (p->held == 2)
             cancel_pending();          /* the piece it would have replaced still plays */
@@ -299,7 +335,7 @@ static int held(struct piece *p, int k, int n, uint64_t step)
             p->cued = 2;               /* ready, held at its start until mu_go */
             return 1;
         }
-        if (p->held == 2) {
+        if (p->held == 2) {            /* in a slot: the piece it replaces fades out now */
             struct piece *old = s.p + (1 - k);
             int ticks = p->fade_step;
             if (ticks > 0)
@@ -307,9 +343,10 @@ static int held(struct piece *p, int k, int n, uint64_t step)
             else
                 old->live = 0;
             p->fade_step = step_of(p->fade, 65536, ticks);
-            for (int i = 1; i < 4; i++)   /* w[1] .. w[3]: frames 0 to 2 */
-                shift(p, k);
         }
+        if (p->held >= 2)              /* w[1] .. w[3]: frames 0 to 2 */
+            for (int i = 1; i < 4; i++)
+                shift(p, k);
         p->held = 0;
         return 0;
     }
@@ -394,6 +431,7 @@ void mu_render(int32_t *lr, int n)
     if (played != sfx_section()) {     /* another section: its pieces are gone */
         for (int k = 0; k < MU_PIECES; k++)
             s.p[k].live = 0;
+        s.over.live = 0;
         played = sfx_section();
     }
     s.rate = ease(s.rate, s.rate_to, s.rate_step);
@@ -409,6 +447,9 @@ void mu_render(int32_t *lr, int n)
         if (p->live && p->held == 2 && is_tine(old) && tn_pcm(old->n, &ready)
             && ready < old->l->frames && ready <= old->l->pos + 2ull * TN_LEAD + ((old->frac + step * n) >> 32))
             need = old->n;
+        /* the over piece renders when the music playing has all it needs */
+        if (is_tine(&s.over) && s.over.held && (need < 0 || (tn_pcm(need, &ready) && ready >= (need == p->n ? p : old)->l->frames)))
+            need = s.over.n;
         tn_need(need);
         tn_step(TN_BUDGET);
     }
@@ -417,6 +458,8 @@ void mu_render(int32_t *lr, int n)
     for (int j = 0, k = s.newest; j < MU_PIECES; j++, k = 1 - k)
         if (s.p[k].live)
             piece_play(s.p + k, k, lr, n, step);
+    if (s.over.live)
+        piece_play(&s.over, OVER, lr, n, step);
 }
 
 #if MU_TINE

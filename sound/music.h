@@ -16,7 +16,9 @@
      counted on; it is decoded again from where the clock has got to when
      it is faded in, so a piece costs only what is heard.
    - Two pieces at most play at once: mu_play fades the new one in and the
-     one playing out, over the ticks it is given.
+     one playing out, over the ticks it is given. A third, mu_over's,
+     plays once over them, a sting over the music: a game dips the music
+     under it with mu_fade if it wants.
    - A rate (mu_rate) plays every piece faster or slower, its pitch with
      it: 50/51 is a radio's late-night drag. Each layer is resampled to
      the game's rate through a cubic (Catmull-Rom), as sfx.c's recordings
@@ -57,6 +59,13 @@ void mu_reset(void);                   /* silence: nothing playing, at a rate of
    left as it is. */
 int  mu_play(int n, int ticks);
 void mu_stop(int ticks);               /* discard a pending start and fade out the audible piece over ticks */
+/* Piece n once over the music, its first layer from its start at gain
+   (Q12) to its end, never round again: the pieces playing go on under it
+   as they were, and mu_play, mu_stop and mu_fade leave it alone. One at a
+   time: another replaces it at once. A Tine piece waits, silent, until
+   its start is rendered, which is once the music playing has all it
+   needs. 0, or -1 if n is not a piece, as mu_play. */
+int  mu_over(int n, int32_t gain);
 void mu_fade(int layer, int32_t gain, int ticks);   /* layer 0 .. of the piece playing to gain over ticks */
 void mu_rate(int32_t rate, int ticks); /* every piece's rate eased to rate (Q16, 1/4 to 4) over ticks */
 void mu_level(int32_t gain);           /* the music's own level, under the meter's (each layer's vol) */

@@ -189,6 +189,42 @@ static int run(void)
     n = play(15);
     check(mu_playing() < 0 && silent(n - TICK, n), "a piece that plays once ends");
 
+    fresh();                                   /* over the music: it waits for its start, the music on as it was, then is summed onto it once */
+    mu_prepare(a);
+    rendered();
+    mu_play(a, 0);
+    play(10);
+    check(!mu_over(b, 4096) && mu_playing() == a, "a piece over the music leaves the music playing");
+    for (k = 0; k < 2000; k++) {
+        long at = (10 + k) * TICK;
+        play(1);
+        ok = 1;
+        for (long i = 0; i < TICK && ok; i++)
+            ok = lr[2 * i] == ra[(at + i) % 48000];
+        if (!ok)
+            break;
+    }
+    printf("the over piece waited %d ticks for its start\n", k);
+    check(k > 1 && k < 2000, "the over piece waits for its start, the music on under it as it was");
+    {
+        static int32_t got[24000 + 20 * TICK];
+        long at = (10 + k) * TICK;             /* the music's frame where the over piece began */
+        for (long i = 0; i < TICK; i++)
+            got[i] = lr[2 * i];
+        for (int t = 1; t < 24000 / TICK + 20; t++) {
+            play(1);
+            for (long i = 0; i < TICK; i++)
+                got[t * TICK + i] = lr[2 * i];
+        }
+        ok = 1;
+        for (long i = 0; i < 24000 + 20 * TICK && ok; i++) {
+            int32_t want = ra[(at + i) % 48000] + (i < 24000 ? rb[i] : 0);
+            if (got[i] != want)
+                ok = 0, printf("frame %ld: %d, not %d\n", i, got[i], want);
+        }
+        check(ok, "then summed onto the music exactly, from its start, once, to its end");
+    }
+
     fresh();                                   /* a cue: the new piece held at its start, ready, until it goes */
     mu_prepare(a);
     rendered();
