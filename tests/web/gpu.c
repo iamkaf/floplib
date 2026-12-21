@@ -415,7 +415,12 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
         for (int x = 0; x < FR_W; x++)
             if (x < 3 || x >= FR_W - 3 || (y > 330 && y < 350 && x > 20 && x < 20 + (int)(t % 200)))
                 pixels[y * FR_W + x] = 0x203040;
-    if (t % 55 > 40)                   /* the picture before these, swelling and fading as this one comes up */
+    if (t % 55 > 40 && t % 55 < 46) {  /* the picture before these, whole, and a shape closing on it */
+        fr_kept(pixels);
+        for (int y = 0; y < FR_H; y++)
+            for (int x = 0; x < (int)(t % 55 - 40) * FR_W / 8; x++)
+                pixels[y * FR_W + x] = x + y & 8 ? fr_mix(pixels[y * FR_W + x], 0xc04020, 128) : 0xc04020;
+    } else if (t % 55 > 40)            /* and that picture, swelling and fading as this one comes up */
         fr_held(pixels, 65536 - (int)(t % 55 - 40) * 1000, 100 + (int)(t % 55 - 40) * 10, 256 - (int)(t % 55 - 40) * 16);
     else
         fr_hold(pixels);

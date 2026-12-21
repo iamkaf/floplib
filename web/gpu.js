@@ -47,7 +47,7 @@
 //   blurred in two small pictures first, and over it what the game laid,
 //   each pixel's top byte saying how much shows through (FR_CLEAR: all).
 //   Last, the picture kept for the next (fr_hold), or that one over this
-//   (fr_held).
+//   (fr_held), or that one in its place, under what the game laid (fr_kept).
 //
 // In a build with RD_TINT the polygons' program is made another way (TINT) at
 // the first list: red and blue are lit apart, each by its own level.
@@ -775,7 +775,7 @@ function flopGpu(X, any = false) {
     uvec3 seen(ivec2 p) { return uvec3(texelFetch(scene, p, 0).rgb * 255.0 + 0.5); }
 #else
     uniform usampler2D scene;
-    uniform sampler2D held; uniform ivec4 last;    /* fr_held's picture; its zoom, up and keep; whether it is asked */
+    uniform sampler2D held; uniform ivec4 last;    /* fr_held's picture; its zoom, up and keep; whether it is asked: 1 over all, 2 under what the game laid, 3 black there */
     const bool up = true;
     uvec3 seen(ivec2 p) { return texelFetch(scene, p, 0).rgb; }
 #endif
@@ -925,10 +925,14 @@ function flopGpu(X, any = false) {
           c = min(c + g.x / 64u / uvec3(v1.w, v5.xy) + g.y / 64u / uvec3(v5.zw, op(i, 4).x), 255u);
         }
       }
+#ifndef SIZED
+      if (last.w == 3) c = uvec3(0);
+      if (last.w == 2) c = uvec3(texelFetch(held, ivec2(p.x, textureSize(scene, 0).y - 1 - p.y), 0).rgb * 255.0 + 0.5);   /* fr_kept */
+#endif
       uint g = texelFetch(laid, p, 0).r, t = g >> 24;
       c = min((c * (t + (t >> 7)) >> 8) + rgb(g), 255u);
 #ifndef SIZED
-      if (last.w != 0) {                           /* FR_OP_HELD, its rows the canvas's */
+      if (last.w == 1) {                           /* FR_OP_HELD, its rows the canvas's */
         ivec2 m = textureSize(scene, 0), q = m / 2 + ((p - m / 2) * last.x >> 16);
         c = ((c * uint(last.y) >> 8) * uint(256 - last.z) + uvec3(texelFetch(held, ivec2(q.x, m.y - 1 - q.y), 0).rgb * 255.0 + 0.5) * uint(last.z)) >> 8;
       }
@@ -1534,7 +1538,7 @@ function flopGpu(X, any = false) {
     gl.uniform1i(R.show.at.from, nfinished), gl.uniform1i(R.show.at.to, nop), gl.uniform1f(R.show.at.f, f);
     /* from one picture of one size to the next, the last of its passes (pass.h's fr_hold and fr_held) */
     const end = !isSized && nop > nfinished ? (op >> 2) + 24 * (nop - 1) : 0, over = u32[end] === 35 && end;
-    if (!isSized) gl.uniform4i(R.show.at.last, u32[end + 8], u32[end + 9], over && u32[end + 7] === R.holds ? u32[end + 10] : 0, over ? 1 : 0);
+    if (!isSized) gl.uniform4i(R.show.at.last, u32[end + 8], u32[end + 9], over && u32[end + 7] === R.holds ? u32[end + 10] : 0, !over ? 0 : !u32[end + 11] ? 1 : u32[end + 7] === R.holds ? 2 : 3);
     show.go();
     if (end && u32[end] === 34) {                  /* FR_OP_HOLD */
       gl.bindTexture(gl.TEXTURE_2D, R.held);

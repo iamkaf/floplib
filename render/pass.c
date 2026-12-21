@@ -621,6 +621,25 @@ void fr_held(uint32_t *px, int32_t zoom, int up, int keep)
         }
 }
 
+void fr_kept(uint32_t *px)
+{
+#if RD_LIST
+    if (fr_list.listed) {
+        struct fr_op *o = fr_list_op(FR_OP_HELD, 0, 0, 0, 0);
+        if (o)
+            o->v[0] = (int32_t)holds, o->v[1] = 65536, o->v[2] = o->v[3] = 256, o->v[4] = 1;
+        for (int i = 0; i < FR_W * FR_H; i++)
+            px[i] = FR_CLEAR;          /* what was laid on this one goes with it */
+        return;
+    }
+    const int none = !drawn;
+#else
+    const int none = 0;
+#endif
+    for (int i = 0; i < FR_W * FR_H; i++)
+        px[i] = none ? 0 : last[i];
+}
+
 #if RD_LIST
 void fr_list_glow(const struct fr_glow *k)
 {
