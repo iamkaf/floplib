@@ -1,0 +1,30 @@
+# example/ui/script: its three looks played through for tests/ux
+# (check/harness/harness.c says how a line reads): cut paper with an
+# Xbox-style pad, the instrument with a DualSense and then keys, the
+# storybook with keys and a pad, and round to the paper again.
+0 pad
+50 pad,pad.right
+52 pad
+70 pad,pad.left
+72 pad
+84 pad,pad.left
+86 pad
+110 pad.ds,pad.down
+112 pad.ds
+130 pad.ds,pad.a
+132 pad.ds
+200 -
+210 left
+212 -
+222 left
+224 -
+240 down
+242 -
+280 enter
+282 -
+350 pad,pad.left
+352 pad
+390 pad,pad.a
+392 pad
+460 pad,pad.up
+462 pad

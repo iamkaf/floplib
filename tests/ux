@@ -1,0 +1,74 @@
+#!/bin/sh
+# tests/ux: how an interface works (render/ux.h). tests/ux.c, built by gcc
+# and by clang under the sanitizers, each run, what moved held alike;
+# ux.c and sign.c built freestanding for Linux, Windows and the web, and a
+# core that calls only ux_num linked on each with no ink.c, which drops the
+# rest. Then example/ui, one screen in three looks, built by both and
+# played by example/ui/script in the harness: every tick's picture and
+# state alike, on keys, an Xbox-style pad and a DualSense, through each wipe.
+# Run from the repository's root; into build/ux/.
+#
+#   tests/ux --stills    writes the script's pictures too, as build/ux/frame-*.png
+set -eu
+o=build/ux
+rm -rf "$o"
+mkdir -p "$o"
+for cc in gcc clang; do
+    san=
+    [ $cc = gcc ] || san="-fsanitize=address,undefined -fno-sanitize-recover=all"
+    # shellcheck disable=SC2086
+    $cc -O2 $san -Wall -Wextra -Werror -include example/manifest.h -I . -o "$o/ux-$cc" tests/ux.c render/ux.c base/fix.c
+    "$o/ux-$cc" > "$o/ux-$cc.txt" || { cat "$o/ux-$cc.txt"; exit 1; }
+    cat "$o/ux-$cc.txt"
+done
+cmp -s "$o/ux-gcc.txt" "$o/ux-clang.txt" || { echo "FAIL ux: gcc's and clang's builds differ" >&2; exit 1; }
+
+# A core of its own, with no ink.
+cat > "$o/small.c" <<'C'
+#include "render/ux.h"
+int flop_small(char *s) { return ux_num(s, 5, 2)[1]; }
+C
+FLAGS="-std=c11 -Os -ffreestanding -nostdlib -ffunction-sections -fdata-sections -Wall -Wextra -Werror -include example/ui/manifest.h -Iexample/ui -I."
+for to in linux windows web; do
+    case $to in
+    linux) cc="gcc -fno-pic" ;;
+    windows) cc="clang --target=x86_64-pc-windows-msvc" ;;
+    web) cc="clang --target=wasm32" ;;
+    esac
+    mkdir -p "$o/$to"
+    for f in "$o/small" render/ux render/sign base/fix; do
+        # shellcheck disable=SC2086
+        $cc $FLAGS -c "$f.c" -o "$o/$to/${f##*/}.o"
+    done
+done
+ld --gc-sections -e flop_small -o "$o/linux/small" "$o/linux/small.o" "$o/linux/ux.o" "$o/linux/fix.o"
+lld-link /nologo /nodefaultlib /entry:flop_small /subsystem:console /opt:ref "/out:$o/windows/small.exe" "$o/windows/small.o" "$o/windows/ux.o" "$o/windows/fix.o"
+wasm-ld --no-entry --export=flop_small --gc-sections -o "$o/web/small.wasm" "$o/web/small.o" "$o/web/ux.o" "$o/web/fix.o"
+n=$(nm "$o/linux/small" | grep -c ' [Tt] ux_') || true
+[ "$n" = 1 ] || { echo "FAIL ux: a core that calls ux_num alone keeps $n of ux.c's functions" >&2; exit 1; }
+
+# The example, in the harness.
+pack/flop-pack --manifest example/ui/manifest.h --into "$o" > /dev/null
+ticks=480 stills=
+[ "${1-}" != --stills ] || stills="-f 100,145,190,238,300,346,380,408,478 -o $o"
+for cc in gcc clang; do
+    # shellcheck disable=SC2086
+    $cc -std=c11 -O2 -Wall -Wextra -Werror -include example/ui/manifest.h -Iexample/ui -I. -o "$o/ui-$cc" check/harness/harness.c \
+        example/ui/core.c example/ui/paper.c example/ui/gauge.c example/ui/book.c render/ux.c render/sign.c render/ink.c render/text.c \
+        base/fix.c base/data.c base/rt.c heddle/unpack.c &
+done
+wait
+for cc in gcc clang; do
+    # shellcheck disable=SC2086
+    "$o/ui-$cc" -d "$o/UI.DAT" -s example/ui/script -n $ticks $stills > "$o/ui-$cc.txt" &
+    stills=
+done
+wait
+[ "$(grep -vc '^#' "$o/ui-gcc.txt")" = $ticks ] || { echo "FAIL ux: the example did not play to its script's end" >&2; exit 1; }
+if ! cmp -s "$o/ui-gcc.txt" "$o/ui-clang.txt"; then
+    diff "$o/ui-gcc.txt" "$o/ui-clang.txt" | head -5
+    echo "FAIL ux: gcc's and clang's builds draw the example's looks differently" >&2
+    exit 1
+fi
+echo "ux: three looks alike from gcc and clang, $ticks ticks"
+echo "ok: tests/ux"

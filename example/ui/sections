@@ -1,0 +1,2 @@
+# example/ui/sections: what UI.DAT holds (../../pack/datafile.py says how).
+frame       FRAM: the storybook look's painted frame, painted by frame.c

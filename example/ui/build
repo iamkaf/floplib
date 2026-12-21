@@ -1,0 +1,26 @@
+#!/bin/sh
+# example/ui/build: the interface example's Linux and Windows executables
+# and its data file, as ../build makes the other example's: one screen in
+# three looks, on render/ux.h.
+#
+#   example/ui/build    makes build/ui/UI.COM, UI.EXE and UI.DAT, at floplib's root
+set -eu
+cd "$(dirname "$0")"
+FLAGS="-std=c11 -Os -ffreestanding -nostdlib -fno-stack-protector -fno-asynchronous-unwind-tables
+       -ffunction-sections -fdata-sections -Wall -Wextra -Werror -include manifest.h -I. -I../.."
+o=../../build/ui
+mkdir -p "$o/core-linux" "$o/core-windows"
+FLOPLIB_BIN=${FLOPLIB_BIN:-$(pwd)/$o/bin}
+export FLOPLIB_BIN
+linux='' windows=''
+for f in core paper gauge book ../../render/ux ../../render/sign ../../render/ink ../../render/text ../../base/rt ../../base/data ../../base/fix; do
+    b=${f##*/}
+    # shellcheck disable=SC2086
+    gcc $FLAGS -fno-pic -c "$f.c" -o "$o/core-linux/$b.o"
+    # shellcheck disable=SC2086
+    clang --target=x86_64-pc-windows-msvc $FLAGS -c "$f.c" -o "$o/core-windows/$b.o"
+    linux="$linux $o/core-linux/$b.o" windows="$windows $o/core-windows/$b.o"
+done
+../../linux/build --core "$linux" manifest.h "$o"
+../../windows/build --core "$windows" manifest.h "$o"
+../../pack/flop-pack --into "$o"

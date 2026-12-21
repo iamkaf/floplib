@@ -27,6 +27,10 @@ projects, each under its own licence, beside it:
   them, and that licence goes with the game. dev/mark-font.h holds Noto
   Sans Medium's, by the same authors under the same licence, for the dev
   build alone, which no game ships.
+- example/ui/faces/ holds the outlines of Lilita One, Share Tech Mono and
+  Almendra Bold, copyright Juan Montoreano, Carrois Type Design and Ana
+  Sanfelippo, under the SIL Open Font License 1.1 in
+  example/ui/faces/OFL.txt. Only that example draws with them.
 - tools/glb/stb_image.h is stb_image by Sean Barrett,
   https://github.com/nothings/stb, in the public domain or under the MIT
   licence, as its own text says.

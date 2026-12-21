@@ -82,6 +82,8 @@ jobs:
         run: tests/hand
       - name: The mouse's pointer, hidden for a pad
         run: tests/pointer
+      - name: How an interface works, and one in three looks
+        run: tests/ux
       - name: A DualSense's feel held
         run: tests/hold
       - name: Particles
@@ -105,6 +107,7 @@ jobs:
       - name: The save in two slots
         run: tests/save
       - run: example/build
+      - run: example/ui/build
       - run: example/check/check
       - name: The game's gain
         run: tests/gain

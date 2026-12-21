@@ -47,6 +47,7 @@ tests/roll
 tests/jolt
 tests/hand
 tests/pointer
+tests/ux
 tests/hold
 tests/particle
 tests/place
@@ -59,6 +60,7 @@ tests/music
 tests/tine
 tests/save
 example/build
+example/ui/build
 example/check/check
 tests/gain
 tests/clock
@@ -90,6 +92,7 @@ What each check holds:
 - `tests/jolt`: the feel of a blow (`base/jolt.h`), built freestanding.
 - `tests/hand`: what the player last used, the keys, the mouse or a pad (`base/hand.h`).
 - `tests/pointer`: when the shells hide the mouse's pointer for a pad, and show it again (`base/pointer.h`).
+- `tests/ux`: how an interface works (`render/ux.h`): the buttons of each device, a line of prompts, words in rows, a meter, a wipe, built freestanding for Linux, Windows and the web, and nothing of it kept that a core doesn't call. Then `example/ui`, one screen in three looks, played by a script: every picture alike from gcc and clang. `--stills` writes the pictures.
 - `tests/hold`: a DualSense's triggers and rumble held while another program writes to it too (`base/ds5.c`), on a controller made of bytes.
 - `tests/particle`: particles (`render/particle.h`), moving and drawn, built freestanding.
 - `tests/place`: a sound placed in 3D (`sound/place.h`), built freestanding.
@@ -101,7 +104,7 @@ What each check holds:
 - `tests/music`: the music player (`sound/music.c`): layers on one clock, fades, rates, crossfades, cues and a piece over the music, under the sanitizers and freestanding.
 - `tests/tine`: checks the copy of Tine against `tine/tine.sha256`, and plays the two pieces of `tests/music.tine` through `sound/tine.c` and `sound/music.c`: each held to a whole render by Tine, its start held until it is ready (a piece over the music too), the pool and the arena filled, damaged banks refused; alike from gcc and clang, under the sanitizers, and built freestanding for Linux, Windows and the web. Then it builds them for a page, and holds the render a page's worker does (`tests/tine.mjs`, with the worker's code taken from `web/shell.html`) to the core's own, tick by tick.
 - `tests/save`: the save in two slots (`base/save.h`): a write cut short survived, the newer slot taken, what the game cannot read refused; built freestanding for x86-64 and wasm32.
-- `example/build` and `example/check/check`: the example game for Linux and Windows, and its check: a script plays alike from gcc and clang, the keys work, a kept session plays again.
+- `example/build`, `example/ui/build` and `example/check/check`: the example game and the interface example for Linux and Windows, and the game's check: a script plays alike from gcc and clang, the keys work, a kept session plays again.
 - `tests/gain`: the game's gain (`base/gain.h`, `GAME_GAIN`): its multiplier held to 10^(dB/20) from -24 to +12 dB, every sample at five gains from gcc and clang, built freestanding for Linux, Windows and the web, and the example's harness at -6 dB, its hashes the core's and its WAV the core's sound at the gain.
 - `tests/clock`: the shells' song clock (`base/clock.h`, for `flop_time`) on made-up sound devices; a timed core's sessions played again; the timed shells and Linux's dev build built.
 - `check/memo/rehearsal`: the store never keeps a step one of whose inputs changed.
