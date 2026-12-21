@@ -128,9 +128,10 @@ jobs:
   web:
     name: The web shell (Linux)
     # tests/web/check, which plays pages in the runner's Chrome in real time,
-    # beside the other checks and not after them.
+    # beside the other checks and not after them. It takes 8 to 15 minutes,
+    # by the runner.
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
