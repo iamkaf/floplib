@@ -4,7 +4,8 @@
    face (ink_use); each drawn at once over what is there. Held to: a box's
    middle is its colour exactly and nothing is drawn past a shape's
    reach; the second face's capitals are as tall as asked; ink_use(0)
-   draws as the first face again; nothing is drawn before ink_onto. It
+   draws as the first face again; nothing is drawn before ink_onto; ink_side
+   darkens its own side, on a picture wider than the renderer's too. It
    prints a hash of the picture, which the same test built by gcc and by
    clang must print alike, and writes the picture to OUT.ppm for eyes.
 
@@ -41,6 +42,16 @@ static void rows_inked(uint32_t ground, int x0, int x1, int *top, int *bottom)
                 *top = y < *top ? y : *top, *bottom = y;
                 break;
             }
+}
+
+/* ink_side, over the whole picture, however wide: its right edge is as dark as asked, and nothing is written past it */
+static void sided(uint32_t ground)
+{
+    for (int i = 0; i < GAME_W * GAME_H; i++)
+        px[i] = ground;
+    ink_side(60, 0x000000, 256, 1, 0);
+    if (px[GAME_H / 2 * GAME_W + GAME_W - 1] == ground || px[GAME_H / 2 * GAME_W] != ground || px[GAME_W * GAME_H] != 0xdeadbeef)
+        fail("ink_side does not darken the right edge alone");
 }
 
 int main(int argc, char **argv)
@@ -115,6 +126,7 @@ int main(int argc, char **argv)
             fputc(px[i] >> 16 & 255, f), fputc(px[i] >> 8 & 255, f), fputc(px[i] & 255, f);
         fclose(f);
     }
+    sided(ground);
     if (fails)
         return 1;
     printf("inked: all held, %016llx\n", (unsigned long long)h);

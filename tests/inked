@@ -2,7 +2,9 @@
 # tests/inked: ink (render/ink.h) on a picture of one size, by
 # tests/inked.c, built by gcc and by clang, each run, and their hashes of
 # the picture held alike; ink.c also built freestanding, as a one-size
-# core builds it. Run from the repository's root; into build/inked/.
+# core builds it, and the test at 1280 pixels wide, which a picture drawn
+# in ink alone may be, under the sanitizers. Run from the repository's
+# root; into build/inked/.
 set -eu
 out=build/inked
 mkdir -p "$out"
@@ -15,3 +17,6 @@ for cc in gcc clang; do
     cat "$out/$cc.txt"
 done
 cmp -s "$out/gcc.txt" "$out/clang.txt" || { echo "tests/inked: gcc's and clang's pictures differ" >&2; exit 1; }
+clang -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror -DGAME_W=1280 -DGAME_H=720 -DGAME_HZ=60 \
+    -DGAME_RATE=48000 -DGAME_CHANNELS=2 -I tests -I . -o "$out/wide" tests/inked.c render/ink.c render/text.c base/fix.c
+"$out/wide"

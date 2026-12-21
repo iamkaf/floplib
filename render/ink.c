@@ -382,6 +382,7 @@ void ink_edges(int reach, uint32_t rgb, int a)
 /* ---- toward one side */
 
 #define SIDE_GRID 32                   /* its share worked out this many pixels apart, smooth between */
+#define SIDE_COLS ((RD_BANDS ? FR_MAX_W : GAME_W) / SIDE_GRID + 2)   /* a one-size picture may be wider than the renderer's */
 
 struct side {
     int32_t reach;                     /* Q8 pixels */
@@ -393,7 +394,7 @@ struct side {
    the way there from the middle, the frame squared off, none past a quarter turn */
 static int32_t side_share(const struct side *s, int x, int y)
 {
-    i64 nx = ((i64)(2 * x - fr_w) << 12) / fr_w, ny = ((i64)(2 * y - fr_h) << 12) / fr_h;
+    i64 nx = (i64)(2 * x - fr_w) * 4096 / fr_w, ny = (i64)(2 * y - fr_h) * 4096 / fr_h;
     i64 dot = nx * s->dx + ny * s->dy, n2 = nx * nx + ny * ny;   /* Q24 */
     i64 c2;
 
@@ -406,7 +407,7 @@ static int32_t side_share(const struct side *s, int x, int y)
 static void side_job(const void *arg, uint32_t *px, int y0, int y1)
 {
     const struct side *s = arg;
-    int32_t R = s->reach, top[FR_MAX_W / SIDE_GRID + 2], bot[FR_MAX_W / SIDE_GRID + 2];
+    int32_t R = s->reach, top[SIDE_COLS], bot[SIDE_COLS];
     int cols = fr_w / SIDE_GRID + 2, row = -1;
 
     for (int y = y0; y < y1; y++) {
