@@ -159,6 +159,39 @@ void fr_light(const struct view *v, uint32_t *px, const struct fr_lit *l);
 void fr_hold(const uint32_t *px);
 void fr_held(uint32_t *px, int32_t zoom, int up, int keep);
 
+#if RD_LIST
+/* A listed frame's picture made again by a game's own shader, in place of
+   the loops of its own over the finished picture and fr_z that a build
+   without the list runs: ask fr_list.listed, and call this or those. After
+   fr_finish, before any other call on the finished picture and before the
+   game lays a pixel; more than one are done in order. `glsl` is GLSL ES
+   3.00 that says
+
+     uvec3 own(ivec2 p, uvec3 c)
+
+   the colour of pixel p (0, 0 the picture's top left), 0 .. 255 each, from
+   c, what it is. It has
+
+     ivec2 size          the picture's
+     float depth(p)      fr_z there, 0 where nothing is drawn
+     uint word(p)        fr_g there as it was drawn: its ramp, level and fog
+                         (FR_WORD), before what is laid on it or shades it;
+                         0 where nothing is drawn
+     uint texel(p)       the texel there, 0xXXRRGGBB, 0 where what is
+                         seen is no image (fr_ic is an image's under it);
+                         before what is laid on it (fr_lay)
+     uvec3 seen(p)       the picture before this pass
+     int data(i)         data's word i; float real(i), and vec3 real3(i)
+     ZK                  FR_ZK, as a float
+     uvec3 rgb(w)        a colour 0xRRGGBB apart
+     uvec3 blend(c, w, k)  k of 256 of the way from c to 0xRRGGBB (fr_mix)
+
+   `glsl` is a string kept for good (its address names it), `data` n words
+   as they are when the frame is shown. One that is not GLSL sends the
+   page back to the core's picture, and fails a check of it. */
+void fr_paint(const char *glsl, const void *data, int n);
+#endif
+
 /* A pixel of the picture with keep of 256 of it left, 0 .. 256; and one k of
    256 of the way to a colour. What shows through it, in a listed frame,
    goes with it. */
@@ -175,7 +208,7 @@ static inline uint32_t fr_mix(uint32_t c, uint32_t to, int k)
     return (RD_LIST ? (c >> 24) * (256 - k) >> 8 << 24 : 0) | r << 16 | g << 8 | b;
 }
 
-/* The light round what is bright, straight after fr_finish: every pixel
+/* The light round what is bright, straight after fr_finish (or fr_paint): every pixel
    whose green is over `over` is gathered, warm if its blue is under
    `warm_under`, else cool, in cells of 8 by 8, each counting for warm or
    cool (0 .. 255); blurred over the cells twice, and laid back smoothly, divided for

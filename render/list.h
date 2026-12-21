@@ -158,8 +158,9 @@ enum { FR_OP_LAY, FR_OP_SHADOW, FR_OP_DIM, FR_OP_TOWARD, FR_OP_GLOW, FR_OP_CAST,
    two an op, v from 1 and from 9: right, up and ahead of the eye, the reach, and
    red, green and blue. And the last of a frame: the picture kept, v[0] its
    number; or the one of that number laid over this, v[1] on zoom, up and
-   keep. All but the first are on no pixels of their own. */
-enum { FR_OP_LIGHT = 32, FR_OP_LAMPS, FR_OP_HOLD, FR_OP_HELD };
+   keep. And fr_paint's, before all others: img its GLSL, v where its data is
+   and how many words. All but the first are on no pixels of their own. */
+enum { FR_OP_LIGHT = 32, FR_OP_LAMPS, FR_OP_HOLD, FR_OP_HELD, FR_OP_PAINT };
 struct fr_op { int32_t kind, seg, x0, y0, x1, y1; const uint32_t *img; int32_t v[17]; };
 /* From triangle corner `at` of tri on: the triangles are a hole's shape,
    not drawn but marked where they show; those after are drawn in the hole
@@ -218,6 +219,7 @@ struct fr_sun {
 #define FR_LACKS_READ     64           /* dr_mark or dr_nbuf, which the game reads back */
 #define FR_LACKS_SHADOW   128          /* a town's (place.h's city), a painted card's, a part's own by sh_area (shadow.h), or sh_light past FR_LIST_SUNS */
 #define FR_LACKS_DRAWN    256          /* something that filled fr_z by itself, not through dr_poly */
+#define FR_LACKS_ORDER    512          /* fr_glow or fr_paint after another pass on the finished picture */
 struct fr_list {
     const struct fr_lv *v;             /* the corners, */
     const uint32_t *tri;               /* the triangles, three corners each, in the order drawn, */

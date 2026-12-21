@@ -12,14 +12,18 @@
    sky with a sun's glow and streaks of cloud, and by turns stars, which the
    core draws itself, and one of the place's own, its glow an overlay; over
    it, a bar, a card that lets some of the picture through and its drop
-   shadow, and a frame; half the time lit by coloured lamps, and now and
-   then gone over from the picture before. The eye walks and turns on its own, and by a key.
+   shadow, and a frame; half the time lit by coloured lamps, a pass of the
+   place's own as a shader (pass.h's fr_paint), and now and then gone over
+   from the picture before. The eye walks and turns on its own, and by a key.
 
    Broken on purpose, for the check to fail: -DSTALE=1 makes the sign's
    image again and does not say so (draw.h's dr_img_changed); -DOWN=1
    darkens the finished words of what stands near, which no list holds;
    -DLACK=1 draws a soft edge (draw.h's dr_soft) after a second, which the list
    says it lacks, so the page goes back to the core's own picture.
+
+   -DLATE=1 calls fr_paint after another pass, which the list says it lacks;
+   -DBAD=1 gives it GLSL that is not.
 
    With -DRD_TINT=1 every image on a face is lit by two colours (draw.h's
    DR_TINT); and -DPALE=1 then keeps the tint from the list, its corners
@@ -45,6 +49,12 @@
 #endif
 #ifndef PALE
 #define PALE 0
+#endif
+#ifndef LATE
+#define LATE 0
+#endif
+#ifndef BAD
+#define BAD 0
 #endif
 struct rd_place pl;
 const struct rd_place *place = &pl;
@@ -228,6 +238,56 @@ static void overlap(uint32_t t)
 }
 #endif
 
+/* a pass of the place's own on the finished picture: a haze by its depth from
+   given[0] on, a line round what is on ramp 3, the texels' red let through it in
+   a band, a disc given, and the pixel to the left of each in the top rows; by
+   its loops, or by its shader (pass.h's fr_paint) in a listed frame */
+static uint32_t own_mix(uint32_t c, uint32_t to, int k) { return fr_mix(c, to, k) & 0xffffff; }
+static void own_pass(uint32_t *px, uint32_t t)
+{
+    static uint32_t was[FR_W * FR_H];
+    static int32_t given[6000];
+    given[0] = M(12), given[5999] = 200 + (int32_t)(t % 100), given[4097] = 180;
+#if RD_LIST
+    if (fr_list.listed) {
+        fr_paint(
+            "uvec3 own(ivec2 p, uvec3 c) {\n"
+            "  if (p.y < 8 && p.x > 0) c = seen(p - ivec2(1, 0));\n"
+            "  float z = depth(p);\n"
+            "  if (z > 0.0) c = blend(c, 0x8090c0u, clamp((int(floor(ZK / z)) - data(0)) / 256, 0, 60));\n"
+            "  if (p.x > 0 && ((word(p) & 15u) == 3u) != ((word(p - ivec2(1, 0)) & 15u) == 3u)) c = blend(c, 0xfff0d0u, 60);\n"
+            "  if (p.y > 200 && p.y < 230 && p.x < 320) c = blend(c, texel(p) & 0xff0000u, 100);\n"
+            "  vec2 d = vec2(p) - vec2(real(5999), real(4097));\n"
+            "  if (dot(d, d) < 900.0) c = blend(c, 0x40ff80u, 120);\n"
+#if BAD
+            "  return shade(c);\n"
+#else
+            "  return c;\n"
+#endif
+            "}\n", given, 6000);
+        return;
+    }
+#endif
+    __builtin_memcpy(was, px, sizeof was);
+    for (int y = 0; y < FR_H; y++)
+        for (int x = 0; x < FR_W; x++) {
+            const int i = y * FR_W + x;
+            uint32_t c = y < 8 && x ? was[i - 1] : was[i];
+            if (fr_z[i]) {
+                int k = ((int)(FR_ZK / fr_z[i]) - given[0]) / 256;
+                c = own_mix(c, 0x8090c0, k < 0 ? 0 : k > 60 ? 60 : k);
+            }
+#define ON(i) (fr_z[i] && (fr_g[i] & 15) == 3)
+            if (x && ON(i) != ON(i - 1))
+                c = own_mix(c, 0xfff0d0, 60);
+            if (y > 200 && y < 230 && x < 320)
+                c = own_mix(c, fr_ic[i] & 0xff0000, 100);
+            if ((x - given[5999]) * (x - given[5999]) + (y - given[4097]) * (y - given[4097]) < 900)
+                c = own_mix(c, 0x40ff80, 120);
+            px[i] = c;
+        }
+}
+
 int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
 {
     uint32_t t = s.tick++;
@@ -309,12 +369,20 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
         sky_draw(&vw);
     else
         own_sky();
+    for (int i = 0; i < FR_W * FR_H; i++)   /* for own_pass: a texel only where an image is what is seen */
+        fr_ic[i] = fr_iz[i] && fr_iz[i] == fr_z[i] ? fr_ic[i] : 0;
     fr_finish(pixels);
 #if PALE
     for (uint32_t i = 0; fr_list.listed && i < fr_list.nv; i++)
         ((struct fr_lv *)(uintptr_t)fr_list.v)[i].tint = 68 | 68 << 8;
 #endif
-    fr_glow(pixels, (struct fr_glow){ .over = 150, .warm_under = 110, .warm = 12, .cool = 2, .warm_by = { 1, 2, 8 }, .cool_by = { 3, 1, 2 } });
+#if LATE
+    fr_dim(pixels, 0, 0, 1, 1, 256, 0);
+#endif
+    if ((t + 10) % 45 > 20)            /* not while the sign is seen best, for STALE */
+        own_pass(pixels, t);
+    if (!LATE)
+        fr_glow(pixels, (struct fr_glow){ .over = 150, .warm_under = 110, .warm = 12, .cool = 2, .warm_by = { 1, 2, 8 }, .cool_by = { 3, 1, 2 } });
     for (int y = 250; t % 100 < 45 && y < 280; y++)   /* a band laid before it, under it */
         for (int x = 60; x < FR_W - 60; x++)
             pixels[y * FR_W + x] = fr_mix(pixels[y * FR_W + x], 0xffa040, 150);

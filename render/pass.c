@@ -228,6 +228,27 @@ void fr_shadows(const struct view *v)
 
 /* ---- the finished picture ---- */
 
+#if RD_LIST
+/* what comes next is done before anything but a fr_paint is */
+static void in_order(void)
+{
+    if (fr_list.nop > fr_list.finished && fr_list.op[fr_list.nop - 1].kind != FR_OP_PAINT)
+        fr_list.lacks |= FR_LACKS_ORDER;
+}
+
+void fr_paint(const char *glsl, const void *data, int n)
+{
+    struct fr_op *o;
+
+    if (!fr_list.listed)
+        return;
+    in_order();
+    o = fr_list_op(FR_OP_PAINT, 0, 0, 0, 0);
+    if (o)
+        o->img = (const uint32_t *)glsl, o->v[0] = (int32_t)(uintptr_t)data, o->v[1] = n;
+}
+#endif
+
 static int spared(uint32_t c, const struct fr_spare *s)
 {
     return (c >> 8 & 255) >= s->green && (c & 255) < s->blue && (c >> 16 & 255) < s->red;
@@ -603,12 +624,12 @@ void fr_held(uint32_t *px, int32_t zoom, int up, int keep)
 #if RD_LIST
 void fr_list_glow(const struct fr_glow *k)
 {
-    struct fr_op *o = fr_list_op(FR_OP_GLOW, 0, 0, FR_W, FR_H);
+    struct fr_op *o;
 
+    in_order();                        /* only the finish's own picture is gathered, or a fr_paint's */
+    o = fr_list_op(FR_OP_GLOW, 0, 0, FR_W, FR_H);
     if (!o)
         return;
-    if (o != fr_list.op + fr_list.finished)
-        fr_list.lacks |= FR_LACKS_DRAWN;   /* only the finish's own picture is gathered */
     o->v[0] = k->over, o->v[1] = k->warm_under, o->v[2] = k->warm, o->v[3] = k->cool;
     for (int c = 0; c < 3; c++)
         o->v[4 + c] = k->warm_by[c], o->v[7 + c] = k->cool_by[c];

@@ -6,7 +6,8 @@
 //                              the browser runs on the processor, slower than the core; flopGpu(X, true)
 //                              takes that too (a check's)
 //   gpu.ready                  false while the browser has taken the context
-//   gpu.draw()                 the last listed frame, onto gpu.canvas: false if it could not
+//   gpu.draw()                 the last listed frame, onto gpu.canvas: false if it could not; it throws
+//                              what is wrong with a game's own GLSL (pass.h's fr_paint)
 //   gpu.forget()               the picture drawn last was not the one before the next (a check's, which
 //                              leaves pictures out): a fade from it takes the game's own copy, and
 //                              none fr_hold kept is laid over another
@@ -40,6 +41,8 @@
 //   says which), then a texel lit by its level, or the ramp's colour at it,
 //   the sky's colour over it by its fog, and the sky where nothing is
 //   drawn.
+// - A pass of the game's own (pass.h's fr_paint) makes the picture again by
+//   the game's GLSL, whose program is made the first time it is asked.
 // - Then pass.h's calls on the finished picture, its glow gathered and
 //   blurred in two small pictures first, and over it what the game laid,
 //   each pixel's top byte saying how much shows through (FR_CLEAR: all).
@@ -747,6 +750,23 @@ function flopGpu(X, any = false) {
         n += uint((2 - abs(x)) * (2 - abs(y))) * texelFetch(cells, clamp(p + ivec2(x, y), ivec2(0), m), 0).rg;
       o = n >> 4;
     }`;
+  /* FR_OP_PAINT: a game's pass, its GLSL after this (pass.h's fr_paint says what it has) */
+  const OWN_F = `${HEAD}
+    uniform usampler2D scene, words, texels; uniform sampler2D depths; uniform highp isampler2D given;
+    uniform ivec2 size;
+    out uvec4 o;
+    float depth(ivec2 p) { return texelFetch(depths, p, 0).r * ZONE; }
+    uint word(ivec2 p) { return texelFetch(depths, p, 0).r > 0.0 ? texelFetch(words, p, 0).r : 0u; }
+    uint texel(ivec2 p) { return texelFetch(depths, p, 0).r > 0.0 ? texelFetch(texels, p, 0).r : 0u; }
+    uvec3 seen(ivec2 p) { return texelFetch(scene, p, 0).rgb; }
+    int data(int i) { return texelFetch(given, ivec2(i & ${STORE - 1}, i / ${STORE}), 0).r; }
+    float real(int i) { return float(data(i)); }
+    vec3 real3(int i) { return vec3(data(i), data(i + 1), data(i + 2)); }
+    uvec3 rgb(uint c) { return uvec3(c >> 16, c >> 8, c) & 255u; }
+    uvec3 blend(uvec3 c, uint to, int k) { return (c * uint(256 - k) + rgb(to) * uint(k)) >> 8; }
+    uvec3 own(ivec2 p, uvec3 c);
+    void main() { ivec2 p = ivec2(gl_FragCoord.xy); o = uvec4(own(p, seen(p)), 255); }
+    `;
   const SHOW_F = `${HEAD}${OPS}
     uniform usampler2D cells, laid;
     uniform sampler2D depth; uniform float f;      /* VW_F */
@@ -1037,7 +1057,7 @@ function flopGpu(X, any = false) {
       gather: program(QUAD, GATHER_F, ["scene"]), blur: program(QUAD, BLUR_F, ["cells"]), show: program(QUAD, SHOW_F, ["scene", "cells", "laid", "ops", "depth", "held", "below"]),
       clear: program(QUAD, CLEAR_F, []), ops: texture(gl.RGBA32I, 6, 256),
       sun: program(QUAD, SUN_F, ["shares", "words", "depth", "grids"]), cast: program(CAST_V, CAST_F, ["shares", "words", "depth", "ops", "cells"]),
-      shade: program(POLY_V, SHADE_F, ["shares", "words", "depth", "images"]), cells: null, cellRows: 0, grids: null, made: [0, 0, 0], opRows: 256, last: [],
+      shade: program(POLY_V, SHADE_F, ["shares", "words", "depth", "images"]), cells: null, cellRows: 0, owns: new Map(), given: null, givenRows: 0, grids: null, made: [0, 0, 0], opRows: 256, last: [],
       table: texture(gl.RGBA32UI, 1024, 1), lut: texture(gl.R32UI, 256, 65), verts: gl.createBuffer(), tris: gl.createBuffer(), vao: gl.createVertexArray(),
       none: gl.createVertexArray() };
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -1302,6 +1322,26 @@ function flopGpu(X, any = false) {
     return true;
   }
 
+  /* a game's pass, the op at o in u32: R.scene made again by it */
+  function own(o, w, h) {
+    const glsl = u32[o + 6], p = u32[o + 7] >> 2, n = u32[o + 8], rows = Math.ceil(n / STORE), to = extra("own", gl.RGBA8UI);
+    let prog = R.owns.get(glsl);
+    if (!prog) {
+      const text = new TextDecoder().decode(u8.slice(glsl, u8.indexOf(0, glsl)));
+      R.owns.set(glsl, prog = program(QUAD, OWN_F + text, ["scene", "words", "texels", "depths", "given"]));
+    }
+    if (rows > R.givenRows) gl.deleteTexture(R.given), R.given = texture(gl.R32I, STORE, R.givenRows = rows);
+    gl.bindTexture(gl.TEXTURE_2D, R.given);
+    const all = new Int32Array(mem.buffer, 4 * p, n), whole = Math.floor(n / STORE), left = n % STORE;
+    if (whole) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, STORE, whole, gl.RED_INTEGER, gl.INT, all);
+    if (left) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, whole, left, 1, gl.RED_INTEGER, gl.INT, all, whole * STORE);
+    const made = pass(to.f, w, h, prog, [R.scene, R.drawn, R.texel, R.depth, R.given]);
+    gl.uniform2i(prog.at.size, w, h);
+    made.go();
+    const [t, f] = [R.scene, R.frames[1]];         /* the one made is the picture now */
+    R.frames[R.frames.indexOf(to.f, 2)] = f, R.frames[1] = to.f, R.scene = to.t, to.t = t, to.f = f;
+  }
+
   /* ---- a sized picture, from its finish on ---- */
 
   /* what the game laid, the bands that hold anything and those that did */
@@ -1416,7 +1456,7 @@ function flopGpu(X, any = false) {
     if (laid) lay(w, h, laid, X.web_pixels());
     else words(R.laid, w, h, X.web_pixels());
 
-    let seen = R.scene;                            /* the world, finished */
+    let seen;                                      /* the world, finished */
     if (empty) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, R.frames[1]);
       gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 1]);
@@ -1469,6 +1509,8 @@ function flopGpu(X, any = false) {
       seen = finished(w, h, tilted ? [top, bottom, fall, most] : null, sat, [wx0, wy0, wx1, wy1], nblend);
     }
     }
+    for (let i = nfinished; i < nop && u32[(op >> 2) + 24 * i] === 36; i++) own((op >> 2) + 24 * i, w, h);
+    seen ??= R.scene;
     if (glow) {
       const gather = pass(R.frames[2], (w + 7) >> 3, (h + 7) >> 3, R.gather, [R.scene]);
       gl.uniform4ui(R.gather.at.k, ...glow);

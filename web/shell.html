@@ -194,11 +194,12 @@ else if (X.web_arm) {
 function draw() {
   const lacks = X.web_arm ? X.web_listed() : -1;
   if (lacks >= 0) {
-    if (!lacks && gpu && gpu.draw()) { g.drawImage(gpu.canvas, 0, 0); return; }
+    let wrong = lacks ? "a frame lacks " + lacks : "its images do not fit the GPU";
+    try { if (!lacks && gpu && gpu.draw()) { g.drawImage(gpu.canvas, 0, 0); return; } } catch (e) { wrong = e.message; }
     /* this frame is in the list alone: the last picture stays up for it, and
        the core draws the next, until the context is back or, for a frame the
        GPU cannot show, from here on */
-    if (gpu && gpu.ready) gpu = null, drawnBy = lacks ? "a frame lacks " + lacks : "its images do not fit the GPU";
+    if (gpu && gpu.ready) gpu = null, drawnBy = wrong;
     return;
   }
   const n = picW * picH;
