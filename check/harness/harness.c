@@ -41,7 +41,8 @@
    joined by ',': a key by its name (a to z, 0 to 9, space, enter,
    escape, tab, backspace, up, down, left, right, lshift, rshift, lctrl,
    rctrl, lalt, ralt, f1 to f12), a mouse button (lmb, rmb, mmb, mback,
-   mforward), a button of pad 0 (pad, which only puts a pad in slot 0; pad.a, pad.b, pad.x,
+   mforward), a button of pad 0 (pad, which only puts a pad in slot 0;
+   pad.ds, which puts a DualSense there; pad.a, pad.b, pad.x,
    pad.y, pad.lb, pad.rb, pad.start, pad.back, pad.up, pad.down,
    pad.left, pad.right), a stick or a trigger of pad 0 at a value
    (pad.lx=V, pad.ly=V, pad.rx=V, pad.ry=V, pad.lt=V, pad.rt=V), or what
@@ -173,6 +174,8 @@ static int held(struct flop_input *in, const char *w, int *once)
         if (w[3] != '.')
             return -1;
         w += 4;
+        if (!strcmp(w, "ds"))
+            return p->kind = FLOP_KIND_DUALSENSE, 0;
         for (i = 0; i < sizeof PAD / sizeof *PAD; i++)
             if (!strcmp(w, PAD[i].name))
                 return p->buttons |= PAD[i].bit, 0;

@@ -45,6 +45,7 @@ tests/sky
 tests/whole
 tests/roll
 tests/jolt
+tests/hand
 tests/hold
 tests/particle
 tests/place
@@ -86,6 +87,7 @@ What each check holds:
 - `tests/whole`: a picture drawn whole (`RD_WHOLE`) at six sizes, each held to the same picture built at that size.
 - `tests/roll`: the view that rolls (`RD_ROLL`), held to sums in double.
 - `tests/jolt`: the feel of a blow (`base/jolt.h`), built freestanding.
+- `tests/hand`: what the player last used, the keys, the mouse or a pad (`base/hand.h`).
 - `tests/hold`: a DualSense's triggers and rumble held while another program writes to it too (`base/ds5.c`), on a controller made of bytes.
 - `tests/particle`: particles (`render/particle.h`), moving and drawn, built freestanding.
 - `tests/place`: a sound placed in 3D (`sound/place.h`), built freestanding.

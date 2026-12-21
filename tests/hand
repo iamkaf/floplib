@@ -1,0 +1,12 @@
+#!/bin/sh
+# tests/hand: what is in the player's hand (base/hand.h), by tests/hand.c,
+# built by gcc and by clang, each run. Run from the repository's root;
+# into build/hand/.
+set -eu
+out=build/hand
+mkdir -p "$out"
+for cc in gcc clang; do
+    $cc -O2 -Wall -Wextra -Werror -include example/manifest.h -I . -o "$out/hand-$cc" tests/hand.c
+    "$out/hand-$cc"
+done
+echo "ok: tests/hand"
