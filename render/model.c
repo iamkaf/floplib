@@ -507,9 +507,16 @@ int md_recolour(const struct md_tint *t, int n)
         uint8_t base[4] = { img_base[i][0], img_base[i][1], img_base[i][2], img_base[i][3] };
         int tx = img_tex[i], j, differ = 0;
         map[i] = (uint16_t)i;
+        int whole = -1;
         for (k = 0; k < n; k++)        /* the material's own colour: the last entry that names it */
             if (t[k].from == MD_WHOLE && (!t[k].name || (img_name[i] && same(img_name[i], t[k].name))))
-                base[0] = (uint8_t)(t[k].to >> 16), base[1] = (uint8_t)(t[k].to >> 8), base[2] = (uint8_t)t[k].to;
+                whole = k;
+        for (k = 0; k < n && whole < 0 && tx < 0; k++)   /* a flat one: else the first swap of its colour */
+            if (t[k].from == ((uint32_t)base[0] << 16 | (uint32_t)base[1] << 8 | base[2])
+                && (!t[k].name || (img_name[i] && same(img_name[i], t[k].name))))
+                whole = k;
+        if (whole >= 0)
+            base[0] = (uint8_t)(t[whole].to >> 16), base[1] = (uint8_t)(t[whole].to >> 8), base[2] = (uint8_t)t[whole].to;
         for (c = 0; c < img_n[i]; c++) {
             uint32_t p = tx < 0 ? 0xffffffffu : txs[tx].pal[c];
             for (k = 0; k < n && tx >= 0; k++)   /* a colour of its texture's: the first entry that names it */

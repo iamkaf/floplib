@@ -43,8 +43,9 @@
    - from 0xRRGGBB: that colour of the material's texture, as the .glb's
      image has it, is to (a palette swap), then times the material's own
      colour as ever, its alpha as it was. The three club colours of an
-     atlas of shirt patterns, a crowd's mosaic. A material with no
-     texture has none.
+     atlas of shirt patterns, a crowd's mosaic. Of a material with no
+     texture, its own colour, if it is that: a whole place's palette
+     changed for another, whatever its materials are named.
 
    The last MD_WHOLE entry naming a material holds, and the first swap
    naming a colour of it. md_recolour gives the set's number, 1 on, or 0
@@ -270,7 +271,7 @@ int md_socket(int k, const char *name, struct flm_trs *trs);
 #define MD_WHOLE 0xff000000u           /* md_tint's from: the material's own colour */
 struct md_tint {
     const char *name;                  /* the material's, or 0 for every one */
-    uint32_t from;                     /* MD_WHOLE, or a colour of its texture's, 0x00RRGGBB */
+    uint32_t from;                     /* MD_WHOLE, or a colour of its texture's, or a flat one's own, 0x00RRGGBB */
     uint32_t to;                       /* what it becomes, 0x00RRGGBB */
 };
 int md_recolour(const struct md_tint *t, int n);   /* a set's number, 1 on, or 0 with no room */

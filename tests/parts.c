@@ -11,7 +11,8 @@
    at 0 and moved; under the place's light (md_light) made before the set
    and after; with mips (md_mipmap) made before and after, far off; and
    two sets in one frame on two posed bodies (md_draw_posed), which a
-   sized picture's bands draw from an early job. A set left unchosen, and
+   sized picture's bands draw from an early job. A flat material found by its
+   own colour draws as one named, and its name goes first. A set left unchosen, and
    one whose number is gone (md_recolour_clear), draw the models' own
    colours; the sets run out at MD_SETS, and a set with no room keeps
    nothing.
@@ -283,6 +284,31 @@ static void colours(void)
         check("under the place's light, the set made before it", swap, 4, 0x806040, 0, 1, 0, 6);
         check("with mips, far off, the set made after them", swap, 4, 0xffffff, 4, 0, 0, 30);
         check("with mips, far off, the set made before them", swap, 4, 0xffffff, 4, 1, 0, 30);
+    }
+
+    /* a flat material found by its own colour: as naming it would, and its name's own entry over a swap */
+    {
+        int f = -1;
+        for (int i = 0; i < nimg; i++)
+            f = img_name[i] && !strcmp(img_name[i], "paint") && img_tex[i] < 0 ? i : f;
+        if (f < 0)
+            fail("the car's paint is not flat");
+        else {
+            uint32_t was = (uint32_t)img_base[f][0] << 16 | (uint32_t)img_base[f][1] << 8 | img_base[f][2];
+            const struct md_tint flat[] = { { 0, was, 0x2060c0 } }, both[] = { { "paint", MD_WHOLE, 0x2060c0 }, { 0, was, 0xf0e010 } };
+            static uint32_t named[FR_MAX_W * FR_MAX_H];
+            const struct md_tint *sets[] = { paint, flat, both };
+            for (int k = 0; k < 3; k++) {
+                reload();
+                md_colours = md_recolour(sets[k], k == 2 ? 2 : 1);
+                if (md_colours != 1)
+                    fail("a set was not made");
+                scene(k ? px : named, 6);
+                md_colours = 0;
+                if (k && differ(px, named))
+                    fail(k == 1 ? "a flat material swapped by its colour is not as named" : "a swap over a flat material's name");
+            }
+        }
     }
 
     /* one whose number is gone, after md_recolour_clear: the models' own */
@@ -787,7 +813,7 @@ int main(int argc, char **argv)
         baked();
     }
     attach();
-    fails += changed(RD_BANDS ? 0x592870acu : 0x00245125u);
+    fails += changed(RD_BANDS ? 0x8cc42657u : 0x3521440au);
     if (fails)
         printf("parts: %d failed, hash %08x\n", fails, pictures);
     else
