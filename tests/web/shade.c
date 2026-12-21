@@ -13,7 +13,8 @@
    (dr_tex), and for a while stretched as the eye's travel has it
    (tex_motion). By turns the ground and what stands on it are darkened
    first, and what comes after by a second sh_light, with a patch laid on
-   them in between.
+   them in between. And half the time a pass of the place's own (pass.h's
+   fr_paint) colours the picture by the level its shadows leave.
 
    Broken on purpose, for the check to fail: -DSTILL=1 does not say that the
    levels were made again; -DAREA=1 has a part ask its own shadow (sh_area),
@@ -23,6 +24,7 @@
 #include "render/draw.h"
 #include "render/frame.h"
 #include "render/list.h"
+#include "render/pass.h"
 #include "render/place.h"
 #include "render/scene.h"
 #include "render/shadow.h"
@@ -299,6 +301,17 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
 #endif
     sky_draw(&vw);
     fr_finish(pixels);
+    if (t % 80 < 40)
+        return 0;
+#if RD_LIST
+    if (fr_list.listed) {
+        fr_paint("uvec3 own(ivec2 p, uvec3 c) { return depth(p) > 0.0 ? blend(c, 0x3060ffu, int(level(p)) / 2) : c; }", 0, 0);
+        return 0;
+    }
+#endif
+    for (int i = 0; i < FR_W * FR_H; i++)
+        if (fr_z[i])
+            pixels[i] = fr_mix(pixels[i], 0x3060ff, (int)(fr_g[i] >> 8 & 255) / 2) & 0xffffff;
     return 0;
 }
 

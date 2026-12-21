@@ -1,7 +1,8 @@
 /* list.c: the frame kept as a list (render/list.h) is the picture. Frames
    of random polygons, walls and floors near and far, through every edge of
    the view and behind the eye, plain, glowing, fogged, with images that
-   repeat, cut out and have mips, the sun's share in some, and patches and
+   repeat, cut out and have mips, seen at a slant with up to four taps, a
+   faces' word on each, the sun's share in some, and patches and
    shadows lying on them, are drawn; then listed; then the list is
    drawn back through dr_poly, its corners as they are in it. The picture
    drawn back is the one drawn, to the pixel. A listed frame leaves the
@@ -31,7 +32,7 @@ void sh_dark(uint32_t *g)                /* shadow.c's rule, the levels of a ram
 #define FRAMES 60
 #define POLYS  400
 #define GLOWS  3                       /* this ramp glows */
-static uint32_t drawn[FR_W * FR_H];
+static uint32_t drawn[FR_W * FR_H], faces[FR_W * FR_H];
 static struct view vw;
 static uint32_t seed;
 
@@ -84,11 +85,13 @@ static void poly(void)
     if (kind < 4) {
         dr_img = img + kind % 3;
         dr_img_lod = kind == 3 ? 1 : 15;
+        dr_img_aniso = 1 + (int)rnd(4);
+        dr_nrm = rnd(1 << 30) + 1;
     }
     dr_s = kind & 1 ? (int32_t)rnd(160) : -1;
     dr_poly(d, n, ramp, (int)rnd(2) | DR_FLAT | (kind == 7 ? DR_FOG : 0) | (kind == 6 ? DR_OWN : 0));
     dr_img = 0;
-    dr_img_lod = 15;
+    dr_img_lod = 15, dr_img_aniso = 1;
     dr_s = -1;
     if (kind == 5 || kind == 2) {      /* a patch on it, or a shadow, from corner to middle */
         for (int i = 1; i < n; i++)
@@ -114,6 +117,7 @@ static void frame(int f, uint32_t *to)
     vw_set(&vw, 0, 0, -2 * FX_M, (uint32_t)span(4000), span(3000));
     fr_clear();
     dr_begin();
+    memset(faces, 0, sizeof faces);
     for (int i = 0; i < POLYS; i++)
         poly();
     sky();
@@ -121,7 +125,7 @@ static void frame(int f, uint32_t *to)
 }
 
 #if RD_LIST
-static uint32_t listed[FR_W * FR_H], back[FR_W * FR_H];
+static uint32_t listed[FR_W * FR_H], back[FR_W * FR_H], was[FR_W * FR_H];
 
 /* The list through dr_poly again: its light and its fog are worked out, so
    DR_OWN and no lamp; a glow's fog, halved in it, is doubled for dr_poly
@@ -148,14 +152,14 @@ static void draw_back(void)
             const struct fr_limg *p = l->img + (o->im & 0xffff) - 1;
             m = (struct dr_img){ p->px, p->pal, p->wlog, p->hlog, p->cutoff, p->mips, p->mip, p->changed };
             dr_img = &m;
-            dr_img_lod = (int)(o->im >> 16 & 15);
+            dr_img_lod = (int)(o->im >> 16 & 15), dr_img_aniso = o->taps, dr_nrm = o->face;
         }
         dr_decal = shade ? ramp : 0;   /* its ramp's bits say how near */
         dr_s = (int32_t)(o->w >> 24);
         dr_poly_any(d, 3, ramp, DR_OWN | DR_FLAT, 0);
         dr_decal = 0, dr_s = -1;
         dr_img = 0;
-        dr_img_lod = 15;
+        dr_img_lod = 15, dr_img_aniso = 1;
     }
     dr_lay = 0;
     sky();
@@ -169,6 +173,7 @@ int main(void)
     uint32_t tris = 0, imgs = 0;
 
     images();
+    dr_nbuf = faces;
     vw_set(&vw, 0, 0, 0, 0, 0);
     pl.glow = 1u << GLOWS;
     pl.far = 20 * FX_M;
@@ -185,7 +190,8 @@ int main(void)
         frame(f, drawn);
         remember(drawn);
 #if RD_LIST
-        int off = 0, clear = 0, skies = 0, fogs = 0;
+        int off = 0, clear = 0, skies = 0, fogs = 0, others = 0;
+        memcpy(was, faces, sizeof was);
         fr_list_arm(1);
         frame(f, listed);
         fr_list_arm(0);
@@ -195,15 +201,17 @@ int main(void)
         }
         tris += fr_list.ntri / 3, imgs += fr_list.nimg;
         const uint32_t *under = fr_list.sky;
+        memset(faces, 0, sizeof faces);
         draw_back();
         for (int i = 0; i < FR_W * FR_H; i++) {
             off += back[i] != drawn[i];
+            others += faces[i] != was[i];
             clear += listed[i] != FR_CLEAR;
             skies += !fr_z[i] && (under[i] & 0xffffff) != drawn[i];
             fogs += fr_g[i] >> (fr_z[i] ? 24 : 8) << 24 != (under[i] & 0xff000000u);
         }
-        if (off || clear || skies || fogs || fr_list.listed) {
-            printf("FAIL frame %d: %d pixels drawn back are not the picture's, %d of the sky's are not, %d of its fog's, %d not left clear\n", f, off, skies, fogs, clear);
+        if (off || others || clear || skies || fogs || fr_list.listed) {
+            printf("FAIL frame %d: %d pixels drawn back are not the picture's, %d have another face's word, %d of the sky's are not, %d of its fog's, %d not left clear\n", f, off, others, skies, fogs, clear);
             fails++;
         }
 #endif

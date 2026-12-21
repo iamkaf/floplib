@@ -33,7 +33,7 @@ for cc in gcc clang; do
     fi
     for list in 0 1; do
         # shellcheck disable=SC2086
-        $cc -O2 -Wall -Wextra -Werror -DRD_CLEAN=1 -DRD_LIST=$list -I tests -I . -o "$out/list-$list" tests/list.c $files -lm
+        $cc -O2 -Wall -Wextra -Werror -DRD_CLEAN=1 -DRD_LIST=$list -DRD_FACE=1 -I tests -I . -o "$out/list-$list" tests/list.c $files -lm
     done
     without=$("$out/list-0")
     with=$("$out/list-1") || { echo "$with"; exit 1; }

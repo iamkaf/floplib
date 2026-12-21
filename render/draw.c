@@ -2018,7 +2018,7 @@ static void list_poly(const struct dv *v, const struct sv *s, int n, int ramp, c
     struct fr_lv *o;
 
     fr_list.lacks |= (!img && st->soft ? FR_LACKS_LAID : 0)
-        | (img && st->aniso > 1 && img->mips && !img->cutoff ? FR_LACKS_SLANT : 0) | (dr_mark || dr_nbuf ? FR_LACKS_READ : 0)
+        | (dr_mark || (dr_nbuf && !RD_FACE) ? FR_LACKS_READ : 0)
         | (st->on && share(st, ramp) == 255 ? FR_LACKS_SHADOW : 0) | (tx && !img && flat ? FR_LACKS_FINISH : 0);
     const int shade = st->decal && !img && !st->lay, lay = st->lay && !img;
     uint8_t at[GROWN], by[GROWN];
@@ -2061,6 +2061,10 @@ static void list_poly(const struct dv *v, const struct sv *s, int n, int ramp, c
 #if RD_TINT
         o[k].tint = (uint32_t)s[i].rg >> 16 | (uint32_t)s[i].bg >> 16 << 8;
 #endif
+#if RD_FACE
+        o[k].face = img && dr_nbuf ? dr_nrm : 0;
+#endif
+        o[k].taps = img && st->aniso > 1 && !img->cutoff ? (uint16_t)(st->aniso > 2 ? 4 : 2) : 1;
     }
 }
 #endif

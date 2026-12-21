@@ -38,6 +38,10 @@
    - RD_TINT: 1 for RGB light on images (draw.h, model.h). Like
      RD_ROLL, define it in the manifest so all files see the same
      struct dv. Default 0, a single light level.
+   - RD_FACE: 1 where a list (RD_LIST) keeps the faces' word with each
+     polygon (draw.h's dr_nbuf), for a game that lights its picture
+     itself: pass.h's fr_paint reads it back as face(p). A picture of one
+     size's; read only with RD_LIST. Define it in the manifest. Default 0.
    - RD_ROLL: 1 for a view that rolls (view.h): an eye that faces any
      way, upside down included. It changes struct view, so it is defined
      where every file sees it before view.h, the game's manifest, not

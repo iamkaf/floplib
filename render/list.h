@@ -74,6 +74,9 @@
 #ifndef FR_LIST_CUTS
 #define FR_LIST_CUTS 512
 #endif
+#ifndef RD_FACE                        /* game.h's */
+#define RD_FACE 0
+#endif
 #define FR_CLEAR 0xff000000u           /* a pixel the game has not laid anything on: its top byte, how much of the picture shows through */
 
 /* A corner: where, in the eye's frame (Q12 metres); w, its polygon's ramp
@@ -101,7 +104,13 @@
    FR_HAS_DEPTH: the last corner of each triangle (unique in a fan)
    carries its inverse depth at pixel (0, 0) and steps per column and
    row, each Q16 split into whole and fractional parts. A zero plane
-   leaves depth to the back end (a laid face or fr_list_far). */
+   leaves depth to the back end (a laid face or fr_list_far). After them,
+   taps: the most its image takes along a slant (draw.h's dr_img_aniso).
+   FR_HAS_FACE, RD_FACE's: the faces' word (draw.h's dr_nrm), of a polygon
+   with an image drawn while dr_nbuf was set, or 0. */
+#if RD_FACE && RD_BANDS
+#error "RD_FACE: a sized picture keeps no faces' word"
+#endif
 struct fr_lv {
     int32_t r, u, a;
     uint32_t w;
@@ -113,12 +122,16 @@ struct fr_lv {
 #if RD_TINT
     uint32_t tint;
 #endif
+#if RD_FACE
+    uint32_t face;
+#endif
     uint32_t z[3];
-    uint16_t frac[3], pad;
+    uint16_t frac[3], taps;
 };
 #define FR_HAS_BOX  1
 #define FR_HAS_TINT 2
 #define FR_HAS_DEPTH 4
+#define FR_HAS_FACE 8
 /* An image of this frame's: draw.h's struct dr_img as it was, its texels
    and colours where the game keeps them. What it names is as it was the
    last time while `changed` is (dr_img_changed). */
@@ -216,8 +229,7 @@ struct fr_sun {
 #define FR_LACKS_ROOM     1            /* a polygon past its room */
 #define FR_LACKS_FINISH   2            /* the dither, the flat finish of a picture of one size or a material on it, the roll, colours of their own */
 #define FR_LACKS_LAID     8            /* dr_soft */
-#define FR_LACKS_SLANT    16           /* dr_img_aniso's taps */
-#define FR_LACKS_READ     64           /* dr_mark or dr_nbuf, which the game reads back */
+#define FR_LACKS_READ     64           /* dr_mark, which the game reads back, or dr_nbuf in a build without RD_FACE */
 #define FR_LACKS_SHADOW   128          /* a town's (place.h's city), a painted card's, a part's own by sh_area (shadow.h), or sh_light past FR_LIST_SUNS */
 #define FR_LACKS_DRAWN    256          /* something that filled fr_z by itself, not through dr_poly */
 #define FR_LACKS_ORDER    512          /* fr_glow or fr_paint after another pass on the finished picture */

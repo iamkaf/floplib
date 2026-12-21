@@ -281,7 +281,9 @@ chmod +x "$g/core-build"
 printf '[{"tick": 60, "key": "KeyW", "down": true}, {"tick": 100, "key": "KeyW", "down": false}]\n' > "$g/steps.json"
 # And the same place over a tape of 300 ticks, the walk given by it, by
 # web/tape.mjs: the place as it is passes, and with its images lit by two
-# colours (RD_TINT); the tint kept from the list fails, and the sign not said.
+# colours (RD_TINT); the tint kept from the list fails, and the sign not said;
+# and with its images at a slant and a word a face (RD_FACE), either kept
+# from the list fails.
 # DEPTH draws pairs of nearly coincident triangles, one pair a tick. And
 # tests/web/shade.c's, with every shadow the renderer casts and its
 # materials: as it is it passes; its levels made again and not said, it fails; and a shadow the
@@ -303,8 +305,8 @@ for (let t = 0; t < 300; t++) {
 writeFileSync(process.argv[3], Buffer.concat(tape));
 EOF
 asks=$(sed -n 's/^WEB .*\(gpu_[a-z]*\)(.*/--export=\1/p' tests/web/gpu.c | tr '\n' ' ')
-for broken in "" -DDEPTH=1 -DRD_TINT=1 "-DRD_TINT=1 -DPALE=1" -DSTALE=1 -DSHADE=1 "-DSHADE=1 -DSTILL=1" "-DSHADE=1 -DAREA=1" -DLATE=1 -DBAD=1; do
-    case $broken in ""|-DDEPTH=1|-DRD_TINT=1|-DSHADE=1) want='^ok gpu: 300 ticks alike' ;; *AREA*) want='^FAIL gpu: Error: tick 1: the frame lacks 128 ' ;; *LATE*) want='^FAIL gpu: Error: tick [0-9]*: the frame lacks 512 ' ;; *BAD*) want="^FAIL gpu: Error: web/gpu.js: .*'shade'" ;; *) want='^FAIL gpu: 300 ticks alike' ;; esac
+for broken in "" -DDEPTH=1 -DRD_TINT=1 "-DRD_TINT=1 -DPALE=1" -DRD_FACE=1 "-DRD_FACE=1 -DBLANK=1" "-DRD_FACE=1 -DSTRAIGHT=1" -DSTALE=1 -DSHADE=1 "-DSHADE=1 -DSTILL=1" "-DSHADE=1 -DAREA=1" -DLATE=1 -DBAD=1; do
+    case $broken in ""|-DDEPTH=1|-DRD_TINT=1|-DRD_FACE=1|-DSHADE=1) want='^ok gpu: 300 ticks alike' ;; *AREA*) want='^FAIL gpu: Error: tick 1: the frame lacks 128 ' ;; *LATE*) want='^FAIL gpu: Error: tick [0-9]*: the frame lacks 512 ' ;; *BAD*) want="^FAIL gpu: Error: web/gpu.js: .*'shade'" ;; *) want='^FAIL gpu: 300 ticks alike' ;; esac
     rm -rf "$g/tape"
     (cd "$g" && BROKEN=$broken "$fl/web/build" --game --gpu --link "$asks" --data GPU.DAT manifest.h tape >/dev/null) ||
         { echo "FAIL web check: web/build --gpu --link did not build the GPU's place with '$broken'"; exit 1; }

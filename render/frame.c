@@ -774,7 +774,7 @@ static void list_begin(void)
         return;
     fr_list = (struct fr_list){ .v = list_v, .tri = list_tri, .img = list_img, .op = list_op, .cut = list_cut, .cells = list_cells,
                                 .w = FR_W, .h = FR_H, .f = VW_F, .kept = fr_list.kept, .stride = sizeof(struct fr_lv),
-                                .has = FR_HAS_DEPTH | (RD_BANDS ? FR_HAS_BOX : 0) | (RD_TINT_LIST ? FR_HAS_TINT : 0) };
+                                .has = FR_HAS_DEPTH | (RD_BANDS ? FR_HAS_BOX : 0) | (RD_TINT_LIST ? FR_HAS_TINT : 0) | (RD_FACE ? FR_HAS_FACE : 0) };
 #if !RD_BANDS
     fr_list.sky = list_sky;
 #endif

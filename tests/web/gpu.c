@@ -25,6 +25,11 @@
    -DLATE=1 calls fr_paint after another pass, which the list says it lacks;
    -DBAD=1 gives it GLSL that is not.
 
+   With -DRD_FACE=1 the images are seen at a slant with four taps (draw.h's
+   dr_img_aniso) and each face has a word of its own (dr_nbuf), which
+   own_pass colours it by; and -DBLANK=1 then keeps the words from the
+   list, -DSTRAIGHT=1 the taps, for the check to fail.
+
    With -DRD_TINT=1 every image on a face is lit by two colours (draw.h's
    DR_TINT); and -DPALE=1 then keeps the tint from the list, its corners
    saying there is none, for the check to fail.
@@ -49,6 +54,15 @@
 #endif
 #ifndef PALE
 #define PALE 0
+#endif
+#ifndef RD_FACE
+#define RD_FACE 0
+#endif
+#ifndef BLANK
+#define BLANK 0
+#endif
+#ifndef STRAIGHT
+#define STRAIGHT 0
 #endif
 #ifndef LATE
 #define LATE 0
@@ -80,6 +94,10 @@ static uint32_t shade(uint32_t rgb, uint32_t k)   /* rgb at k of 256, opaque */
 {
     return 0xff000000u | ((rgb & 0xff00ff) * k >> 8 & 0xff00ff) | ((rgb & 0xff00) * k >> 8 & 0xff00);
 }
+
+#if RD_FACE
+static uint32_t faces[FR_W * FR_H];
+#endif
 
 static void sign(uint32_t n)
 {
@@ -146,6 +164,9 @@ static void face(const int32_t p[4][3], int32_t us, int32_t vs, const struct dr_
         d[i].rg = (int16_t)(i == 1 || i == 2 ? 56 : -64), d[i].bg = (int16_t)(i >> 1 ? -60 : 40);
 #endif
     }
+#if RD_FACE                            /* one of its place, mid-tones */
+    dr_nrm = 0x1000000 | (fx_hash((uint32_t)(p[0][0] >> 6), (uint32_t)(p[0][1] + p[0][2]) >> 6) & 0x7f7f7f);
+#endif
     dr_img = im;
 #if RD_TINT
     dr_poly(d, 4, ramp, DR_FLAT | DR_TINT);
@@ -199,6 +220,9 @@ void flop_init(void)
     pl.sun_yaw = 2500, pl.sun_up = 700;
     images();
     sign(0);
+#if RD_FACE
+    dr_nbuf = faces, dr_img_aniso = 4;
+#endif
 }
 void flop_screen(uint32_t most) { (void)most; }
 const void *flop_icon(uint32_t side) { (void)side; return 0; }
@@ -256,6 +280,9 @@ static void own_pass(uint32_t *px, uint32_t t)
             "  float z = depth(p);\n"
             "  if (z > 0.0) c = blend(c, 0x8090c0u, clamp((int(floor(ZK / z)) - data(0)) / 256, 0, 60));\n"
             "  if (p.x > 0 && ((word(p) & 15u) == 3u) != ((word(p - ivec2(1, 0)) & 15u) == 3u)) c = blend(c, 0xfff0d0u, 60);\n"
+#if RD_FACE
+            "  if ((face(p) >> 24) != 0u) c = blend(c, face(p) & 0xffffffu, 90);\n"
+#endif
             "  if (p.y > 200 && p.y < 230 && p.x < 320) c = blend(c, texel(p) & 0xff0000u, 100);\n"
             "  vec2 d = vec2(p) - vec2(real(5999), real(4097));\n"
             "  if (dot(d, d) < 900.0) c = blend(c, 0x40ff80u, 120);\n"
@@ -280,6 +307,10 @@ static void own_pass(uint32_t *px, uint32_t t)
 #define ON(i) (fr_z[i] && (fr_g[i] & 15) == 3)
             if (x && ON(i) != ON(i - 1))
                 c = own_mix(c, 0xfff0d0, 60);
+#if RD_FACE
+            if (fr_z[i] && faces[i] >> 24)
+                c = own_mix(c, faces[i] & 0xffffff, 90);
+#endif
             if (y > 200 && y < 230 && x < 320)
                 c = own_mix(c, fr_ic[i] & 0xff0000, 100);
             if ((x - given[5999]) * (x - given[5999]) + (y - given[4097]) * (y - given[4097]) < 900)
@@ -369,9 +400,19 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
         sky_draw(&vw);
     else
         own_sky();
-    for (int i = 0; i < FR_W * FR_H; i++)   /* for own_pass: a texel only where an image is what is seen */
+    for (int i = 0; i < FR_W * FR_H; i++)   /* for own_pass: a texel, and a face's word, only where an image is what is seen */
         fr_ic[i] = fr_iz[i] && fr_iz[i] == fr_z[i] ? fr_ic[i] : 0;
+#if RD_FACE
+    for (int i = 0; i < FR_W * FR_H; i++)
+        faces[i] = fr_iz[i] && fr_iz[i] == fr_z[i] ? faces[i] : 0;
+#endif
     fr_finish(pixels);
+#if BLANK || STRAIGHT
+    for (uint32_t i = 0; fr_list.listed && i < fr_list.nv; i++) {
+        struct fr_lv *o = (struct fr_lv *)(uintptr_t)fr_list.v + i;
+        o->face = BLANK ? 0 : o->face, o->taps = STRAIGHT ? 1 : o->taps;
+    }
+#endif
 #if PALE
     for (uint32_t i = 0; fr_list.listed && i < fr_list.nv; i++)
         ((struct fr_lv *)(uintptr_t)fr_list.v)[i].tint = 68 | 68 << 8;

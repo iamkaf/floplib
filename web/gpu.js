@@ -102,8 +102,13 @@ function flopGpu(X, any = false) {
     out vec2 rb;
 #endif
     layout(location = 6) in uvec3 whole;
-    layout(location = 7) in uvec3 frac;
+    layout(location = 7) in uvec4 frac;            /* and list.h's taps */
+#ifdef FACE
+    layout(location = 8) in uint faces;            /* FR_HAS_FACE's */
+    flat out uint side;
+#endif
     flat out uvec3 zWhole, zFrac;
+    flat out uint taps;
     uniform vec3 view;                             /* the picture's width, its height, VW_F */
     uniform float slack;                           /* not 0: these lie on what is drawn */
     uniform usampler2D images;
@@ -115,7 +120,10 @@ function flopGpu(X, any = false) {
     void main() {
       /* where it lands, 1/256 pixel, cut to whole ones as setup() does; row 0, the picture's top, is the first */
       vec2 p = trunc(at3.xy * view.z * 256.0 / at3.z) * vec2(1, -1);
-      zWhole = whole, zFrac = frac;
+      zWhole = whole, zFrac = frac.xyz, taps = frac.w;
+#ifdef FACE
+      side = faces;
+#endif
       float z = at3.z;
       if (slack > 0.0) p += 32.0 - vec2(image & 1u, image >> 1 & 1u) * 64.0, z = ZK / st.x;
       gl_Position = vec4(p / (view.xy * 128.0) * z, 0, z);
@@ -156,6 +164,12 @@ function flopGpu(X, any = false) {
     uniform usampler2D bytes, words;
     uniform sampler2D under; uniform float slack;  /* the depth these lie on; how near it they must be, beside their slope's share: 0, they do not lie */
     layout(location = 0) out uint word; layout(location = 1) out uint texel; layout(location = 2) out uint share;
+#ifdef FACE
+    flat in uint side; layout(location = 3) out uint face;
+#endif
+    flat in uint taps;
+    /* draw.c's taps along a pixel's longer step on the image, r its square and rs the shorter's: how many */
+    int slanted(float r, float rs) { return taps < 2u || r < 4.0 || r < 4.0 * rs ? 1 : taps > 2u && r >= 16.0 && r >= 16.0 * rs ? 4 : 2; }
     uniform uint tiles; uniform uint mats[9];      /* where tex.h's tiles are in bytes, and each one's contrast */
     /* a material's texel at t, 1/256 texel, of its smaller copy m */
     int tile(uint a, ivec2 t, int m) {
@@ -207,7 +221,7 @@ function flopGpu(X, any = false) {
       int t = int(wa + wb == 65536u ? wb >> 8 : (wb << 8) / (wa + wb));
       return lerp2(four(ca), four(cb), uint(max(((t - 128) * k >> 8) + 128, 0)));
     }
-    uvec4 bilinear(uint l, int k) {
+    uvec4 bilinear(vec2 uv, uint l, int k) {
       uint wl = img.w & 255u, hl = img.w >> 8 & 255u;
       vec2 q = uv / float(1u << l) - 0.5, whole = floor(q);
       uvec2 f = uvec2((q - whole) * 256.0);
@@ -226,6 +240,15 @@ function flopGpu(X, any = false) {
 #define FAR(X, Y) four(at(words, n + uint(Y) * (1u << wl >> l) + uint(X)))
       return lerp2(lerp2(FAR(a.x, a.y), FAR(b.x, a.y), f.x), lerp2(FAR(a.x, b.y), FAR(b.x, b.y), f.x), f.y);
     }
+    vec2 patched(vec2 q) { return keep.x != 0u || keep.y != 0xffffffffu ? clamp(q, vec2(keep.x & 65535u, keep.x >> 16), vec2(keep.y & 65535u, keep.y >> 16) + 0.999) : q; }
+#else
+    uint one(vec2 at2, uint l) {                   /* the texel there of its smaller copy l, past the larger ones before it */
+      uint wl = img.w & 255u, hl = img.w >> 8 & 255u, n = 0u;
+      uvec2 t = uvec2(ivec2(floor(at2))) & uvec2((1u << wl) - 1u, (1u << hl) - 1u);
+      if (l == 0u) return at(words, img.z + at(bytes, img.x + (t.y << wl) + t.x));
+      for (uint i = 1u; i < l; i++) n += (1u << wl >> i) * (1u << hl >> i);
+      return at(words, img.y + n + ((t.y >> l) * (1u << wl >> l)) + (t.x >> l));
+    }
 #endif
     void main() {
       uvec2 q = uvec2(clamp(floor(lf * gl_FragCoord.w + 0.5), 0.0, 255.0));
@@ -233,6 +256,9 @@ function flopGpu(X, any = false) {
       if (mat != 0u) q.x = uint(moved(int(q.x)));
       word = ramp | q.x << 8 | q.y << 16 | seg << 24;
       texel = 0u, share = lit;
+#ifdef FACE
+      face = side;
+#endif
       if (slack > 0.0) {                           /* draw.c's lay_tri */
         float z = gl_FragCoord.w * ZK, down = texelFetch(under, ivec2(gl_FragCoord.xy), 0).r * ZONE;
         if (abs(z - down) > (abs(dFdx(z)) + abs(dFdy(z))) / 4.0 + z / 8192.0 + slack || down == 0.0) discard;
@@ -241,23 +267,33 @@ function flopGpu(X, any = false) {
       if (on != 0u) {
         uint lq = 0u;
         float r = top > 0u ? max(dot(dx, dx), dot(dy, dy)) / 4294967296.0 : 0.0;
+        int nt = slanted(r, min(dot(dx, dx), dot(dy, dy)) / 4294967296.0);
+        r /= float(nt * nt);
         if (r >= 1.0) {
           float e = floor(log2(r));
           e = exp2(e) > r ? e - 1.0 : exp2(e + 1.0) <= r ? e + 1.0 : e;
           lq = min((uint(e) * 16u + uint(floor((r / exp2(e) - 1.0) * 16.0))) >> 1, top << 4);
         }
         vec2 s = max(abs(dx), abs(dy)) / 65536.0;  /* texels a pixel goes, across the image and down it */
-        uvec4 c = bilinear(lq >> 4, int(clamp(256.0 / max(max(s.x, s.y), 1.0 / 256.0), 256.0, 65536.0)));
-        if ((lq & 15u) != 0u) c = lerp2(c, bilinear((lq >> 4) + 1u, 256), (lq & 15u) << 4);
+        uvec4 c = uvec4(nt / 2);
+        for (int i = 0; i < nt; i++) {
+          vec2 q = nt == 1 ? uv : patched(uv + (dot(dx, dx) > dot(dy, dy) ? dx : dy) / 65536.0 * float(2 * i + 1 - nt) / float(2 * nt));
+          uvec4 one = bilinear(q, lq >> 4, int(clamp(256.0 / max(max(s.x, s.y), 1.0 / 256.0), 256.0, 65536.0)));
+          if ((lq & 15u) != 0u) one = lerp2(one, bilinear(q, (lq >> 4) + 1u, 256), (lq & 15u) << 4);
+          c += one;
+        }
+        c /= uint(nt);
         if (c.a < (img.w >> 16 & 255u)) discard;
         texel = c.r << 16 | c.g << 8 | c.b | 0x88000000u;
       }
 #else
       if (on != 0u) {
-        uint wl = img.w & 255u, hl = img.w >> 8 & 255u, l = 0u;
-        uvec2 t = uvec2(ivec2(floor(uv))) & uvec2((1u << wl) - 1u, (1u << hl) - 1u);
+        uint l = 0u;
+        int nt = 1;
         if (top > 0u) {                            /* by the larger of a pixel's steps across and down the picture, in texels */
           float r = max(dot(dx, dx), dot(dy, dy)) / 4294967296.0;
+          nt = slanted(r, min(dot(dx, dx), dot(dy, dy)) / 4294967296.0);
+          r /= float(nt * nt);
           if (r >= 1.0) {
             float e = floor(log2(r));
             e = exp2(e) > r ? e - 1.0 : exp2(e + 1.0) <= r ? e + 1.0 : e;
@@ -265,12 +301,13 @@ function flopGpu(X, any = false) {
             l = min((lq + bayer[(uint(gl_FragCoord.y) & 3u) * 4u + (uint(gl_FragCoord.x) & 3u)]) >> 4, top);
           }
         }
-        if (l == 0u)
-          texel = at(words, img.z + at(bytes, img.x + (t.y << wl) + t.x));
-        else {                                     /* past the larger ones before it */
-          uint n = 0u;
-          for (uint i = 1u; i < l; i++) n += (1u << wl >> i) * (1u << hl >> i);
-          texel = at(words, img.y + n + ((t.y >> l) * (1u << wl >> l)) + (t.x >> l));
+        if (nt == 1) texel = one(uv, l);
+        else {                                     /* an opaque image at a slant: the taps' mean */
+          vec2 far = (dot(dx, dx) > dot(dy, dy) ? dx : dy) / 65536.0;
+          uvec3 sum = uvec3(nt / 2);
+          for (int i = 0; i < nt; i++) { uint c = one(uv + far * float(2 * i + 1 - nt) / float(2 * nt), l); sum += uvec3(c >> 16, c >> 8, c) & 255u; }
+          sum /= uint(nt);
+          texel = 0xff000000u | sum.r << 16 | sum.g << 8 | sum.b;
         }
         if (texel >> 24 < (img.w >> 16 & 255u)) discard;
         texel = texel & 0xffffffu | 0x88000000u;   /* an image's, never 0: its top byte, how red and blue are lit beside green, 8 each alike */
@@ -752,12 +789,17 @@ function flopGpu(X, any = false) {
     }`;
   /* FR_OP_PAINT: a game's pass, its GLSL after this (pass.h's fr_paint says what it has) */
   const OWN_F = `${HEAD}
-    uniform usampler2D scene, words, texels; uniform sampler2D depths; uniform highp isampler2D given;
+    uniform usampler2D scene, words, texels, shares, dusks, faces; uniform sampler2D depths; uniform highp isampler2D given;
     uniform ivec2 size;
     out uvec4 o;
     float depth(ivec2 p) { return texelFetch(depths, p, 0).r * ZONE; }
     uint word(ivec2 p) { return texelFetch(depths, p, 0).r > 0.0 ? texelFetch(words, p, 0).r : 0u; }
     uint texel(ivec2 p) { return texelFetch(depths, p, 0).r > 0.0 ? texelFetch(texels, p, 0).r : 0u; }
+    uint face(ivec2 p) { return texelFetch(depths, p, 0).r > 0.0 ? texelFetch(faces, p, 0).r : 0u; }
+    uint level(ivec2 p) {                          /* shadow.c's sh_dark: the light's share off it */
+      uint l = word(p) >> 8 & 255u, s = texelFetch(shares, p, 0).r;
+      return texelFetch(dusks, p, 0).r != 0u ? l - min(l, s == 254u ? 64u : s) : l;
+    }
     uvec3 seen(ivec2 p) { return texelFetch(scene, p, 0).rgb; }
     int data(int i) { return texelFetch(given, ivec2(i & ${STORE - 1}, i / ${STORE}), 0).r; }
     float real(int i) { return float(data(i)); }
@@ -1080,7 +1122,7 @@ function flopGpu(X, any = false) {
     gl.vertexAttribPointer(2, 2, gl.INT, false, stride, 16);
     gl.vertexAttribIPointer(3, 1, gl.UNSIGNED_INT, stride, 24);
     let at = 28;
-    for (const [bit, i, n] of [[1, 4, 2], [2, 5, 1]]) {
+    for (const [bit, i, n] of [[1, 4, 2], [2, 5, 1], [8, 8, 1]]) {
       if (!(has & bit)) continue;
       gl.enableVertexAttribArray(i);
       gl.vertexAttribIPointer(i, n, gl.UNSIGNED_INT, stride, at);
@@ -1089,7 +1131,7 @@ function flopGpu(X, any = false) {
     if (has & 4) {                                /* FR_HAS_DEPTH */
       gl.enableVertexAttribArray(6), gl.enableVertexAttribArray(7);
       gl.vertexAttribIPointer(6, 3, gl.UNSIGNED_INT, stride, at);
-      gl.vertexAttribIPointer(7, 3, gl.UNSIGNED_SHORT, stride, at + 12);
+      gl.vertexAttribIPointer(7, 4, gl.UNSIGNED_SHORT, stride, at + 12);
     } else {                                      /* a list from before FR_HAS_DEPTH */
       gl.disableVertexAttribArray(6), gl.disableVertexAttribArray(7);
       gl.vertexAttribI4ui(6, 0, 0, 0, 0), gl.vertexAttribI4ui(7, 0, 0, 0, 0);
@@ -1127,10 +1169,12 @@ function flopGpu(X, any = false) {
     const S = !!R.sized, cw = S ? 1 : (w + 7) >> 3, ch = S ? 1 : (h + 7) >> 3, ow = S ? 1 : w, oh = S ? 1 : h, skyW = S ? (w + 15 >> 4) + 1 : w, skyH = S ? (h + 15 >> 4) + 1 : h, half = [S ? w + 1 >> 1 : 1, S ? h + 1 >> 1 : 1];
     const t = R.pictures = [[gl.R32UI, w, h], [gl.R32UI, w, h], [gl.DEPTH32F_STENCIL8, w, h], [gl.R32UI, skyW, skyH], [gl.R32UI, w, h],
       [S ? gl.RGBA8 : gl.RGBA8UI, w, h], [gl.RG16UI, cw, ch], [gl.RG16UI, cw, ch], [gl.RG32UI, h, 1], [gl.RG32UI, w, 1], [gl.DEPTH32F_STENCIL8, ow, oh],
-      [gl.R8UI, w, h], [gl.R8UI, w, h], [gl.RGB8, ow, oh]].map(a => texture(...a));
-    [R.drawn, R.texel, R.depth, R.sky, R.laid, R.scene, R.warm, R.warm2, R.rows, R.cols, R.under, R.share, R.dusk, R.held] = t;
+      [gl.R8UI, w, h], [gl.R8UI, w, h], [gl.RGB8, ow, oh], [gl.R32UI, R.has & 8 ? w : 1, R.has & 8 ? h : 1]].map(a => texture(...a));
+    [R.drawn, R.texel, R.depth, R.sky, R.laid, R.scene, R.warm, R.warm2, R.rows, R.cols, R.under, R.share, R.dusk, R.held, R.face] = t;
     R.holds = 0;                                   /* the number of the picture in held (pass.c's fr_hold), or none */
-    R.frames = [frameOf(R.drawn, R.texel, R.share), frameOf(R.scene), frameOf(R.warm), frameOf(R.warm2), frameOf(), frameOf(R.dusk)];
+    const drawn = [R.drawn, R.texel, R.share, ...R.has & 8 ? [R.face] : []];
+    ALL = drawn.map((_, i) => gl.COLOR_ATTACHMENT0 + i);
+    R.frames = [frameOf(...drawn), frameOf(R.scene), frameOf(R.warm), frameOf(R.warm2), frameOf(), frameOf(R.dusk)];
     for (const [f, t] of [[R.frames[4], R.under], [R.frames[0], R.depth]]) depthOf(f, t);
     R.more = {}, R.half = half, R.laidHeld = null;
   }
@@ -1157,7 +1201,8 @@ function flopGpu(X, any = false) {
   }
 
   /* the triangles, in order, with the holes cut where the list says (pass.h's fr_open), and those that lie on what is drawn (draw.h's dr_lay) */
-  const ALL = [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2], shades = [];
+  let ALL = [];
+  const shades = [];
   const some = (a, b) => b > a && gl.drawElements(gl.TRIANGLES, b - a, gl.UNSIGNED_INT, 4 * a);
   let before = 0;                                  /* the last FR_CUT_NEAR's segment, or 0 */
   function triangles(ntri, cut, ncut) {
@@ -1332,14 +1377,14 @@ function flopGpu(X, any = false) {
     let prog = R.owns.get(glsl);
     if (!prog) {
       const text = new TextDecoder().decode(u8.slice(glsl, u8.indexOf(0, glsl)));
-      R.owns.set(glsl, prog = program(QUAD, OWN_F + text, ["scene", "words", "texels", "depths", "given"]));
+      R.owns.set(glsl, prog = program(QUAD, OWN_F + text, ["scene", "words", "texels", "depths", "given", "shares", "dusks", "faces"]));
     }
     if (rows > R.givenRows) gl.deleteTexture(R.given), R.given = texture(gl.R32I, STORE, R.givenRows = rows);
     gl.bindTexture(gl.TEXTURE_2D, R.given);
     const all = new Int32Array(mem.buffer, 4 * p, n), whole = Math.floor(n / STORE), left = n % STORE;
     if (whole) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, STORE, whole, gl.RED_INTEGER, gl.INT, all);
     if (left) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, whole, left, 1, gl.RED_INTEGER, gl.INT, all, whole * STORE);
-    const made = pass(to.f, w, h, prog, [R.scene, R.drawn, R.texel, R.depth, R.given]);
+    const made = pass(to.f, w, h, prog, [R.scene, R.drawn, R.texel, R.depth, R.given, R.share, R.dusk, R.face]);
     gl.uniform2i(prog.at.size, w, h);
     made.go();
     const [t, f] = [R.scene, R.frames[1]];         /* the one made is the picture now */
@@ -1429,9 +1474,9 @@ function flopGpu(X, any = false) {
       stride, has, isSized, empty, wx0, wy0, wx1, wy1, tilted, , , , , , laid, fades] = u32.subarray(L, L + 49);
     const [skySeg, ...hard] = u32.subarray(L + 61, L + 68);   /* sky_seg; flat, haze, hazemax, tones, sky_over */
     if (isSized) sized(has & 2);
-    else if (has & 2 && !R.tinted) R.poly = program(POLY_V, POLY_F, ["bytes", "words", "images", "under"], "TINT"), R.tinted = true;
-    size(w, h);
+    else if (has & 10 && !R.richer) R.poly = program(POLY_V, POLY_F, ["bytes", "words", "images", "under"], (has & 2 ? "TINT " : "") + (has & 8 ? "FACE" : "")), R.richer = true;
     corners(stride, has);
+    size(w, h);
     if (u32[L + 25] !== drawn) fresh(R.bytes.rows, R.words.rows), R.laidHeld = null, R.lastHeld = false, R.holds = 0;   /* the memory is another time's: every image again */
     let at;                                        /* the tiles' */
     for (;;) {

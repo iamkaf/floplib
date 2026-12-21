@@ -187,6 +187,10 @@ void fr_kept(uint32_t *px);
      uint texel(p)       the texel there, 0xXXRRGGBB, 0 where what is
                          seen is no image (fr_ic is an image's under it);
                          before what is laid on it (fr_lay)
+     uint face(p)        the faces' word there (draw.h's dr_nbuf), 0 where
+                         what is seen is no image; in a build with RD_FACE
+     uint level(p)       the word's level less the light's shadows (shadow.h,
+                         cast.h): what md_normals leaves (model.h)
      uvec3 seen(p)       the picture before this pass
      int data(i)         data's word i; float real(i), and vec3 real3(i)
      ZK                  FR_ZK, as a float
