@@ -23,7 +23,7 @@
      what is under them
      fr_hold      the picture kept, or
      fr_held      the one kept laid over it, spreading and fading
-     fr_kept      the one kept in its place, for a game to draw over
+     fr_under     the one kept in its place, for a game to draw over
 
    After fr_finish a listed frame's pixels hold only what the game lays
    (FR_CLEAR elsewhere), and their top byte how much of the GPU's picture
@@ -158,13 +158,13 @@ void fr_light(const struct view *v, uint32_t *px, const struct fr_lit *l);
    either. With none kept (a listed frame after one drawn, or a drawn one
    after one listed) what is behind comes up alone.
 
-   fr_kept puts the one kept in this one's place, whole, and what the game
+   fr_under puts the one kept in this one's place, whole, and what the game
    lays after it is over it: a curtain, or any shape of its own that closes
    on the screen before. The last of these passes, but not of the frame.
    With none kept, black is there instead. */
 void fr_hold(const uint32_t *px);
 void fr_held(uint32_t *px, int32_t zoom, int up, int keep);
-void fr_kept(uint32_t *px);
+void fr_under(uint32_t *px);
 
 #if RD_LIST
 /* A listed frame's picture made again by a game's own shader, in place of

@@ -171,7 +171,7 @@ enum { FR_OP_LAY, FR_OP_SHADOW, FR_OP_DIM, FR_OP_TOWARD, FR_OP_GLOW, FR_OP_CAST,
    two an op, v from 1 and from 9: right, up and ahead of the eye, the reach, and
    red, green and blue. And the last of a frame: the picture kept, v[0] its
    number; or the one of that number laid over this, v[1] on zoom, up and
-   keep, and v[4] 1 if it is under what the game laid (fr_kept). And
+   keep, and v[4] 1 if it is under what the game laid (fr_under). And
    fr_paint's, before all others: img its GLSL, v where its data is and how
    many words. All but the first are on no pixels of their own. */
 enum { FR_OP_LIGHT = 32, FR_OP_LAMPS, FR_OP_HOLD, FR_OP_HELD, FR_OP_PAINT };

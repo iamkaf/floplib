@@ -621,7 +621,7 @@ void fr_held(uint32_t *px, int32_t zoom, int up, int keep)
         }
 }
 
-void fr_kept(uint32_t *px)
+void fr_under(uint32_t *px)
 {
 #if RD_LIST
     if (fr_list.listed) {

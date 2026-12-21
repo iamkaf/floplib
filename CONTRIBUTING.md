@@ -30,6 +30,7 @@ CI runs these on Ubuntu 26.04 (GCC 15, LLVM 22), from the repository root:
 python3 tests/test.py
 python3 tests/pack.py
 python3 tests/makers.py
+python3 tests/names.py
 tests/fx
 mkdir -p build
 cc -O2 -I tests -I . -o build/image tests/image.c render/draw.c render/frame.c render/view.c render/tex.c base/fix.c -lm
@@ -77,6 +78,7 @@ What each check holds:
 - `tests/test.py`: imports every test model with `tools/glb` and reads it back with `model/flm.c`, built by gcc and by clang, held to a Python reader of the `.glb`. Holds the importer's versions 3 and 4 to `tests/reference.py`, and the reader's unpacking of each to version 2, byte for byte. Unpacks a thousand damaged copies of three models under the address and undefined-behaviour sanitizers. Holds `tools/glb/build` to rebuilding the importer when a source changes, even to an older time, and only then.
 - `tests/pack.py`: holds the C packer to the Python, byte for byte: the data file, the core's section, and the shells' executables (`pack/exe.c` to `linux/pack.py` and `windows/pack.py`), the Windows one with an icon too, its resources read back as Explorer reads them. Reads every data file and stream back with the game's own loader (`base/data.c` and Heddle's decoder, `tests/pack/load.c`). Builds the example with no Python on PATH.
 - `tests/makers.py`: holds the makers in C (`pack/tunes.c`, `pack/words.c`, `pack/sounds.c`, `pack/icon.c`), built by gcc and by clang, to their Python (`tunes.py`, `words.py`, `sounds.py`, `icon.py`), byte for byte, on test inputs, random inputs and what both refuse; the icons to Pillow's reduction too, and `base/icon.h` to finding them. `--game DIR` holds them to a game's own music, cast, lines, recordings and icon.
+- `tests/names.py`: no two of floplib's own sources (`base/`, `render/`, `sound/`, `model/`) define a function of the same name, which would stop a game that links both from building.
 - `tests/fx`: holds the effects compiler (`tools/fx`), built by gcc and by clang under the sanitizers, to `tests/fx.py`, byte for byte, on `tests/effects/`, on files made at random and on damaged ones, and to naming the line of what it refuses. Then the player (`render/fx.h`) on what it makes of `tests/effects/`: births, along the way of a mount that moves too, lives, motion, strips, chance, a pool far too small, the largest numbers a file may have, the line a streak is drawn along, in the world and of its own, and the colours and widths on the picture, by the eye too, alike from gcc, from clang under the sanitizers and in WebAssembly. Builds it freestanding for Linux, Windows and the web, and holds a core that does not call it to the same bytes with it linked; it prints what it adds to one that does.
 - `build/image`: the renderer's image on a face, against sums done in the test.
 - `tests/list`: a frame kept as a list for a GPU (`render/list.h`), drawn back in software: the picture, to the pixel; and a build without `RD_LIST` keeps nothing of it, with a picture of one size and with one of the window's.

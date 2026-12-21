@@ -47,7 +47,7 @@
 //   blurred in two small pictures first, and over it what the game laid,
 //   each pixel's top byte saying how much shows through (FR_CLEAR: all).
 //   Last, the picture kept for the next (fr_hold), or that one over this
-//   (fr_held), or that one in its place, under what the game laid (fr_kept).
+//   (fr_held), or that one in its place, under what the game laid (fr_under).
 //
 // In a build with RD_TINT the polygons' program is made another way (TINT) at
 // the first list: red and blue are lit apart, each by its own level.
@@ -969,7 +969,7 @@ function flopGpu(X, any = false) {
       }
 #ifndef SIZED
       if (last.w == 3) c = uvec3(0);
-      if (last.w == 2) c = uvec3(texelFetch(held, ivec2(p.x, textureSize(scene, 0).y - 1 - p.y), 0).rgb * 255.0 + 0.5);   /* fr_kept */
+      if (last.w == 2) c = uvec3(texelFetch(held, ivec2(p.x, textureSize(scene, 0).y - 1 - p.y), 0).rgb * 255.0 + 0.5);   /* fr_under */
 #endif
       uint g = texelFetch(laid, p, 0).r, t = g >> 24;
       c = min((c * (t + (t >> 7)) >> 8) + rgb(g), 255u);
