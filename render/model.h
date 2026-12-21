@@ -316,6 +316,16 @@ int md_draw_posed(int k, const struct view *v, int32_t x, int32_t y, int32_t z, 
                   int32_t scale, int mirror, const int32_t (*world)[12], const uint8_t *hide);
 void md_cast_posed(int k, int32_t x, int32_t y, int32_t z, const int32_t basis[3][3], int32_t scale, int mirror,
                    const int32_t (*world)[12], const uint8_t *hide);
+/* A pose's rotation q (a node's, Q14) turned further by a, 1/65536 turn,
+   about the node's own axis: 0 x, 1 y, 2 z. A head turned, a leg swung. */
+void md_spin(int16_t q[4], int axis, int32_t a);
+/* A face worn by model k at a pose. Its faces are its nodes whose names
+   begin eyes_, mouth_ or ears_, every one there at rest (a pack may keep
+   the spares small). Each is hidden but eyes and mouth, the two named
+   (0: none), which are set at their full size in pose. hide is the
+   model's hide bytes for md_draw_posed, every other node's 0. Gives how
+   many of the two it found. */
+int md_wear(int k, struct flm_trs *pose, uint8_t *hide, const char *eyes, const char *mouth);
 #endif
 
 #endif

@@ -16,7 +16,10 @@
    (dr_img_aniso) and without. Built with -DMD_POSED=1
    it holds posed drawing too: at the rest pose it is the picture drawn at
    rest, every node hidden it draws nothing, and every node moved a metre
-   to the side moves the picture. Light baked in (md_colour_light): the
+   to the side moves the picture; lit after, every node twice its size,
+   its normals stay turned to the eye; md_spin turns a node about its own
+   axes, and md_wear shows the two named of a model's faces at full size
+   and hides no node that is not one. Light baked in (md_colour_light): the
    painted car, its vertices coloured, is drawn darker and never
    brighter, its faces' share of the sun no larger and some smaller,
    while the body, which has no colours, is drawn as without it.
@@ -439,6 +442,33 @@ int main(int argc, char **argv)
             fail("lit after, a face not at full level, or its normal not kept");
         if (sz >= 0 || away * 20 > drawn)
             fail("lit after, the normals not turned to the eye");
+#if MD_POSED
+        {   /* posed, every node twice its size: its normals longer than one, kept turned to the eye */
+            static struct flm_trs pose[256];
+            static int32_t world[256][12];
+            struct view vw;
+            int32_t b[3][3] = { { -16384, 0, 0 }, { 0, 16384, 0 }, { 0, 0, -16384 } };
+            flm_rest(&md[body].m, pose);
+            for (k = 0; k < md[body].m.nodes; k++)
+                pose[k].s[0] = pose[k].s[1] = pose[k].s[2] = 2 * 65536;
+            flm_world(&md[body].m, pose, world);
+            vw_set(&vw, 0, FX_M, 0, 0, 0);
+            memset(nbuf, 0, sizeof nbuf);
+            fr_clear();
+            dr_begin();
+            md_draw_posed(body, &vw, 0, 0, 12 * FX_M, (const int32_t (*)[3])b, 16, 0, (const int32_t (*)[12])world, 0);
+            fr_finish(px);
+            drawn = away = 0, sz = 0;
+            for (k = 0; k < FR_W * FR_H; k++) {
+                int32_t z = (int8_t)(nbuf[k] >> 16 & 255);
+                if (!fr_z[k])
+                    continue;
+                drawn++, away += z > 64, sz += z;
+            }
+            if (!drawn || sz >= 0 || away * 20 > drawn)
+                fail("lit after, posed at twice its size, the normals not turned to the eye");
+        }
+#endif
         md_normals = 0, dr_nbuf = 0;
         memset(nbuf, 0, sizeof nbuf);
         draw(body, 0x8000, 0);
@@ -562,6 +592,38 @@ int main(int argc, char **argv)
         printf("light baked in: %d of %d pixels of the painted car darker\n", darker, cov);
     }
 
+#if MD_POSED
+    {   /* md_spin: a node turned about its own axes, to fx_sin's 0.002 */
+        int16_t q[4] = { 0, 0, 0, 16384 };
+        md_spin(q, 1, 16384);          /* a quarter turn about y */
+        if (q[0] || q[1] < 11545 || q[1] > 11605 || q[2] || q[3] < 11545 || q[3] > 11605)
+            fail("md_spin, a quarter turn about y");
+        md_spin(q, 0, 16384);          /* then about its own x: half a turn each of x, y and w, and -z */
+        for (k = 0; k < 4; k++)
+            if ((k == 2 ? -q[k] : q[k]) < 8140 || (k == 2 ? -q[k] : q[k]) > 8220)
+                fail("md_spin, about its own x after y");
+        md_spin(q, 0, -16384), md_spin(q, 1, -16384), md_spin(q, 2, 16384);   /* each spin keeps 0.998 of its length */
+        if (q[0] < -40 || q[0] > 40 || q[1] < -40 || q[1] > 40 || q[2] < 11400 || q[2] > 11605 || q[2] - q[3] < -10 || q[2] - q[3] > 10)
+            fail("md_spin, turned back, then about z");
+    }
+    {   /* md_wear: of eyes_, mouth_ and ears_ faces, the two worn shown at full size; no other node hidden */
+        static struct flm_trs pose[256];
+        static uint8_t hide[256];
+        int car = md_find("car"), fl = flm_find(&md[car].m, "wheel_fl"), lit = flm_find(&md[car].m, "lights_front");
+        if (!a_face("eyes_open") || !a_face("mouth_") || !a_face("ears_back") || a_face("eyes") || a_face("head") || a_face("mouth"))
+            fail("md_wear, a face's name");
+        flm_rest(&md[car].m, pose);
+        pose[fl].s[0] = pose[fl].s[1] = pose[fl].s[2] = 100;
+        memset(hide, 7, sizeof hide);
+        if (md_wear(car, pose, hide, "wheel_fl", "lights_front") != 2 || pose[fl].s[1] != 65536 || pose[lit].s[2] != 65536)
+            fail("md_wear, the two named not found and at full size");
+        for (k = 0; k < md[car].m.nodes; k++)
+            if (hide[k])
+                fail("md_wear, a node that is no face hidden");
+        if (md_wear(car, pose, hide, 0, "eyes_open") || md_wear(-1, pose, hide, "eyes_open", 0))
+            fail("md_wear, found what is not there");
+    }
+#endif
     fails += changed(MD_POSED ? 0x354cd938u : 0xd1132fd0u);
     if (fails)
         printf("model: %d failed, hash %08x\n", fails, pictures);

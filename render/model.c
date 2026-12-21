@@ -1003,6 +1003,14 @@ static void level(struct dv *d, int lv)
     }
 }
 
+/* a normal's part, Q14, as a byte Q7: held to -127 .. 127, as a node
+   scaled over 1 makes it longer than one */
+static uint32_t byte7(i64 v)
+{
+    v = v * 127 >> 14;
+    return (uint8_t)(int8_t)(v > 127 ? 127 : v < -127 ? -127 : v);
+}
+
 static void lit_after(struct dv *d, const struct tri *q, const i64 *n, i64 seen, struct shade *h)
 {
     int32_t k = seen <= 0 ? -1 : 1;
@@ -1010,8 +1018,7 @@ static void lit_after(struct dv *d, const struct tri *q, const i64 *n, i64 seen,
     if (!q->glow || h->glow < 0)
         d[0].l = d[1].l = d[2].l = 255;
     h->s = q->glow ? 0 : MD_SHARE;
-    h->nrm = 1u << 24 | (uint32_t)(uint8_t)(int8_t)(k * n[0] * 127 >> 14) | (uint32_t)(uint8_t)(int8_t)(k * n[1] * 127 >> 14) << 8
-           | (uint32_t)(uint8_t)(int8_t)(k * n[2] * 127 >> 14) << 16;
+    h->nrm = 1u << 24 | byte7(k * n[0]) | byte7(k * n[1]) << 8 | byte7(k * n[2]) << 16;
 }
 
 /* md_colour_light: each corner's light scaled by its vertex's grey (v0 the model's first vertex), and the
@@ -1650,5 +1657,50 @@ void md_cast_posed(int k, int32_t x, int32_t y, int32_t z, const int32_t basis[3
             w[j][0] = wp[q->v[j]][0], w[j][1] = wp[q->v[j]][1], w[j][2] = wp[q->v[j]][2];
         cs_fill(w, 3);
     }
+}
+
+void md_spin(int16_t q[4], int axis, int32_t a)
+{
+    int32_t s = fx_sin((uint32_t)(a / 2)), c = fx_cos((uint32_t)(a / 2)), x = q[0], y = q[1], z = q[2], w = q[3];
+#define PUT(i, a, b) q[i] = (int16_t)(((i64)(a) * c + (i64)(b) * s) >> 14)
+    if (axis == 0)
+        PUT(0, x, w), PUT(1, y, z), PUT(2, z, -y), PUT(3, w, -x);
+    else if (axis == 1)
+        PUT(0, x, -z), PUT(1, y, w), PUT(2, z, x), PUT(3, w, -y);
+    else
+        PUT(0, x, y), PUT(1, y, -x), PUT(2, z, w), PUT(3, w, -z);
+#undef PUT
+}
+
+/* a face's name: it begins eyes_, mouth_ or ears_ */
+static int a_face(const char *name)
+{
+    static const char *const kind[3] = { "eyes_", "mouth_", "ears_" };
+
+    for (int i = 0; i < 3; i++) {
+        const char *a = name, *b = kind[i];
+        while (*b && *a == *b)
+            a++, b++;
+        if (!*b)
+            return 1;
+    }
+    return 0;
+}
+
+int md_wear(int k, struct flm_trs *pose, uint8_t *hide, const char *eyes, const char *mouth)
+{
+    struct flm_node n;
+    int found = 0;
+
+    if (k < 0 || k >= md_n)
+        return 0;
+    for (int i = 0; i < md[k].m.nodes; i++) {
+        flm_node(&md[k].m, i, &n);
+        int worn = (eyes && same(n.name, eyes)) || (mouth && same(n.name, mouth));
+        hide[i] = a_face(n.name) && !worn;
+        if (worn)
+            pose[i].s[0] = pose[i].s[1] = pose[i].s[2] = 65536, found++;
+    }
+    return found;
 }
 #endif
