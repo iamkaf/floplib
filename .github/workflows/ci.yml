@@ -110,8 +110,8 @@ jobs:
         run: tests/clock
       - name: The store keeps no step whose input changed
         run: check/memo/rehearsal
-      - name: The landing tool, rehearsed
-        run: tests/land
+      - name: Locket's copy, and a disk made and read back
+        run: tests/locket
       - name: A mark in a dev build
         run: tests/marks
       # The DualSense reports held to ds5-native's Rust crate, at the commit

@@ -24,7 +24,9 @@
    -w file     the whole run's sound as a 16-bit WAV, as a player hears
                it: at the game's gain, GAME_GAIN (base/gain.h); the sound's
                hash is the core's own
-   -q          no line a tick
+   -q          no line a tick; and a tick whose picture nothing keeps (-f,
+               -k) is an unseen one (floplib.h), which the core may leave
+               undrawn
    -b reps     a bench instead: the run reps times from flop_init, and a
                line a tick, "<tick> <instructions> <nanoseconds>", each the
                least over the runs; instructions are user space's, from
@@ -511,7 +513,7 @@ static int tick(const struct flop_input *in, const struct flop_time *tm, uint32_
 #if FLOP_SIZED
     flop_size(width, height);
     int quit = flop_tick(in, pixels, audio);
-    for (uint32_t s = 0; s < FLOP_STAGES && !undrawn; s++)
+    for (uint32_t s = 0; s < FLOP_STAGES && !undrawn && !in->unseen; s++)
         for (uint32_t b = 0; b < FLOP_BANDS(height); b++)
             flop_band(pixels, b, s);
     return quit;
@@ -646,8 +648,10 @@ int main(int argc, char **argv)
         tm = time_at(&tat, (uint32_t)t, &last, &in);
 #endif
         last = in;
+        int drawn = !quiet || keep || (frames && listed(frames, (uint32_t)t));
+        in.unseen = !drawn;
         int quit = tick(&in, &tm, (uint32_t)t);
-        uint32_t ph = picture_hash(), sh = sound_hash(), st = flop_hash();
+        uint32_t ph = drawn ? picture_hash() : 0, sh = sound_hash(), st = flop_hash();
         if (keep && flop_keep_time && FLOP_TIMED)
             flop_keep_time(&tm);
         if (keep)

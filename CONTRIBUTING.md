@@ -6,7 +6,7 @@ Bug reports, fixes and measurements are welcome. Open an [issue](https://github.
 
 floplib holds what any floppy game would want: the contract between a core and a shell (`floplib.h`), the shells, the renderer, the data file's packer, the model reader and the check. A fix, a port of a shell, a smaller or faster piece, or a piece that a second game needs too all fit. What belongs to one game does not: nothing here names a game, a world or a story, and a game's names come from its own manifest. [AGENTS.md](AGENTS.md) has the rules the code keeps.
 
-`heddle/`, `ds5/`, `opus/`, `tine/` and `yapper/` are pinned copies of other projects: send changes to them upstream ([AGENTS.md](AGENTS.md) names each).
+`heddle/`, `locket/`, `ds5/`, `opus/`, `tine/` and `yapper/` are pinned copies of other projects: send changes to them upstream ([AGENTS.md](AGENTS.md) names each).
 
 ## Set up
 
@@ -62,7 +62,7 @@ example/check/check
 tests/gain
 tests/clock
 check/memo/rehearsal
-tests/land
+tests/locket
 tests/marks
 tests/web/check
 example/feel/check
@@ -103,7 +103,7 @@ What each check holds:
 - `tests/gain`: the game's gain (`base/gain.h`, `GAME_GAIN`): its multiplier held to 10^(dB/20) from -24 to +12 dB, every sample at five gains from gcc and clang, built freestanding for Linux, Windows and the web, and the example's harness at -6 dB, its hashes the core's and its WAV the core's sound at the gain.
 - `tests/clock`: the shells' song clock (`base/clock.h`, for `flop_time`) on made-up sound devices; a timed core's sessions played again; the timed shells and Linux's dev build built.
 - `check/memo/rehearsal`: the store never keeps a step one of whose inputs changed.
-- `tests/land`: rehearses the landing tool (`land/`) in a throwaway game with a bare origin: a landing and what runs after it, a landing never checked refused, the web check, lanes that break main backed out, and a full check that fails.
+- `tests/locket`: the copy of Locket against `locket/locket.sha256`; built by gcc and by clang, each makes the same disk of a folder, track 1 marked bad, and reads it back.
 - `tests/marks`: a dev build's mark (`dev/`) on the example's core, from the keys and from a pad's L3 and R3, and the session played again; the example's dev build links.
 - `tests/web/check`: builds the example for the web shell (`web/`) and holds the module, played by Node, to gcc's harness on every tick; `base/fix.c`'s square root and `base/rt.c`'s `__multi3` in WebAssembly to BigInt's. Holds Opus decoded in WebAssembly to the reference vectors. Holds the shell's pacing (`tests/web/pace.mjs`) against made-up displays: one tick a frame at the game's rate, a quick core catching up, a slow one that draws in its tick playing one a frame. Where Chrome or Chromium is installed it also checks the page's install and offline files, plays it headless at a phone's size, and runs `web/check.mjs` on the example, on `tests/web/probe.c`, and on three probes broken on purpose, which it must fail; the goals a core names (`flop_goal`), told once each to the page that holds the game, and nothing of them in a Linux build; and the GPU's picture (`web/build --gpu`) of `tests/web/gpu.c`, with every pass of `render/pass.h`, against the core's, and three of it broken on purpose; and the same over a tape, by `web/tape.mjs`, with a second place, `tests/web/shade.c`, for every shadow of `render/shadow.h` and `cast.h` and the materials of `render/tex.h`, and a third, `tests/web/sized.c`, whose picture is the window's size, at three sizes.
 - `example/feel/check`: holds the reports the shells send a DualSense to ds5-native's Rust crate, at the commit `ds5/ds5.sha256` pins, fetched from GitHub into `build/ds5-native` (`DS5_NATIVE` names a checkout to use instead).

@@ -42,4 +42,8 @@ if len(a) != len(b) or list(b) != want or not any(a):
     sys.exit("FAIL tests/gain: the harness's WAV is not the core's sound at -6 dB")
 print(f"the example at -6 dB: {len(a)} samples, its loudest {max(map(abs, a))} heard at {max(map(abs, b))}")
 PY
+# a run that keeps no picture (-q) has unseen ticks: the same sound
+"$out/harness-6" -d build/example/EXAMPLE.DAT -s example/check/script -n 240 -q -w "$out/sound-q.wav" > "$out/said-q.txt"
+cmp "$out/sound-6.wav" "$out/sound-q.wav" || { echo "FAIL tests/gain: -q, its ticks unseen, changed the sound" >&2; exit 1; }
+[ ! -s "$out/said-q.txt" ] || { echo "FAIL tests/gain: -q said something" >&2; exit 1; }
 echo "ok: tests/gain"

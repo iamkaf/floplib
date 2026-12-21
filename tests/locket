@@ -1,0 +1,27 @@
+#!/bin/sh
+# tests/locket: the copy of Locket (locket/) is the commit
+# locket/locket.sha256 names, and what a game's build does with it works:
+# built by gcc and by clang, each makes the same disk of a folder, track 1
+# marked bad, and reads it back against its manifest; a file too large for
+# the disk is refused. From the repository's root.
+set -eu
+sha256sum --quiet -c locket/locket.sha256
+dir=build/locket
+rm -rf "$dir"
+mkdir -p "$dir/disk"
+printf 'a floppy\n' > "$dir/disk/README.TXT"
+head -c 200000 render/draw.c > "$dir/disk/GAME.DAT"
+for cc in gcc clang; do
+    $cc -O2 -Wall -Wextra -Werror -o "$dir/locket-$cc" locket/main.c locket/locket.c
+    "$dir/locket-$cc" make "$dir/disk" -o "$dir/$cc.img" -m "$dir/$cc.txt" --label FLOPLIB --bad-track 1 --time 1765152000 >/dev/null
+    "$dir/locket-$cc" check "$dir/$cc.img" "$dir/$cc.txt" >/dev/null
+done
+cmp "$dir/gcc.img" "$dir/clang.img"
+cmp "$dir/gcc.txt" "$dir/clang.txt"
+[ "$(stat -c %s "$dir/gcc.img")" = 1474560 ] || { echo "FAIL locket: the disk is not 1,474,560 bytes" >&2; exit 1; }
+head -c 1500000 /dev/zero > "$dir/disk/TOOBIG.DAT"
+if "$dir/locket-gcc" make "$dir/disk" -o "$dir/no.img" -m "$dir/no.txt" >/dev/null 2>&1; then
+    echo "FAIL locket: a folder larger than the disk was taken" >&2
+    exit 1
+fi
+echo "ok: locket: gcc's and clang's make the same disk, and read it back"

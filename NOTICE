@@ -12,6 +12,8 @@ projects, each under its own licence, beside it:
 - heddle/ is Heddle, https://github.com/iamkaf/heddle, under the MIT
   licence (heddle/LICENSE); its lzma/ is from the LZMA SDK 9.20 by Igor
   Pavlov, in the public domain (heddle/lzma/LICENSE).
+- locket/ is Locket, https://github.com/iamkaf/locket, under the MIT
+  licence (locket/LICENSE); a build tool, which no game carries.
 - tine/ is Tine, https://github.com/iamkaf/tine, under the MIT licence
   (tine/LICENSE).
 - ds5/ is from ds5-native, https://github.com/iamkaf/ds5-native, under the

@@ -1,0 +1,5 @@
+# Copied from Locket (github.com/iamkaf/locket) commit 812d25cfe6e12b0b563d3d2b86e771a8a59a9e01 (MIT, copyright 2026 Kaf; LICENSE beside these; locket/pin).
+e6ed788befe106096631f2f0f0a3b9d9c621c4acee19017ea25bb07f431db2ed  locket/locket.h
+fe04e5263da9dd223dbe55e11fba23c11d8494f2f56ae6227150c884d6ea7c51  locket/locket.c
+d04a9c17e272ad672d19e752b875f952ca41be31b96047e984b948f251e191e5  locket/main.c
+f95e25086d6c1aeba0b762ead59088be7550b9931c2d2942a9bb2afc0d619cdc  locket/LICENSE

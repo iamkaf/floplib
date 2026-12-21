@@ -161,7 +161,7 @@ A manifest may include the game's own and change `GAME_W` and `GAME_H` (and `RD_
 - it opens with the server gone, installs where it has a manifest, and goes full screen on Alt+Enter;
 - a page built with `--gpu` shows the picture the core draws, and plays alike.
 
-`--needs` says which must pass; the rest are reported. `--keep` passes a build that passed before without playing it. A game's landing runs it after its quick check (`land/`'s `check.web`).
+`--needs` says which must pass; the rest are reported. `--keep` passes a build that passed before without playing it. A game runs it after its quick check.
 
 **4. Pack the data file.** List your sections in the file your manifest names as `GAME_SECTIONS`, one maker per line. A maker is a program in any language, or a C file the packer compiles. It prints each section as a `TAG SIZE` line followed by its bytes.
 
@@ -234,10 +234,10 @@ A picture drawn at the window's size spends most of its time in its bands, and m
 | `pack/` | The packer, in C (`pack.c`, which `flop-pack` builds and runs): the data file, the core's section and the shells' executables (`exe.c`), with a Python version of each used as a byte-for-byte reference. `tunes.c` makes a game's music (TUNE) from a text of instruments and pieces, `words.c` its cast and lines (WORD), with Yapper's phrase compiler, `sounds.c` its recordings (SNDS) from WAVs, and `icon.c` its icon (ICON) from one master picture, with `icon.h`, which also gives the Windows executable its icon; `tunes.py`, `words.py`, `sounds.py` and `icon.py` are their references, and the Python packer runs the C ones when the C packer packs. |
 | `dev/` | The dev build, which never ships: a shell with the core linked in that keeps every session it plays (`keep.c`), and marks a moment with words for whoever reads them next, kept with the picture (`mark.c`: Tab, or L3 and R3 together on a pad; Enter or A keeps it, Escape or B drops it). `build` makes it from a game's core objects; `check/replay/replay marks` lists the marks, and `replay show` plays a session to a mark's tick. |
 | `check/` | The test runner, its result cache, the headless harness and session replay. |
-| `land/` | The landing tool: a lane's branch merged onto main in seconds, main's quick check after it, a landing that turns main red backed out by itself, the full check and a tour after on a green main, and the checks sent to a Windows machine's WSL when it has room. A game sets it up in its `tools/land/land.toml`; `land/README.md` says how. |
 | `opus/` | [libopus](https://github.com/xiph/opus)'s CELT layer, fixed point, which `sound/opus.c` decodes with and `pack/opus.h` codes with. It is pinned in `opus/opus.sha256`, and `opus/pin` updates it. |
 | `tine/` | [Tine](https://github.com/iamkaf/tine)'s decoder, which `sound/tine.c` renders a game's music with. It is pinned in `tine/tine.sha256`, and `tine/pin` updates it. |
 | `heddle/` | [Heddle](https://github.com/iamkaf/heddle), the code filter and LZMA codec that compress the executables and the core. It is pinned in `heddle/heddle.sha256`, and `heddle/pin` updates it. |
+| `locket/` | [Locket](https://github.com/iamkaf/locket), which makes the floppy: a folder in, a verified 1.44 MB FAT12 image out. A game's build compiles its one command (`main.c` and `locket.c`); none of it ships. It is pinned in `locket/locket.sha256`, and `locket/pin` updates it. |
 | `ds5/` | [ds5-native](https://github.com/iamkaf/ds5-native)'s DualSense protocol in freestanding C. It is pinned in `ds5/ds5.sha256`, and `ds5/pin` updates it. |
 | `yapper/` | [Yapper](https://github.com/tyrannyme/yapper), a tiny speech synthesizer in freestanding C, in three sizes with the same calls: drop (`yapper.c`, about 9 KB), puddle (`puddle/`, about 64 KB, clearer, reads English properly) and pond (`pond/`, about 520 KB, sounds like a person; each speaker in `pond/voices/` adds about 450 KB). Its phrase compiler (`cli.c`, `compile.c`, `pitch.c`) runs in the game's build to say known lines better. It speaks at 44.1 kHz. Pinned in `yapper/yapper.sha256`; `yapper/pin` updates it. |
 | `example/` | The example game and its checks. |
@@ -252,6 +252,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request: it has t
 floplib is under the MIT license, in [LICENSE](LICENSE). [NOTICE](NOTICE) lists the code of other projects it carries:
 
 - `heddle/` is [Heddle](https://github.com/iamkaf/heddle), under the MIT license ([heddle/LICENSE](heddle/LICENSE)). Its `lzma/` is from the LZMA SDK 9.20 by Igor Pavlov, in the public domain ([heddle/lzma/LICENSE](heddle/lzma/LICENSE)).
+- `locket/` is [Locket](https://github.com/iamkaf/locket), under the MIT license ([locket/LICENSE](locket/LICENSE)). It is a build tool, so no game carries it.
 - `ds5/` is from [ds5-native](https://github.com/iamkaf/ds5-native), under the MIT license ([ds5/LICENSE](ds5/LICENSE)).
 - `tine/` is [Tine](https://github.com/iamkaf/tine)'s decoder, under the MIT license ([tine/LICENSE](tine/LICENSE)); a game that ships `sound/tine.c` carries that notice, as `pack/credits` puts it.
 - `yapper/` is [Yapper](https://github.com/tyrannyme/yapper) 2.0.1's three smallest sizes, drop, puddle and pond with pond's speakers, and its phrase compiler, under the MIT license ([yapper/LICENSE](yapper/LICENSE)); puddle and pond hold data from the works [yapper/NOTICE](yapper/NOTICE) names, under their own licenses.

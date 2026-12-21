@@ -1,0 +1,31 @@
+#!/bin/sh
+# locket/pin [REV | DIR]: floplib's copy of Locket, an MIT library from
+# github.com/iamkaf/locket, made again from one commit: a folder in, a
+# verified 1.44 MB FAT12 floppy image out (locket.h, locket.c), and the
+# command a game's build runs to make its disk (main.c), with its MIT
+# licence, and locket/locket.sha256, which names the commit and each
+# file's hash. Nothing of it ships. REV is a branch, a tag or a whole
+# commit hash, fetched from GitHub (main when none is given); DIR, a clean
+# checkout, gives its last commit instead. Run it from floplib's root.
+set -eu
+files="locket.h locket.c main.c LICENSE"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+if [ -d "${1:-}" ]; then
+    src=$1
+    # shellcheck disable=SC2086
+    git -C "$src" diff --quiet HEAD -- $files || { echo "locket/pin: $src has changes not committed" >&2; exit 1; }
+    commit=$(git -C "$src" rev-parse HEAD)
+else
+    src=$tmp
+    git init -q "$src"
+    git -C "$src" fetch -q --depth 1 https://github.com/iamkaf/locket.git "${1:-main}"
+    commit=$(git -C "$src" rev-parse FETCH_HEAD)
+fi
+for f in $files; do git -C "$src" show "$commit:$f" > "locket/$f"; done
+{
+    echo "# Copied from Locket (github.com/iamkaf/locket) commit $commit (MIT, copyright 2026 Kaf; LICENSE beside these; locket/pin)."
+    # shellcheck disable=SC2086
+    (cd locket && sha256sum $files | sed 's|  |  locket/|')
+} > locket/locket.sha256
+echo "locket: locket $commit"
