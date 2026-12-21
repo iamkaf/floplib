@@ -37,7 +37,7 @@ int main(int argc, char **argv)
     fclose(f);
     uint32_t w;
     uint8_t *px;
-    const char *why = icon_master(file.b, file.n, &w, &px);
+    const char *why = icon_master(file.b, file.n, 0, &w, &px);
     if (why)
         mk_die("%s: %s", path, why);
 

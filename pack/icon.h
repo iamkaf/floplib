@@ -74,14 +74,16 @@ static inline uint32_t icon_be4(const uint8_t *p)
 }
 
 /* The master, the file's n bytes at d: its side, and its pixels,
-   premultiplied, RGBA, into *px (the caller frees them). */
-static inline const char *icon_master(const uint8_t *d, size_t n, uint32_t *side, uint8_t **px)
+   premultiplied, RGBA, into *px (the caller frees them). exact is the one
+   side allowed, or 0 for a master's. */
+static inline const char *icon_master(const uint8_t *d, size_t n, uint32_t exact, uint32_t *side, uint8_t **px)
 {
     if (n < 33 || memcmp(d, "\x89PNG\r\n\x1a\n", 8) || memcmp(d + 12, "IHDR", 4))
         return "not a PNG";
     uint32_t w = icon_be4(d + 16);
-    if (w != icon_be4(d + 20) || d[24] != 8 || d[25] != 6 || d[28] || !w || w % 64 || w > 16384)
-        return "not a square 8-bit RGBA PNG, not interlaced, its side a multiple of 64";
+    if (w != icon_be4(d + 20) || d[24] != 8 || d[25] != 6 || d[28] || !w || (exact ? w != exact : w % 64) || w > 16384)
+        return exact ? "not a square 8-bit RGBA PNG, not interlaced, its side 16"
+                     : "not a square 8-bit RGBA PNG, not interlaced, its side a multiple of 64";
     int pw, ph, comp;
     uint8_t *p = n > 0x7fffffff ? 0 : stbi_load_from_memory(d, (int)n, &pw, &ph, &comp, 4);
     if (!p || (uint32_t)pw != w || (uint32_t)ph != w) {
@@ -485,8 +487,9 @@ static inline void icon_dir(icon_buf *out, int n, const uint32_t (*entries)[2])
 }
 
 /* rsrc(): the resources of the premultiplied master px, w by w, laid at
-   rva, onto out. */
-static inline const char *icon_rsrc(icon_buf *out, const uint8_t *px, uint32_t w, uint32_t rva)
+   rva, onto out; drawn, if not 0, the 16 pixel picture drawn by hand,
+   premultiplied too. */
+static inline const char *icon_rsrc(icon_buf *out, const uint8_t *px, uint32_t w, const uint8_t *drawn, uint32_t rva)
 {
     enum { N = ICON_EXE_N, ALL = ICON_EXE_N + 1 };
     if (w < icon_exe_sides[N - 1])
@@ -496,7 +499,8 @@ static inline const char *icon_rsrc(icon_buf *out, const uint8_t *px, uint32_t w
     icon_le(&blob[N], 0, 2), icon_le(&blob[N], 1, 2), icon_le(&blob[N], N, 2);
     for (int i = 0; i < N; i++) {
         uint32_t s = icon_exe_sides[i];
-        icon_reduce(px, w, s, scaled);
+        int own = s == 16 && drawn;
+        icon_reduce(own ? drawn : px, own ? 16 : w, s, scaled);
         icon_png(&blob[i], scaled, s);
         uint8_t e[4] = { (uint8_t)s, (uint8_t)s, 0, 0 };
         icon_put(&blob[N], e, 4);

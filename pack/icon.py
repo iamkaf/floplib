@@ -26,6 +26,7 @@ icon.c is the same maker in C, which a game needs no Python for, and this
 is its reference, byte for byte (tests/makers.py): datafile.py runs it in
 place of pack() when pack.c packs (C). The same master gives the Windows
 executable its icon (rsrc(), below). Standard library only."""
+import os
 import struct
 import sys
 import zlib
@@ -35,8 +36,9 @@ C = ["icon.c"]
 SIDES = (64, 32)
 
 
-def rgba(path):
-    """(side, bytes of side * side RGBA pixels) of the master at path."""
+def rgba(path, exact=0):
+    """(side, bytes of side * side RGBA pixels) of the master at path, or of
+    a picture of the one side exact."""
     try:
         data = open(path, "rb").read()
     except OSError:
@@ -44,9 +46,9 @@ def rgba(path):
     if data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR" or len(data) < 33:
         sys.exit(f"floplib pack/icon.py: {path}: not a PNG")
     w, h, depth, kind, _, _, laced = struct.unpack(">IIBBBBB", data[16:29])
-    if w != h or depth != 8 or kind != 6 or laced or not w or w % 64 or w > 16384:
+    if w != h or depth != 8 or kind != 6 or laced or not w or (w != exact if exact else w % 64) or w > 16384:
         sys.exit(f"floplib pack/icon.py: {path}: not a square 8-bit RGBA PNG, not interlaced, "
-                 "its side a multiple of 64")
+                 f"its side {exact or 'a multiple of 64'}")
     at, idat = 8, b""
     while at + 8 <= len(data):
         n, tag = struct.unpack(">I4s", data[at:at + 8])
@@ -156,7 +158,8 @@ def pack(a):
 # resources: RT_ICON pictures and an RT_GROUP_ICON that lists them, as an
 # .ico file does. The master gives them at EXE_SIDES (reduce() at any
 # side), each a PNG, which Windows reads in an icon at any side since
-# Vista; the packer lays them into .stub at an address, with the tree of
+# Vista; where a render blurs at 16, a picture drawn by hand beside the
+# master (icon-16.png beside icon.png, 16 by 16) is the 16's own; the packer lays them into .stub at an address, with the tree of
 # directories the loader finds them by (rsrc()). png() and deflate() make
 # the PNGs: the rows filtered each of six ways (filtered()), the smallest
 # kept; LZ77 over a 32 KiB window, each match the longest of the last
@@ -409,6 +412,9 @@ def rsrc(path, rva):
         sys.exit(f"floplib pack/icon.py: {path}: smaller than {max(EXE_SIDES)} pixels")
     px = premultiplied(px)
     pics = [png(reduce(px, w, s), s) for s in EXE_SIDES]
+    drawn = path[:-4] + "-16.png"
+    if path.endswith(".png") and os.path.exists(drawn):
+        pics[0] = png(reduce(premultiplied(rgba(drawn, 16)[1]), 16, 16), 16)
     group = struct.pack("<HHH", 0, 1, len(pics)) + b"".join(
         struct.pack("<BBBBHHIH", s & 255, s & 255, 0, 0, 1, 32, len(p), i + 1)
         for i, (s, p) in enumerate(zip(EXE_SIDES, pics)))

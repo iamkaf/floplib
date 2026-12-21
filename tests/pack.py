@@ -571,10 +571,28 @@ def exe_icon(c):
                 check(f"its {s} pixel picture, a PNG of the master as Pillow reduces it",
                       pic.format == "PNG" and pic.size == (s, s) and pic.convert("RGBA").tobytes() == want,
                       "it differs")
+    # a 16 drawn by hand beside the master, its pixels opaque or clear, kept as drawn
+    px = b"".join(bytes((rnd.randrange(256), rnd.randrange(256), rnd.randrange(256), 255)) if rnd.randrange(5) else bytes(4)
+                  for _ in range(256))
+    master, own = os.path.join(o, "square.png"), os.path.join(o, "square-16.png")
+    with open(own, "wb") as f:
+        f.write(icon.png(px, 16))
+    before = resources(os.path.join(o, "xz-square.exe"))
+    py, xz = os.path.join(o, "py-own.exe"), os.path.join(o, "xz-own.exe")
+    run(sys.executable, "windows/pack.py", *ins, py, "--icon", master, cwd=ROOT)
+    run(c["xz"], "windows", *ins, xz, "--icon", master, cwd=ROOT)
+    same("the example's EXAMPLE.EXE with a 16 pixel icon drawn by hand, by windows/pack.py and pack.c", py, xz)
+    got = resources(xz)
+    check("its 16 pixel picture is the one drawn, its others the master's",
+          got[0] == (16, icon.png(px, 16)) and got[1:] == before[1:], "they differ")
+    wrong = os.path.join(o, "wrong.png")
+    shutil.copy(master, wrong)
+    shutil.copy(master, wrong[:-4] + "-16.png")
     small = os.path.join(o, "small.png")
     with open(small, "wb") as f:
         f.write(icon.png(bytes(128 * 128 * 4), 128))
     for what, master, why in (("a master of 128 pixels", small, "smaller than 256 pixels"),
+                              ("a hand-drawn 16 of 320 pixels", wrong, "its side 16"),
                               ("no master", os.path.join(o, "none.png"), "cannot read"),
                               ("not a PNG", ins[1], "not a PNG")):
         said = []

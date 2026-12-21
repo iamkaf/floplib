@@ -513,7 +513,8 @@ static void label_imports(uint16_t *body, uint64_t len, uint64_t ptr, uint64_t v
 }
 
 /* The resources of the master at path, laid at rva (icon.h's icon_rsrc,
-   icon.py's rsrc()). */
+   icon.py's rsrc()), its 16 pixel picture NAME-16.png beside NAME.png if
+   there is one. */
 static void exe_icon(buf *res, const char *path, uint32_t rva)
 {
     buf file = { 0 };
@@ -522,12 +523,27 @@ static void exe_icon(buf *res, const char *path, uint32_t rva)
         stop("cannot read %s", path);
     fclose(f);
     slurp(&file, path);
-    uint32_t w;
-    uint8_t *px;
+    uint32_t w, w16;
+    uint8_t *px, *drawn = 0;
     icon_buf made = { 0 };
-    const char *why = icon_master(file.b, file.n, &w, &px);
+    const char *why = icon_master(file.b, file.n, 0, &w, &px);
+    size_t stem = strlen(path);
+    if (!why && stem > 4 && !strcmp(path + stem - 4, ".png")) {
+        char *beside = icon_alloc(stem + 4);
+        sprintf(beside, "%.*s-16.png", (int)(stem - 4), path);
+        if ((f = fopen(beside, "rb"))) {
+            buf own = { 0 };
+            fclose(f);
+            slurp(&own, beside);
+            if ((why = icon_master(own.b, own.n, 16, &w16, &drawn)))
+                stop("%s: %s", beside, why);
+            free(own.b);
+        }
+        free(beside);
+    }
     if (!why)
-        why = icon_rsrc(&made, px, w, rva), stbi_image_free(px);
+        why = icon_rsrc(&made, px, w, drawn, rva), stbi_image_free(px);
+    stbi_image_free(drawn);
     if (why)
         stop("%s: %s", path, why);
     put(res, made.b, made.n);
