@@ -5,7 +5,8 @@
 # own (tests/marks.py), and the session, of the ticks alone, played again
 # as it was played (check/replay/replay, on the example's harness). The
 # dev build of the example links too (dev/build), beside a core that draws
-# with render/text.c, as mark.c does. Run from the repository's root after
+# with render/text.c, as mark.c does; and the names of the Windows dev
+# build's files (tests/utf.c). Run from the repository's root after
 # example/build and example/check/check; into build/marks/.
 set -eu
 out=build/marks
@@ -26,6 +27,9 @@ gcc -std=c11 -Os -ffreestanding -nostdlib -Wall -Wextra -Werror -DFLOP_DEV -incl
 for f in windows/main dev/mark; do               # the Windows shell and the marks compile for a dev build too
     clang --target=x86_64-pc-windows-msvc -std=c11 -Oz -ffreestanding -nostdlib -fno-stack-protector -Wall -Wextra -Werror \
         -DHEDDLE_CHECKED -DFLOP_DEV -include example/manifest.h -I . -c "$f.c" -o "$out/windows-${f##*/}.o"
+done
+for cc in gcc clang; do                          # the names of its files, as Windows has them
+    $cc -std=c11 -O2 -Wall -Wextra -Werror -I . -o "$out/utf-$cc" tests/utf.c && "$out/utf-$cc"
 done
 mkdir -p "$out/core"
 for f in example/core base/rt base/data sound/sfx sound/place base/fix render/text; do
