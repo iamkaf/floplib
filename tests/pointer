@@ -1,0 +1,11 @@
+#!/bin/sh
+# tests/pointer: whether the mouse's pointer is hidden (base/pointer.h), by
+# tests/pointer.c, built by gcc and by clang. Run from the repository's root;
+# into build/pointer/.
+set -eu
+out=build/pointer
+mkdir -p "$out"
+for cc in gcc clang; do
+    $cc -O2 -Wall -Wextra -Werror -include example/manifest.h -I . -o "$out/pointer-$cc" tests/pointer.c
+    "$out/pointer-$cc"
+done

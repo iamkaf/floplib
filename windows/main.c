@@ -32,6 +32,7 @@
 #include "../floplib.h"
 #include "../base/keys.h"
 #include "../base/gain.h"
+#include "../base/pointer.h"
 #if FLOP_TIMED
 #include "../base/clock.h"
 #endif
@@ -387,6 +388,7 @@ void flop_dev_reload(void)
    scale: a colour cursor with its alpha, its point the hot spot. Made
    again when the arrow or the scale changes; 0 if it could not be. */
 static HANDLE   arrow;
+static struct pointer mouse;                            /* a pad's: the pointer is hidden (../base/pointer.h) */
 static uint32_t arrowkey, arrowpx[FLOP_POINTER_W * 8 * FLOP_POINTER_H * 8];
 static uint8_t  arrowmask[(FLOP_POINTER_W * 8 + 15) / 16 * 2 * FLOP_POINTER_H * 8];
 
@@ -770,6 +772,7 @@ static void lost(void)
     drop_buttons();
     btapped = 0;
     arm = wheel = 0;
+    mouse.hidden = 0;                                   /* the desktop's mouse again */
 }
 
 /* The picture into the window's device context at its place: straight at
@@ -991,8 +994,8 @@ static LRESULT proc(HANDLE h, UINT m, WPARAM w, LPARAM l)
         capture(0);
         break;
     case 0x0020:                                    /* WM_SETCURSOR: none of ours over the picture */
-        if ((captured || (want & FLOP_WANT_POINTER)) && (l & 0xffff) == 1) {   /* HTCLIENT */
-            SetCursor(want & FLOP_WANT_POINTER && !captured ? arrow : 0);
+        if ((captured || mouse.hidden || (want & FLOP_WANT_POINTER)) && (l & 0xffff) == 1) {   /* HTCLIENT */
+            SetCursor(want & FLOP_WANT_POINTER && !captured && !mouse.hidden ? arrow : 0);
             return 1;
         }
         break;
@@ -1286,9 +1289,11 @@ static int16_t *prepare(void)
        off it when off the window. */
     RECT cr;
     POINT pt = { 0, 0 };
-    int inside = 0;
+    int inside = 0, known = 0;
+    POINT at = pt;                                  /* on the screen */
     if (win) {
-        int known = GetCursorPos(&pt);
+        known = GetCursorPos(&pt);
+        at = pt;
         if (captured && !raw) {
             if (known && SetCursorPos(anchor.x, anchor.y)) {
                 in.dx += pt.x - anchor.x;
@@ -1317,6 +1322,8 @@ static int16_t *prepare(void)
     in.wheel = (int8_t)(wheel / 120 < -127 ? -127 : wheel / 120 > 127 ? 127 : wheel / 120);   /* whole notches */
     wheel -= in.wheel * 120;
     pad_poll(&in);
+    if (pointer_hides(&mouse, &in, !captured && known, at.x, at.y) && in.mouse & FLOP_MOUSE_AT)
+        in.x = -1;
 #if FLOP_TIMED
     static uint16_t padwas[FLOP_PADS];              /* a pad's presses as they are read: XInput's have no time */
     for (i = 0; i < FLOP_PADS; i++) {
@@ -1393,8 +1400,9 @@ static void ticked(void)
     if (want & FLOP_WANT_POINTER && !captured) {
         pointer();
         if (inside)
-            SetCursor(arrow);
-    }
+            SetCursor(mouse.hidden ? 0 : arrow);
+    } else if (mouse.hidden && inside && !captured)
+        SetCursor(0);
 }
 
 void start(void)

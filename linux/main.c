@@ -33,7 +33,8 @@
    the picture's scale, as a RENDER cursor: the server and the compositor
    move it with the mouse, as fast as the desktop's, and the core, told
    (FLOP_MOUSE_SHOWN), draws none; where the pointer is still goes to the core.
-   Where the core turns the view, the cursor is a blank one. Losing focus, or being unmapped, ungrabs, and the
+   Where the core turns the view, or a pad is in hand (../base/pointer.h),
+   the cursor is a blank one. Losing focus, or being unmapped, ungrabs, and the
    game waits: no tick and no sound until it is in front again.
 
    The end: the window closed (WM_DELETE_WINDOW), the X server gone, or
@@ -57,6 +58,7 @@
 #include "../floplib.h"
 #include "../base/keys.h"
 #include "../base/gain.h"
+#include "../base/pointer.h"
 #if FLOP_TIMED
 #include "../base/clock.h"
 #endif
@@ -761,7 +763,8 @@ static int wheel;                 /* the wheel's notches not yet told, above 0 a
 static u32 want;                  /* flop_want after the last tick */
 static u16 warpseq;
 static int warping;
-static int lx, ly;                /* last pointer position seen */
+static int lx, ly;                /* last pointer position seen, grabbed; */
+static int wx, wy;                /* and not, in the window's pixels */
 static struct flop_input in;
 static u16 keysym[256][2];        /* each keycode's, plain and with Shift: the layout's */
 
@@ -826,6 +829,7 @@ static void ungrab(void)
     u32 s[2] = { xfixes | 30 << 8 | 2 << 16, wid };
     xsend(s, 8);
     grabbed = 0;
+    wx = (int)cx, wy = (int)cy;   /* let go where it was warped to */
 }
 
 static void warp(void)
@@ -868,6 +872,7 @@ static int xhave;
    under a still pointer is not taken for the mouse moving. */
 static void seen_xy(int x, int y)
 {
+    wx = x, wy = y;
 #if FLOP_SIZED                    /* in the picture the core draws next */
     u32 w, h;
     fit(&w, &h);
@@ -1503,6 +1508,8 @@ static int is(const u8 *f, int n, const char *s)
 
 static u64 next, retry_sound;     /* when the next tick is due; when to try the sound again */
 static u32 shown, cursor, waited; /* the screen asked for, the cursor shown; the game waiting, not in front */
+static u32 arrowed;               /* the cursor is the core's arrow, or would be but for a pad in hand */
+static struct pointer mouse;
 #if FLOP_SIZED && !defined FLOP_DEV
 static int ahead, done;           /* the next tick ticked already, under the last stage; the core asked to quit */
 #endif
@@ -1535,13 +1542,14 @@ static void gather(void)
     btapped = 0;
     in.x = in.y = 0;
     if (!grabbed && want & FLOP_WANT_POINTER && seen) {   /* the system's pointer, in the picture */
-        in.mouse |= FLOP_MOUSE_AT | (cursor && cursor != blank ? FLOP_MOUSE_SHOWN : 0);
+        in.mouse |= FLOP_MOUSE_AT | (arrowed ? FLOP_MOUSE_SHOWN : 0);
         in.x = ax;
         in.y = ay;
     }
     in.wheel = (int8_t)(wheel < -127 ? -127 : wheel > 127 ? 127 : wheel);
     wheel -= in.wheel;
     pad_poll(&in);
+    if (pointer_hides(&mouse, &in, !grabbed && seen, wx, wy) && in.mouse & FLOP_MOUSE_AT) in.x = -1;   /* hidden */
 #if FLOP_TIMED
     ft = fc_tick(&ck, (i64)now(), (i64)made);   /* the tick gathered for is ticked next */
     core_sound = 0;
@@ -1561,6 +1569,13 @@ static int tick(void)
     return done;
 }
 
+static void cursor_is(u32 cur)
+{
+    u32 ca[4] = { 2 | 4 << 16, wid, 0x4000, cur };   /* ChangeWindowAttributes: cursor */
+    if (cur != cursor) xsend(ca, sizeof ca);
+    cursor = cur;
+}
+
 /* Ready for a tick: 1, the devices gathered. Not in front: no grab and
    no tick; silence a tick, which keeps the stream going, and the last
    picture again where the window needs it; 0. */
@@ -1568,6 +1583,7 @@ static int ready(void)
 {
     if (!devices()) {
         ungrab();
+        if (mouse.hidden) mouse.hidden = 0, cursor_is(0);   /* the desktop's mouse again */
         if (redraw) {
             redraw = 0;
             again();
@@ -1611,10 +1627,8 @@ static void ticked(void)
     if ((want & 0xff01) != shown) screen(shown = want & 0xff01);
     u32 cur = want & FLOP_WANT_MOUSE ? blank : want & FLOP_WANT_POINTER ? pointer() : 0;
     cur = want & FLOP_WANT_POINTER && !cur ? blank : cur;   /* no arrow: the core draws its own */
-    if (cur != cursor) {
-        u32 ca[4] = { 2 | 4 << 16, wid, 0x4000, cursor = cur };   /* ChangeWindowAttributes: cursor */
-        xsend(ca, sizeof ca);
-    }
+    arrowed = cur && cur != blank;
+    cursor_is(mouse.hidden ? blank : cur);
     if (!(want & FLOP_WANT_MOUSE))
         ungrab();
     else if (!grabbed && (!(want & 1) || arm || (inside && was & FLOP_WANT_POINTER)))

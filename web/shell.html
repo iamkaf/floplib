@@ -34,6 +34,9 @@
        API, a pad with the standard mapping as XInput's, and Sony's (its id
        names vendor 054c) of FLOP_KIND_DUALSENSE, so a core names its
        buttons by its cross and circle; rumble where the browser has it.
+       A pad in use hides the mouse's pointer, which the core is told has left
+       (FLOP_MOUSE_AT), until the mouse is pressed or moves 8 pixels, as
+       base/pointer.h has it for the other shells.
      - Fingers go to flop_touch where the core has it, else the first is the
        mouse (floplib.h); with them, whether a tap could take the page full
        screen, which the page does when the core asks (FLOP_WANT_FULL).
@@ -405,6 +408,7 @@ function mouseButtons(e) {
 canvas.addEventListener("contextmenu", e => e.preventDefault());
 addEventListener("pointerdown", e => {
   if (e.pointerType !== "mouse") return;
+  padHand = false;
   startSound();
   canvas.focus();
   locking = 0;
@@ -416,13 +420,22 @@ addEventListener("pointerdown", e => {
   mouseButtons(e);
   mx = e.clientX, my = e.clientY;
 });
+/* the mouse or a pad in hand: a pad's hides the pointer, and the core has none */
+let padHand = false, lay = null;                  /* where the mouse lay as the pad was last used */
+function padInHand() { padHand = true, lay = null, mx = my = -1; }
+function nudged(e) {
+  if (!padHand) return false;
+  lay ??= [e.clientX, e.clientY];
+  padHand = Math.hypot(e.clientX - lay[0], e.clientY - lay[1]) <= 8;
+  return padHand;
+}
 /* the side buttons are the game's: never the browser's back and forward, which they make on their release */
 for (const t of ["mousedown", "mouseup", "auxclick"]) addEventListener(t, e => { if (e.button === 3 || e.button === 4) e.preventDefault(); });
 addEventListener("pointerup", e => { if (e.pointerType === "mouse") mouseButtons(e); });
 addEventListener("pointermove", e => {
   if (e.pointerType !== "mouse") return;
   if (locked) dx += e.movementX, dy += e.movementY;
-  else mx = e.clientX, my = e.clientY;
+  else if (!nudged(e)) mx = e.clientX, my = e.clientY;
   mouseButtons(e);
 });
 document.addEventListener("pointerleave", () => { mx = my = -1; });
@@ -445,7 +458,7 @@ addEventListener("wheel", e => { wheel += e.deltaY < 0 ? 1 : e.deltaY > 0 ? -1 :
 
 /* the core's pointer, as the page's cursor */
 function cursor() {
-  if (!(want & 2) || locked) { canvas.style.cursor = locked ? "none" : "default"; return; }
+  if (!(want & 2) || locked || padHand) { canvas.style.cursor = locked || padHand ? "none" : "default"; shape = -1; return; }
   const n = X.web_pointer();
   if (n === shape) return;
   shape = n;
@@ -670,7 +683,7 @@ function pads(dv) {
     let w = b(0) << 12 | b(1) << 13 | b(2) << 14 | b(3) << 15 | b(4) << 8 | b(5) << 9 | b(8) << 5 | b(9) << 4 |
             b(10) << 6 | b(11) << 7 | b(12) | b(13) << 1 | b(14) << 2 | b(15) << 3;
     dv.setUint16(o, w, true);
-    if (w || p.axes.some(a => Math.abs(a) > 0.5)) showControls(false);
+    if (w || v(6) > 0.33 || v(7) > 0.33 || p.axes.some(a => Math.abs(a) > 0.33)) showControls(false), padInHand();
     const was = padWas[n]; padWas[n] = w;
     for (let c = was ^ w, bit; c; c &= c - 1) bit = c & -c, stamp(4 + n, bit, w & bit ? 1 : 0, p.timestamp || performance.now());
     dv.setUint8(o + 2, Math.round(v(6) * 255)); dv.setUint8(o + 3, Math.round(v(7) * 255));

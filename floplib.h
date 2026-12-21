@@ -198,7 +198,8 @@ _Static_assert(FLOP_MAX_W >= FLOP_W && FLOP_MAX_H >= FLOP_H && FLOP_MAX_W <= 819
 #define FLOP_MOUSE_MIDDLE 4u
 #define FLOP_MOUSE_AT     8u     /* x and y are where the system's pointer is, in the picture's pixels: given
                                   while the core wants a pointer (FLOP_WANT_POINTER) and the mouse is not
-                                  captured; held to the picture on its border, -1 off the window */
+                                  captured; held to the picture on its border, x -1 off the window, and while
+                                  a pad is in hand (base/pointer.h), when the system's pointer is hidden */
 #define FLOP_MOUSE_SHOWN  16u    /* with FLOP_MOUSE_AT: the system's pointer is shown, in flop_pointer's shape,
                                   so the core draws none */
 #define FLOP_MOUSE_BACK   32u    /* the side buttons, where the mouse has them: the thumb's nearer one, */
@@ -294,7 +295,8 @@ static inline int flop_key(const struct flop_input *in, unsigned k)
    pointer over the picture (fullscreen at once; in a window after a click
    in it, or when the core's pointer gives way to it with the pointer over
    the window), hides it, and sends its motion. Neither, and the system's
-   pointer is left alone. The shell lets the mouse go whenever its window
+   pointer is left alone. A pad in use hides the pointer over the game,
+   whatever the core wants, until the mouse moves or is pressed. The shell lets the mouse go whenever its window
    is not in front, and while it is not, calls no flop_tick: the game waits,
    silent, as it was. flop_screen tells the core the largest whole scale of a
    window that fits the screen (1 to 8), once, before flop_init. flop_icon

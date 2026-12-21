@@ -20,7 +20,8 @@
 //             to the middle and pressed, captured where the core turns a
 //             view by it; a finger: down in the middle and moved; a pad
 //             with the standard mapping: A, Start, the pad's arrows, the
-//             left stick). A device whose 60 ticks end otherwise, in
+//             left stick; its press must also hide the mouse's pointer,
+//             until the mouse moves). A device whose 60 ticks end otherwise, in
 //             flop_hash or the picture, is taken. Captured, the mouse
 //             taken back by the browser (on its Escape, which the page
 //             never sees) must end 60 ticks as the page letting it go and
@@ -422,6 +423,14 @@ try {
   const padTries = [[0, "A"], [9, "Start"], [12, "up"], [15, "right"], [1, "B"], [-1, "the left stick"]].map(([b, name]) =>
     [`taken (${name})`, padOn, () => ev(b < 0 ? "__pad(0, [0.9, 0, 0, 0]), 0" : `__pad(${1 << b}), 0`), padOn]);
   const padded = await tryAll("pad", padTries);
+  // its press has the mouse's pointer go, and the mouse moved brings it back
+  const pointer = `document.querySelector("canvas").style.cursor`;
+  await ev("__pad(1 << 13), flop.tick(1), __pad(0), flop.tick(1), 0");
+  const hid = await ev(pointer) === "none";
+  for (const x of [mx, mx + 60]) await mouse(S, "mouseMoved", x, my);
+  await ev("flop.tick(1), 0");
+  const seen = await ev(pointer) !== "none";
+  if (padded && !(hid && seen)) result("pad", false, hid ? "the mouse's pointer stays hidden as it moves, after a pad" : "the mouse's pointer stays shown as a pad is used");
   await ev("__pad(null), 0");
   if (!padded) result("pad", false, "no button or stick of a standard pad changed the game in 60 ticks");
 

@@ -46,6 +46,7 @@ tests/whole
 tests/roll
 tests/jolt
 tests/hand
+tests/pointer
 tests/hold
 tests/particle
 tests/place
@@ -88,6 +89,7 @@ What each check holds:
 - `tests/roll`: the view that rolls (`RD_ROLL`), held to sums in double.
 - `tests/jolt`: the feel of a blow (`base/jolt.h`), built freestanding.
 - `tests/hand`: what the player last used, the keys, the mouse or a pad (`base/hand.h`).
+- `tests/pointer`: when the shells hide the mouse's pointer for a pad, and show it again (`base/pointer.h`).
 - `tests/hold`: a DualSense's triggers and rumble held while another program writes to it too (`base/ds5.c`), on a controller made of bytes.
 - `tests/particle`: particles (`render/particle.h`), moving and drawn, built freestanding.
 - `tests/place`: a sound placed in 3D (`sound/place.h`), built freestanding.
@@ -113,7 +115,7 @@ Most checks build what they test with gcc and with clang and hold the two alike,
 
 Six things CI does not run:
 
-- `tests/buttons` after `example/build` builds `build/example/buttons.exe`. Run it on Windows to check that a hidden window keeps mouse capture through a chord and lets it go on the last release, loss of capture or loss of focus. A nonzero exit code is the failing line in `tests/buttons.c`.
+- `tests/buttons` after `example/build` builds `build/example/buttons.exe`. Run it on Windows to check that a hidden window keeps mouse capture through a chord and lets it go on the last release, loss of capture or loss of focus, and shows no pointer over the picture while a pad's use hides it. A nonzero exit code is the failing line in `tests/buttons.c`.
 - `example/feel/wave` builds `wave.exe`, which tests the Windows shell's haptics: run it on Windows when you change `windows/hap.c`.
 - `tests/parts --time W H [frames]` times a sized frame of 22 posed figures and 200 placements, with sets of colours and without, and with a tilt-shift and without; it prints the median CPU ms of each and what three sets cost to make.
 - `tests/bench [frames]` times seven fixed 640 × 360 scenes (101 frames each by default) and prints the median CPU ms per frame of each and their sum, checking every picture's hash. Both timings run headless, built with `CC` (default `cc`) at a core's `-Os`.

@@ -1,6 +1,7 @@
 /* tests/buttons.c: drive the Windows shell's own window procedure without
-   showing the window. Run build/example/buttons.exe on Windows; the exit
-   code is zero on success, the failing line otherwise. */
+   showing the window: its buttons, and the pointer a pad's use hides. Run
+   build/example/buttons.exe on Windows; the exit code is zero on success,
+   the failing line otherwise. */
 #include "../windows/main.c"
 
 API HANDLE GetCapture(void);
@@ -31,5 +32,12 @@ void probe(void)
     CHECK(GetCapture() == win);
     SendMessageA(win, 0x0008, 0, 0);
     CHECK(!GetCapture() && !button && !btapped);
+
+    SetCursor(LoadCursorA(0, 32512));             /* a pad's use hides the pointer over the picture, */
+    mouse.hidden = 1, want = 0;                   /* whatever the core wants */
+    CHECK(SendMessageA(win, 0x0020, (WPARAM)win, 1 | 0x0200 << 16));
+    CHECK(!SetCursor(0));
+    SendMessageA(win, 0x0008, 0, 0);              /* focus lost: the desktop's mouse again */
+    CHECK(!mouse.hidden);
     TerminateProcess((HANDLE)-1, 0);
 }

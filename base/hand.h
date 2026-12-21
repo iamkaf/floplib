@@ -27,18 +27,24 @@
 
 static inline int hand_kind(const struct flop_pad *p) { return p->kind ? p->kind : FLOP_KIND_GENERIC; }
 
+/* Whether a pad is being used now. */
+static inline int hand_pad(const struct flop_pad *p)
+{
+    const int stick[4] = { p->lx, p->ly, p->rx, p->ry };
+    int used = p->buttons || p->more & FLOP_MORE_TOUCHPAD || p->lt > 85 || p->rt > 85;
+
+    for (int k = 0; k < 4; k++)
+        used |= stick[k] > 11000 || stick[k] < -11000;
+    return used;
+}
+
 static inline int hand_used(const struct flop_input *in, int hand)
 {
     int keys = in->mouse & ~(FLOP_MOUSE_AT | FLOP_MOUSE_SHOWN) || in->wheel || in->dx || in->dy;
 
     for (int n = 0; n < FLOP_PADS; n++) {
-        const struct flop_pad *p = &in->pad[n];
-        const int stick[4] = { p->lx, p->ly, p->rx, p->ry };
-        int used = p->buttons || p->more & FLOP_MORE_TOUCHPAD || p->lt > 85 || p->rt > 85;
-        for (int k = 0; k < 4; k++)
-            used |= stick[k] > 11000 || stick[k] < -11000;
-        if (in->pads >> n & 1 && used)
-            return hand_kind(p);
+        if (in->pads >> n & 1 && hand_pad(&in->pad[n]))
+            return hand_kind(&in->pad[n]);
     }
     for (unsigned k = 0; k < sizeof in->keys; k++)
         keys |= in->keys[k];

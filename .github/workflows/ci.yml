@@ -80,6 +80,8 @@ jobs:
         run: tests/jolt
       - name: What is in the player's hand
         run: tests/hand
+      - name: The mouse's pointer, hidden for a pad
+        run: tests/pointer
       - name: A DualSense's feel held
         run: tests/hold
       - name: Particles
