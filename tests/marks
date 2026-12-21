@@ -14,7 +14,7 @@ mkdir -p "$out"
 for cc in gcc clang; do
     $cc -O2 -Wall -Wextra -Werror -DFLOP_DEV -include example/manifest.h -I . -o "$out/marks-$cc" \
         tests/marks.c dev/dev.c dev/keep.c dev/mark.c example/core.c base/data.c base/fix.c sound/sfx.c sound/place.c heddle/unpack.c
-    FLOP_SESSIONS="$out/sessions-$cc" "$out/marks-$cc" "$out/clean-$cc.rgb" build/example/EXAMPLE.DAT > "$out/run-$cc.txt" ||
+    FLOP_SESSIONS="$out/sessions-$cc" "$out/marks-$cc" "$out/clean-$cc.rgb" build/example/EXAMPLE.DAT "$out/note-$cc.ppm" > "$out/run-$cc.txt" ||
         { cat "$out/run-$cc.txt"; exit 1; }
     s=$(ls -d "$out/sessions-$cc"/*)
     python3 tests/marks.py "$s" "$out/clean-$cc.rgb" "$(cut -d' ' -f1 "$out/run-$cc.txt")" "$(cut -d' ' -f3 "$out/run-$cc.txt")"

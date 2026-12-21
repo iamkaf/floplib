@@ -1,7 +1,7 @@
 """tests/marks.py SESSION CLEAN TICKS PADTICK: what tests/marks.c kept:
 a mark, "the square is red", at tick 29, its picture the game's own
 (CLEAN, raw RGB); a second, made from the pad, "(pad mark)" at tick
-PADTICK; and a session that ended whole with TICKS ticks, Tab never
+PADTICK; a third of 4,000 letters, none lost; and a session that ended whole with TICKS ticks, Tab never
 among its inputs."""
 
 import os
@@ -19,8 +19,10 @@ def fail(what):
 
 with open(os.path.join(session, "marks.txt"), encoding="cp1252") as f:
     lines = f.read().splitlines()
-if len(lines) != 2:
-    fail(f"{len(lines)} marks kept, not 2: {lines}")
+if len(lines) != 3:
+    fail(f"{len(lines)} marks kept, not 3: {lines}")
+if lines[2].split(" ", 4)[4] != "far words " * 400:
+    fail("the long mark's words were cut short")
 w = lines[0].split(" ", 4)
 if w[0] != "mark" or w[1] != "1" or w[2] != "29" or w[4] != "the square is red":
     fail(f"the mark's line is {lines[0]!r}")

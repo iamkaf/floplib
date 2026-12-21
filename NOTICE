@@ -24,7 +24,9 @@ projects, each under its own licence, beside it:
 - render/ink-font.h holds the outlines of Noto Serif Medium, copyright
   2022 The Noto Project Authors, under the SIL Open Font License 1.1 in
   render/ink-font.txt. A game whose core compiles render/ink.c carries
-  them, and that licence goes with the game.
+  them, and that licence goes with the game. dev/mark-font.h holds Noto
+  Sans Medium's, by the same authors under the same licence, for the dev
+  build alone, which no game ships.
 - tools/glb/stb_image.h is stb_image by Sean Barrett,
   https://github.com/nothings/stb, in the public domain or under the MIT
   licence, as its own text says.
