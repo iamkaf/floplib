@@ -71,6 +71,8 @@
 #     within a decibel or two of it. A mix is set there by the game's
 #     gain (GAME_GAIN, base/gain.h), never by moving its sounds, which
 #     stay held to their classes; its peak stays under -3 dBFS, as above.
+#     A game's first screen is held to it too (mix --title), by the
+#     level of its own music there: it is what a player meets first.
 #     A launcher that plays music between games keeps it 2 LU under, at
 #     -26: a place to wait, not a game.
 #   - Recorded music: a score of real instruments (a piano, strings, brass,
