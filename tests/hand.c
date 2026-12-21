@@ -65,6 +65,13 @@ int main(void)
     check(!strcmp(hand_name(HAND_NINTENDO, HAND_RT), "ZR") && !strcmp(hand_name(HAND_NINTENDO, FLOP_PAD_LB), "L")
           && !strcmp(hand_name(HAND_NINTENDO, FLOP_PAD_START), "+") && !strcmp(hand_name(HAND_NINTENDO, FLOP_PAD_LS), "LS"), "and its others");
     check(!hand_name(HAND_KEYS, FLOP_PAD_A) && !hand_name(FLOP_KIND_GENERIC, FLOP_PAD_UP), "no name for the keys, nor for the d-pad's ways");
+    in = none, in.pads = 2, in.pad[1].kind = FLOP_KIND_GENERIC, in.pad[1].vendor = FLOP_VENDOR_SONY;
+    check(!strcmp(hand_back(&in, HAND_PLAYSTATION), "SHARE"), "a DualShock's Back is Share");
+    in.pad[1].kind = FLOP_KIND_DUALSENSE;
+    check(!strcmp(hand_back(&in, HAND_PLAYSTATION), "CREATE"), "a DualSense's is Create");
+    in.pads = 3, in.pad[0].kind = FLOP_KIND_GENERIC, in.pad[0].vendor = FLOP_VENDOR_MICROSOFT;
+    check(!strcmp(hand_back(&in, HAND_PLAYSTATION), "CREATE") && !strcmp(hand_back(&in, HAND_XBOX), "VIEW")
+          && !strcmp(hand_back(&in, HAND_NINTENDO), "-") && !hand_back(&in, HAND_KEYS), "another's by its own maker, none for the keys");
     if (!fails)
         puts("hand: the keys, the mouse and the pads, each as it is used");
     return fails != 0;

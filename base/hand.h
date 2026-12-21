@@ -110,4 +110,16 @@ static inline const char *hand_name(int hand, uint32_t button)
     }
 }
 
+/* The Back button's name. Sony has printed two: "SHARE" on a DualShock,
+   "CREATE" on a DualSense, which is hand_name's, so this one looks at the
+   pads: the first of Sony's says which. Any other hand's is hand_name's,
+   0 with the keys. */
+static inline const char *hand_back(const struct flop_input *in, int hand)
+{
+    for (int n = 0; hand == HAND_PLAYSTATION && n < FLOP_PADS; n++)
+        if (in->pads >> n & 1 && hand_kind(&in->pad[n]) == HAND_PLAYSTATION)
+            return in->pad[n].kind == FLOP_KIND_DUALSENSE ? "CREATE" : "SHARE";
+    return hand_name(hand, FLOP_PAD_BACK);
+}
+
 #endif
