@@ -12,10 +12,34 @@
 //
 // CHROME names the browser; else google-chrome, chromium or
 // chromium-browser on PATH.
+//
+// A browser drawing in software takes every processor it can, so on a
+// machine with flock each waits for one of FLOP_BROWSERS turns (3) shared by
+// every program of the person's that keeps to them: a lock file each, and one
+// for the queue, in $XDG_RUNTIME_DIR/flop-browsers; first come, first served.
+// The turn goes with the browser. FLOP_BROWSER_TURN set: one is held already.
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+// Waits its turn, then is the browser, which holds the turn's lock until it ends.
+const TURN = `mkdir -p "$1" && exec 9>>"$1/queue" && flock 9 || exit 1
+while :; do
+  i=0
+  while [ $i -lt "$2" ]; do
+    exec 8>>"$1/$i"
+    if flock -n 8; then exec 9>&-; shift 2; exec "$@"; fi
+    i=$((i + 1))
+  done
+  sleep 0.5
+done`;
+
+function turned(cmd) {
+  if (process.env.FLOP_BROWSER_TURN || process.platform === "win32" || !which(["flock"])) return cmd;
+  const dir = join(process.env.XDG_RUNTIME_DIR || tmpdir(), "flop-browsers");
+  return ["sh", "-c", TURN, "turn", dir, process.env.FLOP_BROWSERS || "3", ...cmd];
+}
 
 function which(names) {
   for (const n of names) for (const d of (process.env.PATH || "").split(":")) if (d && existsSync(join(d, n))) return join(d, n);
@@ -42,11 +66,12 @@ export async function chrome({ size = [390, 844], gl = false } = {}) {
   if (!exe) return null;
   clearLeft();
   const profile = mkdtempSync(join(tmpdir(), `flop-page-${process.pid}-`));
-  const proc = spawn(exe, ["--headless=new", "--remote-debugging-pipe", "--mute-audio", "--no-first-run",
+  const [cmd, ...args] = turned([exe, "--headless=new", "--remote-debugging-pipe", "--mute-audio", "--no-first-run",
     "--no-default-browser-check", "--disable-extensions", "--disable-background-timer-throttling",
     "--disable-renderer-backgrounding", "--autoplay-policy=no-user-gesture-required",
     ...(gl ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] : []),
-    `--user-data-dir=${profile}`, `--window-size=${size[0]},${size[1]}`, "about:blank"],
+    `--user-data-dir=${profile}`, `--window-size=${size[0]},${size[1]}`, "about:blank"]);
+  const proc = spawn(cmd, args,
     { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], detached: true,      /* a group of its own, to end whole */
       env: { ...process.env, TMPDIR: profile } });       /* killed, it leaves its temporary folders: they go with the profile */
   const toChrome = proc.stdio[3], fromChrome = proc.stdio[4];
