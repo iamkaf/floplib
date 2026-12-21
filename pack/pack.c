@@ -30,7 +30,7 @@
    game's root, in the file's order: NAME beside the sections file, if it is
    a program (a script with its #! too, in any language); else NAME.c
    beside it, compiled with $CC (cc if not set), with C's maths (-lm, but
-   for MSVC), into makers/ beside the data file, through $FLOPLIB_CC when
+   on Windows), into makers/ beside the data file, through $FLOPLIB_CC when
    it is set (a compiler's front that keeps what it made, such as the
    check's store: "$FLOPLIB_CC $CC FLAGS"; not for MSVC); else floplib's own, core
    (CORE: GAME_CORE, if the manifest names it, run as CMD DIR, then
@@ -79,10 +79,12 @@
 #define access(path, how) _access(path, 0)   /* a program is a file */
 #define PIPE "rb"               /* a maker's bytes as they are, not its lines' ends turned */
 #define EXE ".exe"
+#define MATHS ""                /* its C library holds them */
 #define CC "cl"                 /* the compiler a packer built by MSVC has */
 #else
 #define PIPE "r"
 #define EXE ""
+#define MATHS " -lm"
 #define CC "cc"
 #endif
 
@@ -595,7 +597,7 @@ static void makers(const char *list, const char *out, const char *core_dir)
                 line_ = text("%s /nologo /O2 /Fo%s /Fe%s %s", cc, quoted(text("%s/makers/", dir)), quoted(bin), quoted(src));
             else {
                 const char *front = getenv("FLOPLIB_CC");     /* kept, when the build keeps its compiles */
-                line_ = text("%s%s%s -O2 -o %s %s -lm", front && *front ? front : "", front && *front ? " " : "",
+                line_ = text("%s%s%s -O2 -o %s %s" MATHS, front && *front ? front : "", front && *front ? " " : "",
                              cc, quoted(bin), quoted(src));
             }
             made_dirs(bin);

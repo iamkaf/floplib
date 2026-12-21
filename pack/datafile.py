@@ -202,7 +202,7 @@ def maker(sources):
     the packer (member.BIN) by a hash of the compiler and every file the
     sources include by a quoted name, so every checkout on the machine
     runs the same one; with C's maths, which is a library of its own (-lm)
-    but under MSVC. $CC, else gcc; clang on Windows."""
+    but on Windows. $CC, else gcc; clang on Windows."""
     import hashlib
     import subprocess
     import tempfile
@@ -232,7 +232,7 @@ def maker(sources):
     with tempfile.TemporaryDirectory(dir=BIN) as tmp:
         made = os.path.join(tmp, name + exe)
         cmd = ([cc, "/nologo", "/O2", *sources, f"/Fo{tmp}\\", f"/Fe{made}"] if msvc
-               else [cc, "-std=c11", "-O2", "-o", made, *sources, "-lm"])
+               else [cc, "-std=c11", "-O2", "-o", made, *sources] + ([] if os.name == "nt" else ["-lm"]))
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode:
             sys.exit(f"floplib pack: {' '.join(cmd)} failed:\n{r.stdout}{r.stderr}")

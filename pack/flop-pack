@@ -21,9 +21,9 @@
 set -eu
 [ -z "${FLOP_PACK-}" ] || exec "$FLOP_PACK" "$@"
 here=$(cd "$(dirname "$0")" && pwd)
-exe= try="cc gcc clang cl"
+exe= try="cc gcc clang cl" threads=-lpthread
 case $(uname -s) in             # Windows: a gcc there may be a cross compiler, for programs it cannot run
-MINGW* | MSYS* | CYGWIN*) exe=.exe try="cl clang cc gcc" ;;
+MINGW* | MSYS* | CYGWIN*) exe=.exe try="cl clang cc gcc" threads= ;;    # clang there links MSVC's libraries
 esac
 cc=${CC-}
 if [ -z "$cc" ]; then
@@ -51,7 +51,7 @@ if [ ! -x "$tool" ]; then
             >"$tmp/log" 2>&1 \
             || { cat "$tmp/log" >&2; exit 1; } ;;
     *)
-        "$cc" -std=c11 -O2 -o "$tmp/flop-pack$exe" "$here/pack.c" "$here/heddle.c" -lpthread ;;
+        "$cc" -std=c11 -O2 -o "$tmp/flop-pack$exe" "$here/pack.c" "$here/heddle.c" $threads ;;
     esac
     mv -f "$tmp/flop-pack$exe" "$tool"
     rm -rf "$tmp"
