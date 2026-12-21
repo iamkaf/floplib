@@ -24,6 +24,11 @@
      (0 is none); RESIST is ds5-native's Feedback, WEAPON its Weapon (from
      zone 2 to 7, to a later zone up to 8), BUZZ its Vibration, PAD the
      eleven bytes as they are;
+     Another program with the controller open (a game left running behind)
+     can wipe an effect with a report of its own. The controller's input
+     reports say what each trigger is doing, so an effect gone that the
+     core still asks for is sent again (ds5_hold), and from then on a
+     steady rumble is too, ten times a second;
    - the haptic waveform, where the game plays one (GAME_HAPTICS), at
      3,000 frames a second (when FLOP_HZ divides it), whichever way the
      controller is connected. Over Bluetooth, sent 32 frames at a time as
@@ -54,6 +59,9 @@ struct ds5 {
     struct ds5p_calibration cal;
     struct ds5p_input in;          /* the last report's */
     uint32_t seen;                 /* buttons held in any report since the last tick */
+    uint8_t  doing;                /* the effects the triggers say they run: the right's in the low half, the left's in the high, 0 none */
+    uint8_t  ran, tries, shared;   /* bit k: trigger k's effect has run since it was sent; sends unanswered; another program writes too */
+    uint16_t since;                /* ticks since the triggers or the motors were last sent */
     uint8_t  voice;                /* the core's waveform ran to the last block's end */
     uint16_t nacc;                 /* frames waiting for a whole block */
     int16_t  acc[2 * DS5P_BLOCK];
@@ -80,6 +88,7 @@ static void ds5_begin(struct ds5 *d, int bt, int edge, const uint8_t *cal, uint3
     d->in = (struct ds5p_input){ 0 };
     d->in.lx = d->in.ly = d->in.rx = d->in.ry = 128;
     d->seen = 0, d->nacc = 0, d->voice = 0;
+    d->doing = d->ran = d->tries = d->shared = 0, d->since = 0;
 }
 
 /* Over USB, the controller's sound card, opened by the shell at rate
@@ -103,6 +112,7 @@ static void ds5_read(struct ds5 *d, const uint8_t *r, uint32_t n)
     if (ds5p_parse(r, n, &d->in)) return;
     ds5p_session_input(&d->s, &d->in);
     d->seen |= d->in.buttons;
+    if (d->in.full && n >= 49) d->doing = r[r[0] == 0x31 ? 49 : 48];
 }
 
 static int16_t ds5_axis(uint8_t v, int up) { return (int16_t)(up ? 32767 - 257 * v : 257 * v - 32768); }
@@ -183,6 +193,37 @@ static void ds5_drain(struct ds5 *d, ds5_send *send, void *to)
     while ((n = ds5p_poll(&d->s, r))) send(to, r, n);
 }
 
+/* The effects held: one the core still asks for that another program has
+   wiped goes again as it is noticed, and one never seen to run a tenth of
+   a second later, ten times at most (a controller that doesn't say).
+   sent[0] is changed so the session finds it differs. */
+static void ds5_hold(struct ds5 *d)
+{
+    uint8_t *now[2] = { d->s.out.right, d->s.out.left }, *sent[2] = { d->s.sent.right, d->s.sent.left };
+    int k, fresh = 0;
+    if (!d->s.has_sent) return;
+    if (d->since < 0xffff) d->since++;
+    for (k = 0; k < 2; k++)
+        if (!ds5p__same(now[k], sent[k], DS5P_TRIGGER)) d->ran &= (uint8_t)~(1 << k), fresh = 1;
+    if (d->s.out.low != d->s.sent.low || d->s.out.high != d->s.sent.high) fresh = 1;
+    if (fresh) {                                    /* the session sends it */
+        d->since = 0, d->tries = 0;
+        return;
+    }
+    for (k = 0; k < 2; k++) {
+        if (now[k][0] == 0 || now[k][0] == 0x05) continue;   /* none asked for */
+        if (d->doing >> 4 * k & 15) {
+            d->ran |= (uint8_t)(1 << k), d->tries = 0;
+            continue;
+        }
+        if (d->ran >> k & 1) d->shared = 1;
+        else if (d->since < FLOP_HZ / 10 || d->tries >= 10) continue;
+        else d->tries++;
+        sent[k][0] ^= 0xff, d->ran &= (uint8_t)~(1 << k), d->since = 0;
+    }
+    if (d->shared && (d->s.out.low | d->s.out.high) && d->since >= FLOP_HZ / 10) d->s.sent.low ^= 0xff, d->since = 0;
+}
+
 /* What the core asks of this pad this tick (flop_feel), sent. */
 static void ds5_feel(struct ds5 *d, const struct flop_feel *f, ds5_send *send, void *to)
 {
@@ -194,6 +235,7 @@ static void ds5_feel(struct ds5 *d, const struct flop_feel *f, ds5_send *send, v
     o->leds = f->leds & 31, o->instant = 0;
     ds5_trigger(o->left, &f->trigger[0]);
     ds5_trigger(o->right, &f->trigger[1]);
+    ds5_hold(d);
     /* The waveform: on the sound card, every tick, while it is open. Else
        a block at a time, while the core gives one and while the session
        goes on after it (the stream's tail, or a rumble that one more silent

@@ -72,6 +72,7 @@ int main(int argc, char **argv)
         p[32] = t >= 480 && t < 520 ? 7 : 0x80;   /* a finger on the touchpad */
         p[33] = 0x00, p[34] = 0x34, p[35] = 0x12;
         p[36] = 0x80;
+        p[47] = (uint8_t)((d.s.sent.right[0] & ~5) != 0) | (uint8_t)((d.s.sent.left[0] & ~5) != 0) << 4;   /* the effects it runs */
         p[52] = 0x07;                             /* the battery at 75 */
         if (bt) ds5p_seal(DS5P_SEED_INPUT, r, DS5P_INPUT_BT);
         ds5_read(&d, r, bt ? DS5P_INPUT_BT : DS5P_INPUT_USB);

@@ -78,6 +78,8 @@ jobs:
         run: tests/roll
       - name: The feel of a blow
         run: tests/jolt
+      - name: A DualSense's feel held
+        run: tests/hold
       - name: Particles
         run: tests/particle
       - name: A sound placed in 3D

@@ -1,0 +1,14 @@
+#!/bin/sh
+# tests/hold: a DualSense's feel held against another program that writes to
+# it (base/ds5.c's ds5_hold), by tests/hold.c, built by gcc, and by clang
+# under the sanitizers. Touches no device. Run from the repository's root;
+# into build/hold/.
+set -eu
+out=build/hold
+mkdir -p "$out"
+flags="-std=c11 -Wall -Wextra -Werror -Wno-unused-function -include example/manifest.h"
+gcc $flags -O2 -o "$out/hold-gcc" tests/hold.c
+clang $flags -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -o "$out/hold-clang" tests/hold.c
+"$out/hold-gcc"
+"$out/hold-clang"
+echo "ok: tests/hold"
