@@ -32,8 +32,8 @@
    never timed, so a replay renders, holds and plays alike. The state is
    one struct, hashed by tn_hash (sound/music.c folds it into mu_hash);
    the samples are what the bank says they are, and not hashed. A game
-   sets MU_TINE in its manifest, and TN_WORK, TN_PCM, TN_KEEP and
-   TN_BUDGET to change them, and compiles this file, with -O2 (it includes tine/). */
+   sets MU_TINE in its manifest, and TN_WORK, TN_PCM, TN_KEEP,
+   TN_PIECES and TN_BUDGET to change them, and compiles this file, with -O2 (it includes tine/). */
 
 #ifndef TINE_SOUND_H
 #define TINE_SOUND_H
@@ -55,7 +55,9 @@
 #ifndef TN_LEAD
 #define TN_LEAD 24000                  /* frames ready ahead before a piece starts (0.5 s) */
 #endif
+#ifndef TN_PIECES
 #define TN_PIECES 16                   /* pieces rendered, at most */
+#endif
 
 void tn_reset(void);                   /* every render forgotten */
 /* Recording n (sfx_find's number) queued to render: 0, or -1 if it is
