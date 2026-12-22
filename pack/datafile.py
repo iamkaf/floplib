@@ -138,7 +138,11 @@ def loadable(tag, tune):
 def read(path):
     """[(tag, unpacked size, packed stream)] of a data file, checked whole."""
     with open(path, "rb") as f:
-        d = f.read()
+        return listed(f.read(), path)
+
+
+def listed(d, path="the data file"):
+    """read(), of a data file's bytes d."""
     if len(d) < 8 or struct.unpack_from("<I", d)[0] != fnv(d[4:], SEED):
         raise ValueError(f"{path} fails its checksum")
     n, = struct.unpack_from("<I", d, 4)

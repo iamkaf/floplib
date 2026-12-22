@@ -8,6 +8,7 @@ What any game's check is made of, naming no game: the store that keeps every ste
 | `runner.py` | the subject runner: a game's subjects file, quick, full or soak, each subject a step, the longest first, on a cap of seconds and of processor seconds; `--why` says what would run, `--again` runs all |
 | `harness/` | the third shell (`harness.c`): a core on `floplib.h` run headless, ticked by a script, its pictures, sound and state hashed each tick, frames as PNG, the sound as WAV, a bench of each tick's instructions; `build` links one; `kit.h` the parts every harness of a core needs, with the hash (`../dev/fnv.h`) |
 | `replay/` | `replay`: the sessions a dev build kept (`../dev/`, by their inputs; a harness keeps one with `-k`), listed, one played again headless (`harness -p`) against the code now, begun with its save where it names one, a tick shown, and the marks made in them listed |
+| `shipped.py` | looks for a game's own list of words, which must not ship, in a floppy's image or a web build, opened down to the core and the data file's sections |
 | `flopgame.py` | which game: its root, its manifest, and what its check module gives |
 | `share.py` | the machine's share a game's work runs in, when the game gives none: nothing held back |
 | `port.py` | what Linux and Windows do differently, for the tools; `site/` makes every Python a step starts behave the same |
