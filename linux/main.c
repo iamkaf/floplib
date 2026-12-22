@@ -18,7 +18,7 @@
    The screen: the window opens on the monitor the pointer is on
    (XINERAMA), fullscreen as the window manager does it (_NET_WM_STATE),
    or as a window of the size the core asks for (floplib.h's flop_want),
-   centred; Alt+Enter and F11 switch. Around the picture is the window's
+   centred; Alt+Enter and F11 switch (../base/screen.h). Around the picture is the window's
    own black.
 
    The mouse: where the core turns the view by it, the pointer is grabbed,
@@ -59,6 +59,7 @@
 #include "../base/keys.h"
 #include "../base/gain.h"
 #include "../base/pointer.h"
+#include "../base/screen.h"
 #if FLOP_TIMED
 #include "../base/clock.h"
 #endif
@@ -760,7 +761,9 @@ static int inside, arm;           /* the pointer is over the window; a click ask
 static int ax, ay, seen;          /* where the pointer is in the picture, ungrabbed, once seen */
 static int wheel;                 /* the wheel's notches not yet told, above 0 away from the player:
                                      buttons 4 and 5 */
-static u32 want;                  /* flop_want after the last tick */
+static u32 want;                  /* flop_want after the last tick, with the keys' switch on it */
+static struct screen sk;          /* Alt+Enter and F11 (../base/screen.h) */
+static u32 most;                  /* the largest window that fits, in the picture's sizes */
 static u16 warpseq;
 static int warping;
 static int lx, ly;                /* last pointer position seen, grabbed; */
@@ -930,9 +933,11 @@ static void events(void)
             if (e[1]) grabbed = 1, ungrab();
             break;
         case 3:                   /* KeyRelease: never autorepeat's, with XKB's flag */
+            if (screen_key(&sk, k, 0, held)) break;
             if (k) held[k >> 3] &= ~bit, STAMP(FLOP_STAMP_KEY, (int)k, 0, xtime(e));
             break;
         case 2:                   /* KeyPress, autorepeat's too */
+            if (screen_key(&sk, k, 1, held)) break;
             type(e[1], *(u16 *)(e + 28));
             if (k && !(held[k >> 3] & bit)) STAMP(FLOP_STAMP_KEY, (int)k, 1, xtime(e));
             if (k) held[k >> 3] |= bit, tapped[k >> 3] |= bit;
@@ -1617,7 +1622,7 @@ static void ticked(void)
     keep(0);                      /* an arrival's save, written as the game goes on */
     in.dx = in.dy = 0;
     u32 was = want;
-    want = flop_want();
+    want = screen_want(&sk, flop_want(), most);
     for (int i = 0; i < FLOP_PADS; i++)   /* what the core asks of each pad */
         if (in.pads >> i & 1) {
             struct flop_feel f;
@@ -1817,7 +1822,7 @@ static void run(void)
 
     /* The largest window that fits the monitor with room for a frame
        and a panel. */
-    u32 most = mw / FLOP_W < (mh - 64) / FLOP_H ? mw / FLOP_W : (mh - 64) / FLOP_H;
+    most = mw / FLOP_W < (mh - 64) / FLOP_H ? mw / FLOP_W : (mh - 64) / FLOP_H;
     /* The data file as far as its first section, the card, before the window,
        which opens on it (../base/card.c): as the core's settings start,
        fullscreen and as large as fits. The rest is read with the window
@@ -1914,7 +1919,7 @@ static void run(void)
         flop_tick(&in, fr.px, au.s);
     }
 #endif
-    want = flop_want();
+    want = screen_want(&sk, flop_want(), most);
 
     next = now();
     shown = opened & 0xff01;      /* the settings', if not as it opened */

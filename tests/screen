@@ -1,0 +1,14 @@
+#!/bin/sh
+# tests/screen: the keys that switch between the window and the whole
+# screen (base/screen.h), by tests/screen.c, built by gcc and by clang, for
+# the shells to take them and for a core that does (GAME_OWN_SCREEN). Run
+# from the repository's root; into build/screen/.
+set -eu
+out=build/screen
+mkdir -p "$out"
+for cc in gcc clang; do
+    for own in 0 1; do
+        $cc -O2 -Wall -Wextra -Werror -include example/manifest.h -DGAME_OWN_SCREEN=$own -I . -o "$out/screen-$cc$own" tests/screen.c
+        "$out/screen-$cc$own"
+    done
+done
