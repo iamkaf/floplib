@@ -53,6 +53,9 @@
 // thing's lost row takes some of its glow along. The worst go to OUT as
 // TICK-gpu.png and TICK-core.png.
 //
+// FLOP_ANGLE has Chrome draw another way (web/chrome.mjs): on Windows, by
+// Direct3D 11 as a player's does. The words then name what drew.
+//
 // The last line is "ok gpu: ..." or "FAIL gpu: ..."; with no Chrome on the
 // machine, "skip gpu: ..." and 0.
 import { createServer } from "node:http";
@@ -181,7 +184,8 @@ async function play(EVERY, wide, high) {                       // in the page
     before = news && !before && !hangs, running = hangs;
   }
   const png = (p) => { g.putImageData(new ImageData(p, W, H), 0, 0); return canvas.toDataURL().split(",")[1]; };
-  return { ...sum, worst: worst.map((w) => ({ t: w.t, gpu: png(w.pictures[0]), core: png(w.pictures[1]) })) };
+  const gl = document.createElement("canvas").getContext("webgl2"), by = gl.getParameter(gl.getExtension("WEBGL_debug_renderer_info").UNMASKED_RENDERER_WEBGL);
+  return { ...sum, by, worst: worst.map((w) => ({ t: w.t, gpu: png(w.pictures[0]), core: png(w.pictures[1]) })) };
 }
 
 let fail;
@@ -198,7 +202,7 @@ try {
   mkdirSync(out, { recursive: true });
   for (const w of s.worst) for (const k of ["gpu", "core"]) writeFileSync(`${out}/${w.t}-${k}.png`, Buffer.from(w[k], "base64"));
   const words = `${s.ticks} ticks alike listed and drawn; of ${s.pictures} pictures, at most ${s.off.toFixed(2)}% of pixels off (tick ${s.offAt}), ` +
-    `16 by 16 of them ${s.block.toFixed(1)} of 255 (tick ${s.blockAt}), ${s.parts} over ${s.limit}`;
+    `16 by 16 of them ${s.block.toFixed(1)} of 255 (tick ${s.blockAt}), ${s.parts} over ${s.limit}${process.env.FLOP_ANGLE ? `, by ${s.by}` : ""}`;
   if (s.off > 3 || s.block > 64 || s.parts > s.pictures / 50) fail = `${words}: the worst in ${out}/`;
   else console.log(`ok gpu: ${words}`);
 } catch (e) {

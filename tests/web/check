@@ -20,7 +20,9 @@
 # (with on-screen controls too), and on three probes broken on purpose,
 # which it fails; a core's goals, told to the page that holds the game
 # (tests/web/goal.mjs); and the same of tests/web/gpu.c, drawn on the GPU
-# (web/build --gpu). Run from floplib's root, after example/build.
+# (web/build --gpu). The GPU's tapes that pass are left in build/web/d3d for
+# tests/web/d3d.mjs, which plays them by Direct3D on Windows. Run from
+# floplib's root, after example/build.
 set -eu
 o=build/web
 rm -rf "$o"
@@ -314,6 +316,13 @@ for (let t = 0; t < 300; t++) {
 }
 writeFileSync(process.argv[3], Buffer.concat(tape));
 EOF
+keep() {                                # NAME WASM DATA TAPE OPTION...
+    mkdir -p "$o/d3d/$1"
+    cp "$2" "$o/d3d/$1/wasm" && cp "$3" "$o/d3d/$1/data" && cp "$4" "$o/d3d/$1/tape"
+    n=$1
+    shift 4
+    echo "$*" > "$o/d3d/$n/options"
+}
 asks=$(sed -n 's/^WEB .*\(gpu_[a-z]*\)(.*/--export=\1/p' tests/web/gpu.c | tr '\n' ' ')
 for broken in "" -DDEPTH=1 -DRD_TINT=1 "-DRD_TINT=1 -DPALE=1" -DRD_FACE=1 "-DRD_FACE=1 -DBLANK=1" "-DRD_FACE=1 -DSTRAIGHT=1" -DSTALE=1 -DSHADE=1 "-DSHADE=1 -DSTILL=1" "-DSHADE=1 -DAREA=1" -DLATE=1 -DBAD=1; do
     case $broken in ""|-DDEPTH=1|-DRD_TINT=1|-DRD_FACE=1|-DSHADE=1) want='^ok gpu: 300 ticks alike' ;; *AREA*) want='^FAIL gpu: Error: tick 1: the frame lacks 128 ' ;; *LATE*) want='^FAIL gpu: Error: tick [0-9]*: the frame lacks 512 ' ;; *BAD*) want="^FAIL gpu: Error: web/gpu.js: .*'shade'" ;; *) want='^FAIL gpu: 300 ticks alike' ;; esac
@@ -324,7 +333,7 @@ for broken in "" -DDEPTH=1 -DRD_TINT=1 "-DRD_TINT=1 -DPALE=1" -DRD_FACE=1 "-DRD_
     node "$g/tape.mjs" "$w" "$g/play.tape"
     node web/tape.mjs "$w" "$g/GPU.DAT" "$g/play.tape" "$g/tape/worst" --every 41 > "$o/check.txt" 2>&1 || :
     grep -q "$want" "$o/check.txt" || { cat "$o/check.txt"; echo "FAIL web check: web/tape.mjs, the GPU's picture over a tape, with '$broken', not $want"; exit 1; }
-    case $want in *ok*) cat "$o/check.txt" ;; esac
+    case $want in *ok*) cat "$o/check.txt"; keep "place$(echo "$broken" | tr -d ' =' | tr A-Z a-z)" "$w" "$g/GPU.DAT" "$g/play.tape" --every 41 ;; esac
 done
 # And tests/web/sized.c's, whose picture is the window's size: at its own
 # size, at the most and at an odd one it passes; a job of the world's that no
@@ -353,7 +362,7 @@ for broken in "" -DOWN=1 -DFADE=1; do
     for size in $sizes; do
         node web/tape.mjs "$z/tape/web/websized.wasm" "$z/GPU.DAT" "$z/play.tape" "$z/tape/worst" --every 17 --size "$size" > "$o/check.txt" 2>&1 || :
         grep -q "$want" "$o/check.txt" || { cat "$o/check.txt"; echo "FAIL web check: web/tape.mjs, the GPU's picture at $size, with '$broken', not $want"; exit 1; }
-        case $want in *ok*) echo "$size: $(cat "$o/check.txt")" ;; esac
+        case $want in *ok*) echo "$size: $(cat "$o/check.txt")"; keep "sized-$size" "$z/tape/web/websized.wasm" "$z/GPU.DAT" "$z/play.tape" --every 17 --size "$size" ;; esac
     done
 done
 for broken in "" STALE OWN LACK; do

@@ -5,13 +5,24 @@
 //
 //   const c = await chrome({ size: [w, h] })   null: no Chrome here; gl: its
 //                                              WebGL drawn in software, alike
-//                                              on every machine, no GPU asked
+//                                              on every machine, no GPU asked;
+//                                              or by FLOP_ANGLE
 //   const s = await c.page()                   a new tab: s(method, params)
 //   s.on(f)                                    f(message) for each of its events
 //   await c.close()
 //
 // CHROME names the browser; else google-chrome, chromium or
-// chromium-browser on PATH.
+// chromium-browser on PATH, or on Windows the Chrome installed there.
+//
+// FLOP_ANGLE names another of Chrome's ways to draw WebGL where gl is asked:
+// on Windows d3d11, what a player's Chrome uses, on the card, and d3d11-warp,
+// the same with no card. Direct3D's compiler is no other's: a shader right
+// everywhere else can be wrong there.
+//
+// On Windows the profile is one folder, flop-page in the temporary ones, kept
+// from run to run, so one run at a time: Chrome tries an empty password on the
+// person's Windows account once for each new profile, and ten wrong ones lock
+// the account.
 //
 // A browser drawing in software takes every processor it can, so on a
 // machine with flock each waits for one of FLOP_BROWSERS turns (3) shared by
@@ -42,6 +53,8 @@ function turned(cmd) {
 }
 
 function which(names) {
+  if (process.platform === "win32") return [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LOCALAPPDATA]
+    .map((d) => join(d || "", "Google/Chrome/Application/chrome.exe")).find(existsSync) || null;
   for (const n of names) for (const d of (process.env.PATH || "").split(":")) if (d && existsSync(join(d, n))) return join(d, n);
   return null;
 }
@@ -64,16 +77,17 @@ function clearLeft() {
 export async function chrome({ size = [390, 844], gl = false } = {}) {
   const exe = process.env.CHROME || which(["google-chrome", "chromium", "chromium-browser", "google-chrome-stable"]);
   if (!exe) return null;
-  clearLeft();
-  const profile = mkdtempSync(join(tmpdir(), `flop-page-${process.pid}-`));
+  const kept = process.platform === "win32";
+  if (!kept) clearLeft();
+  const profile = kept ? join(tmpdir(), "flop-page") : mkdtempSync(join(tmpdir(), `flop-page-${process.pid}-`));
   const [cmd, ...args] = turned([exe, "--headless=new", "--remote-debugging-pipe", "--mute-audio", "--no-first-run",
     "--no-default-browser-check", "--disable-extensions", "--disable-background-timer-throttling",
     "--disable-renderer-backgrounding", "--autoplay-policy=no-user-gesture-required",
-    ...(gl ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] : []),
+    ...(gl ? [`--use-angle=${process.env.FLOP_ANGLE || "swiftshader"}`, "--enable-unsafe-swiftshader"] : []),
     `--user-data-dir=${profile}`, `--window-size=${size[0]},${size[1]}`, "about:blank"]);
   const proc = spawn(cmd, args,
     { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], detached: true,      /* a group of its own, to end whole */
-      env: { ...process.env, TMPDIR: profile } });       /* killed, it leaves its temporary folders: they go with the profile */
+      env: kept ? process.env : { ...process.env, TMPDIR: profile } });       /* killed, it leaves its temporary folders: they go with the profile */
   const toChrome = proc.stdio[3], fromChrome = proc.stdio[4];
   let nextId = 1, buf = "";
   const waiting = new Map(), handlers = [];
@@ -111,7 +125,7 @@ export async function chrome({ size = [390, 844], gl = false } = {}) {
       try { process.kill(-proc.pid, "SIGKILL"); } catch { proc.kill("SIGKILL"); }
       await gone;
       await new Promise(r => setTimeout(r, 200));   /* its other processes, gone with the group */
-      try { rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
+      if (!kept) try { rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
     },
   };
 }
