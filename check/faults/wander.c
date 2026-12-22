@@ -152,9 +152,9 @@ int main(int argc, char **argv)
     }
     if (flop_screen)
         flop_screen(1 + rnd(8));
-    if (flop_icon)
-        flop_icon(64), flop_icon(32), flop_icon(7);
     flop_init();
+    if (flop_icon)                         /* after it, as the shells ask */
+        flop_icon(64), flop_icon(32), flop_icon(7);
     memset(&in, 0, sizeof in);
     uint64_t end = flop_nanos() + (uint64_t)seconds * 1000000000u;
     long t;
