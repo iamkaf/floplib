@@ -118,7 +118,7 @@ floplib/web/build --core "web/core.o web/rt.o ..." manifest.h build             
 
 The page:
 
-- draws the picture on a canvas scaled by whole screen pixels, portrait or landscape, and plays the sound through Web Audio;
+- fills the page with the picture, portrait or landscape, by whole screen pixels where they fill it, and by a fraction with every pixel still alike, and plays the sound through Web Audio;
 - reads the keyboard, the mouse, pads (the Gamepad API) and a touch screen; without `flop_touch` (`floplib.h`) the first finger is the mouse;
 - keeps the save in `localStorage`, and opens from a plain folder or straight from disk;
 - goes full screen on Alt+Enter, or when a core that defines `flop_touch` sets `FLOP_WANT_FULL` (a button it draws on a phone);

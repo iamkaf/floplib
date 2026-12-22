@@ -7,7 +7,7 @@
 # same of the example's core timed (tests/timed/core.c, GAME_TIME), its
 # session's times changed, so flop_time is given as the harness gives it; and
 # base/fix.c's square root in WebAssembly (tests/web/sqrt.mjs) and Opus's
-# samples (tests/web/opus.mjs), the native builds' own; the shell's pacing against made-up displays (tests/web/pace.mjs) and its pads' makers (tests/web/maker.mjs); a page
+# samples (tests/web/opus.mjs), the native builds' own; the shell's pacing against made-up displays (tests/web/pace.mjs), its pads' makers (tests/web/maker.mjs) and how large a picture of one size is shown (tests/web/fit.mjs); a page
 # built with icons (--icons) and with credits (--credits, made by
 # pack/credits) as web/build says, and where Chrome is, served installable
 # and offline (tests/web/offline.mjs). Then,
@@ -86,6 +86,7 @@ node tests/web/opus.mjs "$o/sqrt/opus.wasm"
 node tests/web/pace.mjs
 node tests/web/mouse.mjs
 node tests/web/maker.mjs
+node tests/web/fit.mjs
 
 # The icons (--icons): the tab's inside the page, the others beside it and
 # in the manifest, with the manifest's GAME_COLOR; a manifest that includes
@@ -171,7 +172,7 @@ r=$(node web/page.mjs "$o/web/index.html" --size 390x844 --dpr 3 --touch --secon
     --shot "1000:$o/before.png" --shot "2800:$o/after.png")
 case $r in *skipped*) echo "skip web page and web check: $r"; exit 0 ;; esac
 echo "$r" | grep -q '"errors":\[\]' || { echo "FAIL web page: $r"; exit 1; }
-echo "$r" | grep -q '"picture":\[320,180\],"shown_css":\[320,180\]' || { echo "FAIL web page: not drawn 320 by 180 in a phone's view: $r"; exit 1; }
+echo "$r" | grep -q '"picture":\[320,180\],"shown_css":\[390,219.375\]' || { echo "FAIL web page: not drawn as wide as a phone's view: $r"; exit 1; }
 cmp -s "$o/before.png" "$o/after.png" && { echo "FAIL web page: an arrow held moved nothing"; exit 1; }
 echo "ok web page: $r"
 printf '[{"at": 1200, "touch": ["stick:0.9,0"]}, {"at": 2200, "touch": []}]\n' > "$o/stick.json"
@@ -215,6 +216,8 @@ chmod +x "$p/game/core-build"
     "$fl/web/build" --game --data PROBE.DAT touch.h touch >/dev/null && "$fl/web/build" --game --data PROBE.DAT dead.h dead >/dev/null) ||
     { echo "FAIL web check: web/build --game did not build the probe"; exit 1; }
 printf '[{"tick": 10, "key": "Space"}, {"tick": 20, "click": [80, 45]}]\n' > "$p/steps.json"
+node tests/web/fit.mjs "$p/game/out/web" > "$o/fit.txt" || { cat "$o/fit.txt"; exit 1; }
+grep -v '^ok web:' "$o/fit.txt"
 all=keys,mouse,touch,pad,sound,save,offline,install,full
 chk "$p/game/out/web" --needs "$all" --steps "$p/steps.json" || { cat "$o/check.txt"; echo "FAIL web check: the probe"; exit 1; }
 chk "$p/game/look/web" --needs keys,mouse --steps "$p/steps.json" && grep -q 'mouse: taken, captured' "$o/check.txt" &&
