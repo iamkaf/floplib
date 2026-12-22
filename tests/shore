@@ -1,12 +1,13 @@
 #!/bin/sh
 # tests/shore: a sea's shore, its beach and its light (render/terrain.c), by
-# tests/shore.c, built by gcc and by clang, each run. Run from the
+# tests/shore.c, built by gcc and by clang, each run, and stopped by any
+# write past an array's end. Run from the
 # repository's root; into build/shore/.
 set -eu
 out=build/shore
 mkdir -p "$out"
 for cc in gcc clang; do
-    $cc -O2 -Wall -Wextra -Werror '-DRD_BEACH=(7 * FX_M / 10 * 256)' -I tests -I . \
+    $cc -O2 -Wall -Wextra -Werror -fsanitize=bounds -fsanitize-undefined-trap-on-error '-DRD_BEACH=(7 * FX_M / 10 * 256)' -I tests -I . \
         -o "$out/shore-$cc" tests/shore.c render/terrain.c render/draw.c render/frame.c render/view.c render/tex.c base/fix.c -lm
     "$out/shore-$cc"
 done

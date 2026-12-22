@@ -372,19 +372,29 @@ static void land_poly(const struct pv *c, int n, int ramp, int any)
 }
 
 #if RD_BEACH > 0
-/* Land, n <= 6 corners: rock where w is within RD_BEACH of the water, cut
+/* Land, n <= 7 corners: rock where w is within RD_BEACH of the water, cut
    from the rest along that line, each edge from its corner first by x,
-   then z, as cut() does. */
+   then z, as cut() does. A polygon the line crosses more than twice is
+   cut a triangle at a time, a fan from its first corner. */
 static void shore_poly(const struct pv *c, int n, int any)
 {
     const int32_t wide = RD_BEACH >> 9;
     struct pv sand[DR_MAXN], up[DR_MAXN];
-    int k, ns = 0, nu = 0, near = 0;
+    int k, ns = 0, nu = 0, near = 0, crossed = 0;
 
-    for (k = 0; k < n; k++)
+    for (k = 0; k < n; k++) {
         near += c[k].w < wide;
+        crossed += (c[k].w < wide) != (c[(k + 1) % n].w < wide);
+    }
     if (near == 0 || near == n) {
         land_poly(c, n, near ? RP_ROCK : RP_GRASS, any);
+        return;
+    }
+    if (crossed > 2) {
+        for (k = 1; k + 1 < n; k++) {
+            const struct pv t[3] = { c[0], c[k], c[k + 1] };
+            shore_poly(t, 3, -1);
+        }
         return;
     }
     for (k = 0; k < n; k++) {

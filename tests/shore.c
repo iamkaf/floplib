@@ -4,7 +4,9 @@
    world by its depth, is sea, beach (RD_BEACH) or grass as the cone's
    height there says, but for those within a hand of an edge; and all the
    sea is lit as the sky it mirrors, up to the shore, however steep
-   wd_shore says the shore is.
+   wd_shore says the shore is. Then a sea of islets, land and water in
+   turns finer than a quad, from near and far: a quad's edge crosses the
+   shore as often as it has corners, and is drawn whole.
 
    tests/shore builds it by gcc and by clang and runs each. It prints what
    fails, and "shore: all held". */
@@ -35,7 +37,13 @@ static int fails;
 #define RISE  8.0                      /* metres out for each metre down */
 
 static double cone(double x, double z) { return (SHORE - hypot(x, z)) / RISE; }
-static int32_t raw(int32_t x, int32_t z) { return (int32_t)lrint(cone(x / (double)FX_M, z / (double)FX_M) * FX_M); }
+static int islets;
+static int32_t raw(int32_t x, int32_t z)
+{
+    if (islets)                        /* 3 m up to 3 m down, a value a metre square */
+        return (int32_t)(fx_hash((uint32_t)(x >> 12), (uint32_t)(z >> 12)) % (6 * FX_M)) - 3 * FX_M;
+    return (int32_t)lrint(cone(x / (double)FX_M, z / (double)FX_M) * FX_M);
+}
 int32_t wd_height(int32_t x, int32_t z) { int32_t h = raw(x, z); return h > 0 ? h : 0; }
 int32_t wd_shore(int32_t x, int32_t z) { return raw(x, z) * 256; }
 int32_t wd_path(int32_t x, int32_t z) { (void)x, (void)z; return 31 * FX_M; }
@@ -86,6 +94,18 @@ static void look(double up, double hand)
     remember(px);
 }
 
+/* The islets from up over (0, 0): that they are drawn at all. */
+static void over_islets(double up)
+{
+    vw_set(&vw, 0, (int32_t)lrint(up * FX_M), 0, 0x1000, -0x2000);
+    fr_clear();
+    dr_begin();
+    terrain_forget();
+    terrain_draw(&vw);
+    fr_finish(px);
+    remember(px);
+}
+
 int main(void)
 {
     int k;
@@ -99,6 +119,10 @@ int main(void)
     look(90, .1);                      /* quads of 2 m, and of 4 m outside them */
     look(140, .15);
     fails += changed(0xd2078723u);
+    islets = 1;
+    for (k = 10; k <= 640; k *= 2)
+        over_islets(k);
+    fails += changed(0x98d9ffd3u);
     printf(fails ? "shore: %d failed\n" : "shore: all held\n", fails);
     return fails != 0;
 }
