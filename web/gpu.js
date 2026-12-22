@@ -86,6 +86,8 @@ function flopGpu(X, any = false) {
     /*DEFINES*/
     precision highp float; precision highp int; precision highp usampler2D; precision highp sampler2D;
     const float ZK = 274877906944.0, ZONE = 2147483648.0;   /* FR_ZK; the depth that is 1 in the buffer */
+    /* Never one within another's arguments: Direct3D's compiler then reads
+       both from the inner one's texture. Name the inner value first. */
     uint at(usampler2D s, uint i) { return texelFetch(s, ivec2(i & ${STORE - 1}u, i / ${STORE}u), 0).r; }
     `;
   const POLY_V = `${HEAD}
@@ -232,8 +234,10 @@ function flopGpu(X, any = false) {
       }
       a &= m, b &= m;
       if (l == 0u) {
-#define ART(X, Y) at(words, img.z + at(bytes, img.x + (uint(Y) << wl) + uint(X)))
-        return contour(ART(a.x, a.y), ART(b.x, a.y), ART(a.x, b.y), ART(b.x, b.y), f, k);
+#define ART(X, Y) at(bytes, img.x + (uint(Y) << wl) + uint(X))
+        uint c00 = ART(a.x, a.y), c10 = ART(b.x, a.y), c01 = ART(a.x, b.y), c11 = ART(b.x, b.y);
+        c00 = at(words, img.z + c00), c10 = at(words, img.z + c10), c01 = at(words, img.z + c01), c11 = at(words, img.z + c11);
+        return contour(c00, c10, c01, c11, f, k);
       }
       uint n = img.y;
       for (uint i = 1u; i < l; i++) n += (1u << wl >> i) * (1u << hl >> i);
@@ -245,7 +249,10 @@ function flopGpu(X, any = false) {
     uint one(vec2 at2, uint l) {                   /* the texel there of its smaller copy l, past the larger ones before it */
       uint wl = img.w & 255u, hl = img.w >> 8 & 255u, n = 0u;
       uvec2 t = uvec2(ivec2(floor(at2))) & uvec2((1u << wl) - 1u, (1u << hl) - 1u);
-      if (l == 0u) return at(words, img.z + at(bytes, img.x + (t.y << wl) + t.x));
+      if (l == 0u) {
+        uint c = at(bytes, img.x + (t.y << wl) + t.x);
+        return at(words, img.z + c);
+      }
       for (uint i = 1u; i < l; i++) n += (1u << wl >> i) * (1u << hl >> i);
       return at(words, img.y + n + ((t.y >> l) * (1u << wl >> l)) + (t.x >> l));
     }
