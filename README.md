@@ -204,7 +204,7 @@ A Python packer, `pack/pack`, is the reference, for makers written as Python mod
 floplib/pack/credits content/credits.txt opus > build/disk/CREDITS.TXT   # opus, ink, yapper, tine: the parts you ship
 ```
 
-Your own credits name the music, sounds, fonts and models the game ships with what their licences ask, such as an author, a title, a link and the licence's link. The web build takes the same file (`--credits`, above).
+Your own credits name the music, sounds, fonts and models the game ships with what their licences ask, such as an author, a title, a link and the licence's link. The web build takes the same file (`--credits`, above). If you hold the copyright of floplib, Heddle, ds5-native and Tine, or have their holder's leave, `--others` before the file leaves those four's notices out; everybody else's stay.
 
 **5. Add a check (optional).** floplib's check runs your game's tests and remembers each result by the files it read, so only what a change touches runs again. A headless harness of the core plays scripted input and hashes every tick, and recorded play sessions can be replayed on new code. `check/README.md` shows how to set it up, and `example/check/` is a working one.
 

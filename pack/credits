@@ -3,7 +3,7 @@
 # one plain text file for the floppy (CREDITS.TXT beside the executables)
 # and for the web build (web/build --credits). Run from anywhere:
 #
-#   floplib/pack/credits FILE [PART...] > OUT
+#   floplib/pack/credits [--others] FILE [PART...] > OUT
 #
 # FILE is the game's own credits, written by the game: who made it, and
 # the music, sounds, fonts and models it ships with what their licences ask
@@ -22,12 +22,19 @@
 #            notices of the data its voices hold (yapper/NOTICE)
 #   tine     sound/tine.c (MU_TINE): Tine's MIT notice (tine/LICENSE)
 #
+# --others: only the notices of others' work, without floplib's, Heddle's,
+# ds5-native's and Tine's own. It is for a game whose author holds the
+# copyright of those four, or has their holder's leave: the licence asks
+# everybody else's game to carry them.
+#
 # Nothing else floplib ships asks for a notice: the LZMA SDK's encoder
 # (heddle/lzma/) is in the public domain and runs only when a game is
 # built, as stb_image (tools/glb/) does. Every notice is read from the file
 # floplib holds, so a pinned copy brought up to date brings its notice too.
 set -eu
 fl=$(cd "$(dirname "$0")/.." && pwd)
+others=
+[ "${1-}" != --others ] || { others=1; shift; }
 [ $# -ge 1 ] || { sed -n '6s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 [ -f "$1" ] || { echo "pack/credits: no credits at $1" >&2; exit 2; }
 game=$1
@@ -52,7 +59,9 @@ notice() {
     cat "$2"
 }
 cat "$game"
-if cmp -s "$fl/LICENSE" "$fl/heddle/LICENSE" && cmp -s "$fl/LICENSE" "$fl/ds5/LICENSE"; then
+if [ -n "$others" ]; then
+    :
+elif cmp -s "$fl/LICENSE" "$fl/heddle/LICENSE" && cmp -s "$fl/LICENSE" "$fl/ds5/LICENSE"; then
     notice "Built on floplib (https://github.com/iamkaf/floplib), with Heddle
 (https://github.com/iamkaf/heddle) and ds5-native
 (https://github.com/iamkaf/ds5-native), each under this licence:" "$fl/LICENSE"
@@ -68,6 +77,6 @@ for p in "$@"; do
         yapper)
             notice "Voices by Yapper (https://github.com/tyrannyme/yapper), under this licence:" "$fl/yapper/LICENSE"
             notice "Yapper's voices hold data from these works, under these licences:" "$fl/yapper/NOTICE" ;;
-        tine) notice "Music rendered by Tine (https://github.com/iamkaf/tine), under this licence:" "$fl/tine/LICENSE" ;;
+        tine) [ -n "$others" ] || notice "Music rendered by Tine (https://github.com/iamkaf/tine), under this licence:" "$fl/tine/LICENSE" ;;
     esac
 done

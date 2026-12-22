@@ -130,6 +130,12 @@ done
     ! pack/credits "$o/credits/game.txt" | grep -q libopus &&
     ! pack/credits "$o/credits/game.txt" lzma 2>/dev/null ||
     { echo "FAIL web credits: pack/credits takes no part as it says"; exit 1; }
+[ "$(pack/credits --others "$o/credits/game.txt" tine)" = "$(cat "$o/credits/game.txt")" ] ||
+    { echo "FAIL web credits: --others leaves a notice of floplib's own"; exit 1; }
+pack/credits --others "$o/credits/game.txt" opus ink yapper tine > "$o/credits/others.txt"
+for f in opus/COPYING render/ink-font.txt yapper/LICENSE yapper/NOTICE; do
+    grep -qxF "$(tail -n 1 "$f")" "$o/credits/others.txt" || { echo "FAIL web credits: --others drops $f"; exit 1; }
+done
 web/build --core "$objs" --data build/example/EXAMPLE.DAT --icons "$o/icons/in" --credits "$o/credits/CREDITS.TXT" \
     "$o/icons/manifest.h" "$o/credits" >/dev/null
 p=$o/credits/web
