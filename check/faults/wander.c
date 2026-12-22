@@ -185,7 +185,7 @@ int main(int argc, char **argv)
         }
         if (left && in.ntyped)
             in.ntyped = 0;
-        int drawn = t % 6 == 0;            /* some of the pictures: a drawn tick is most of the time */
+        int drawn = t % (seed & 1 ? 6 : 48) == 0;      /* a drawn tick is most of the time: the even seeds draw few, and get far */
         now.unseen = !drawn;
 #if FLOP_TIMED
         static struct flop_input last;

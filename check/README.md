@@ -50,7 +50,7 @@ game/floplib/check/faults/faults --save old.sav     # and a player who begins wi
 game/floplib/check/faults/faults --wander 0 parity  # that subject alone
 ```
 
-It builds a copy of the game in `build/faults/tree` with clang's address, bounds, object-size and overflow checks in every harness (`faults/cc.py` stands in for the compilers, so the game's build is the one it always runs, and what ships is untouched), and drives it with the check's subjects, the sessions its dev build kept, and players with no aim (`faults/wander.c`), who press whatever there is, type long names, change pads and windows, and come back with a save cut short. A subject that says a trace differs from gcc's while a fault is there may mean only that.
+It builds a copy of the game in `build/faults/tree` with clang's address, bounds, object-size and overflow checks in every harness (`faults/cc.py` stands in for the compilers, so the game's build is the one it always runs, and what ships is untouched), and drives it with the check's subjects (or, of a game that lists none, its `tools/land/quick`), the sessions its dev build kept, and players with no aim (`faults/wander.c`), who press whatever there is, type long names, change pads and windows, and come back with a save cut short; the even ones look at few pictures, and get further. The checked core is several times slower, so a check's `timeout` and `ulimit -t` are lengthened in the copy. A subject that says a trace differs from gcc's while a fault is there may mean only that.
 
 Then it lists each fault once, writes first, by its line in the source, with a drive that met it, and the functions of `game/core` that no drive entered. Visit those from `tools/check/faults`, a file of lines in the subjects' form that this alone runs:
 

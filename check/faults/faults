@@ -10,7 +10,8 @@ and leaves the game's own build/ alone; builds it there (game/build) with
 the compilers of check/faults/cc.py first on PATH, so that every harness it
 makes holds a checked core; and then drives it with what there is:
 
-  - its check's subjects (check/README.md), all but those that soak;
+  - its check's subjects (check/README.md), all but those that soak; or,
+    of a game with none, its tools/land/quick whole;
   - the lines of its tools/check/faults, in the subjects' form, for what no
     check visits: long names, the last page of a list, an old save; and of
     each --also FILE's;
@@ -103,6 +104,14 @@ def copy(tree):
     subprocess.run(["cp", "-a", "--parents", "--reflink=auto", "-t", tree, *names], check=True)
     if os.path.isdir(held):
         os.replace(held, keep)
+    for path in glob.glob(f"{tree}/tools/**", recursive=True):      # a check's own cap on processor time
+        if os.path.isfile(path) and not os.path.islink(path):
+            with open(path, "rb") as f:
+                was = f.read()
+            now = re.sub(rb"ulimit -t \d+", b"ulimit -t %d" % CAP, was)
+            if now != was:
+                with open(path, "wb") as f:
+                    f.write(now)
 
 
 def subjects(path):
@@ -130,11 +139,16 @@ def ticks(session):
     return last
 
 
+def told(name, env, log):
+    """env, with where a checked program says what it finds."""
+    return dict(env, UBSAN_OPTIONS=f"print_stacktrace=1:log_path={log}/{name}",
+                ASAN_OPTIONS=f"halt_on_error=0:detect_leaks=0:print_legend=0:handle_sigill=1:handle_sigtrap=1:log_path={log}/{name}",
+                LLVM_PROFILE_FILE=os.path.join(os.path.dirname(log), "counts", "%m.profraw"))
+
+
 def run(name, argv, cwd, env, log, cap=CAP):
     """One drive, in a process group of its own that ends with it."""
-    env = dict(env, ASAN_OPTIONS=f"halt_on_error=0:detect_leaks=0:print_legend=0:log_path={log}/{name}",
-               UBSAN_OPTIONS=f"print_stacktrace=1:log_path={log}/{name}",
-               LLVM_PROFILE_FILE=os.path.join(os.path.dirname(log), "counts", "%m.profraw"))
+    env = told(name, env, log)
     t = time.monotonic()
     with open(f"{log}/{name}.said", "w") as f:
         p = subprocess.Popen(argv, cwd=cwd, env=env, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
@@ -244,7 +258,7 @@ def main():
     env.update(given)
     objs = os.path.join(out, "objects")
     shutil.rmtree(objs, ignore_errors=True)
-    r = subprocess.run(["game/core/build", "--objects", objs], cwd=tree, env=env, capture_output=True, text=True)
+    r = subprocess.run(["game/core/build", "--objects", objs], cwd=tree, env=told("objects", env, log), capture_output=True, text=True)
 
     def core(name, source):
         """source linked with the core's objects, into build/faults/name: whether it did."""
@@ -259,6 +273,8 @@ def main():
     print(f"built in {secs:.0f} s" + (f", but {' '.join(build)} ended {code} (build/faults/log/build.said)" if code else ""), flush=True)
     lines = [f"{tree}/{listed}", f"{tree}/tools/check/faults", *also]
     drives = [(n, ["sh", "-c", c], tree) for path in lines for n, c in subjects(path)]
+    if not os.path.isfile(lines[0]) and os.path.isfile(f"{tree}/tools/land/quick"):
+        drives.insert(0, ("quick", ["tools/land/quick"], tree))
     if core("wander", f"{HERE}/wander.c"):
         data = ["-d", f"{tree}/build/{define('DATA')}"]
         for i in range(a.wander):
