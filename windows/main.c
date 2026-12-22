@@ -214,6 +214,7 @@ static int      ox, oy;        /* where the picture starts in the window */
 static int      pw = FLOP_W, ph = FLOP_H, two;   /* its size there; 1 between whole scales */
 #endif
 static int      front = 1, mini; /* active, and minimized: the game runs while front and not mini */
+static int      drawing;       /* a sized game's picture is being drawn while the window's messages are read */
 static int      arm;           /* a click in the window asks for the mouse */
 static int      wheel;         /* the wheel turned and not yet told, in 120ths of a notch, above 0 away */
 static uint32_t want;          /* flop_want after the last tick */
@@ -873,6 +874,7 @@ static int64_t last_at, last_took;              /* when the last stage began, an
    (floplib.h), and ended; or both at once. */
 static void last_begin(void)
 {
+    drawing = 1;
     QueryPerformanceCounter(&last_at);
     stage_begin(FLOP_STAGES - 1);
 }
@@ -881,6 +883,7 @@ static void last_end(void)
 {
     stage_end();
     last_took = last_done - last_at;
+    drawing = 0;
 }
 #endif
 #else
@@ -952,7 +955,7 @@ static LRESULT proc(HANDLE h, UINT m, WPARAM w, LPARAM l)
     case 0x000F: {                                  /* WM_PAINT: the last picture again */
         PAINTSTRUCT ps;
         HANDLE pd = BeginPaint(h, &ps);
-        paint(pd);
+        if (!drawing) paint(pd);                    /* half drawn: show() paints it whole in a moment */
         EndPaint(h, &ps);
         return 0;
     }
