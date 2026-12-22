@@ -85,6 +85,8 @@ jobs:
         run: tests/hand
       - name: The mouse's pointer, hidden for a pad
         run: tests/pointer
+      - name: Alt+Enter and F11, the window and the whole screen
+        run: tests/screen
       - name: How an interface works, and one in three looks
         run: tests/ux
       - name: A DualSense's feel held

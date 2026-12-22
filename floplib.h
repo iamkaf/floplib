@@ -28,6 +28,10 @@
      GAME_TIME           1: the core keeps time to its sound, and defines
                          flop_time (below), which every shell then calls;
                          unset or 0, no shell carries the clock
+     GAME_OWN_SCREEN     1: the core takes Alt+Enter and F11 itself, and
+                         switches between the window and the whole screen by
+                         flop_want; unset or 0, the shells switch on them,
+                         and neither press reaches the core
 
    One more is a number in decibels, not a whole one: GAME_GAIN, from -24
    to +12, what every shell turns the core's sound by on its way out, so
@@ -304,7 +308,10 @@ static inline int flop_key(const struct flop_input *in, unsigned k)
    pointer is left alone. A pad in use hides the pointer over the game,
    whatever the core wants, until the mouse moves or is pressed. The shell lets the mouse go whenever its window
    is not in front, and while it is not, calls no flop_tick: the game waits,
-   silent, as it was. flop_screen tells the core the largest whole scale of a
+   silent, as it was. Alt+Enter and F11 give the player the other of the
+   window and the whole screen than the core asks for, until its own
+   FLOP_WANT_WINDOW changes (GAME_OWN_SCREEN leaves both keys to the core);
+   in a browser, the page and the browser see to them. flop_screen tells the core the largest whole scale of a
    window that fits the screen (1 to 8), once, before flop_init. flop_icon
    gives the game's icon at a side it has (64 or 32), or 0: side by side
    pixels, row by row, each 0xAARRGGBB as four bytes, little-endian, at any

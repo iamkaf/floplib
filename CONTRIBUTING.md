@@ -49,6 +49,7 @@ tests/roll
 tests/jolt
 tests/hand
 tests/pointer
+tests/screen
 tests/ux
 tests/hold
 tests/particle
@@ -99,6 +100,7 @@ What each check holds:
 - `tests/jolt`: the feel of a blow (`base/jolt.h`), built freestanding.
 - `tests/hand`: what the player last used, the keys, the mouse or a pad (`base/hand.h`), and what its buttons have printed on them, by its maker.
 - `tests/pointer`: when the shells hide the mouse's pointer for a pad, and show it again (`base/pointer.h`).
+- `tests/screen`: the keys by which the shells switch between the window and the whole screen, and which never reach the core (`base/screen.h`), for a core that takes them itself too.
 - `tests/ux`: how an interface works (`render/ux.h`): the buttons of each device, a line of prompts, words in rows, a meter, a wipe, built freestanding for Linux, Windows and the web, and nothing of it kept that a core doesn't call. Then `example/ui`, one screen in three looks, played by a script: every picture alike from gcc and clang. `--stills` writes the pictures.
 - `tests/hold`: a DualSense's triggers and rumble held while another program writes to it too (`base/ds5.c`), on a controller made of bytes.
 - `tests/particle`: particles (`render/particle.h`), moving and drawn, built freestanding.

@@ -7,7 +7,7 @@
    The screen: the window opens on the monitor the pointer is on, as a
    borderless window over all of it, or framed at the size the settings ask
    for (floplib.h's flop_want), centred on its work area; Alt+Enter and F11
-   switch. The picture fills the window as far as its shape lets it,
+   switch (../base/screen.h). The picture fills the window as far as its shape lets it,
    centred on the class's black: at a whole scale, stretched straight;
    between two, first to the whole scale above, pixel for pixel, into a
    bitmap of that size, then down to the window's by GDI's halftone, which
@@ -33,6 +33,7 @@
 #include "../base/keys.h"
 #include "../base/gain.h"
 #include "../base/pointer.h"
+#include "../base/screen.h"
 #if FLOP_TIMED
 #include "../base/clock.h"
 #endif
@@ -217,7 +218,8 @@ static int      front = 1, mini; /* active, and minimized: the game runs while f
 static int      drawing;       /* a sized game's picture is being drawn while the window's messages are read */
 static int      arm;           /* a click in the window asks for the mouse */
 static int      wheel;         /* the wheel turned and not yet told, in 120ths of a notch, above 0 away */
-static uint32_t want;          /* flop_want after the last tick */
+static uint32_t want;          /* flop_want after the last tick, with the keys' switch on it */
+static struct screen sk;       /* Alt+Enter and F11 (../base/screen.h) */
 static MONITORINFO mon = { sizeof mon, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, 0 };
 static HANDLE   device;        /* the sound device, once opensound has it ready */
 static uint16_t path[32768];   /* the longest path Windows has */
@@ -981,6 +983,7 @@ static LRESULT proc(HANDLE h, UINT m, WPARAM w, LPARAM l)
     }
     case 0x0100: case 0x0101: case 0x0104: case 0x0105: {   /* WM_(SYS)KEYDOWN/UP */
         uint32_t sc = (uint32_t)(l >> 16) & 0xff, k = flop_hid[l >> 24 & 1 ? flop_ext(sc) : sc < 0x59 ? sc : 0];
+        if (screen_key(&sk, k, !(m & 1), keys)) return 0;
         int was = k && keys[k >> 3] >> (k & 7) & 1;
         if (k && m & 1) {
             if (was) STAMP(FLOP_STAMP_KEY, k, 0);
@@ -998,6 +1001,7 @@ static LRESULT proc(HANDLE h, UINT m, WPARAM w, LPARAM l)
     case 0x0102: {                                  /* WM_CHAR: what is typed (floplib.h), */
         uint32_t c = (uint32_t)w & 0xff;            /* in the ANSI code page, Windows-1252 */
         c = c == 13 ? 10 : c;                       /* in the west; Enter is 10 to the core */
+        if (c == 10 && sk.spent & 1) return 0;      /* Alt+Enter's, still held, Alt let go */
         if ((c == 8 || c == 10 || c == 27 || c >= 32) && c != 127 && in.ntyped < sizeof in.typed)
             in.typed[in.ntyped++] = (char)c;
         return 0;
@@ -1348,7 +1352,7 @@ static void ticked(void)
 #endif
     /* What the core asks for: the screen, the grab. */
     uint32_t was = want;
-    want = flop_want();
+    want = screen_want(&sk, flop_want(), most);
     for (i = 0; i < FLOP_PADS; i++)
         if (in.pads >> i & 1) {                 /* what the core asks of each pad */
             struct flop_feel f;
