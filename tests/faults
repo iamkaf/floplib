@@ -1,0 +1,77 @@
+#!/bin/sh
+# tests/faults: check/faults/faults on a game made here for it (tests/
+# faults.c): each fault planted is found, by its place and its kind, in a
+# drive of its own (a subject's, one of tools/check/faults, a session kept,
+# the player with no aim and an old save); the same game without them is clean; the
+# function no drive enters is named; and what the build ships holds nothing
+# of the checks. From the repository's root; it needs clang's sanitizers
+# and llvm-cov.
+set -eu
+top=$(pwd -P)
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+game="$dir/game"
+mkdir -p "$game/game/core" "$game/tools/check" "$game/sessions/one"
+ln -s "$top" "$game/game/floplib"
+cp tests/faults.c "$game/game/core/core.c"
+cat > "$game/manifest.h" <<'M'
+#define GAME_NAME     "Faults"
+#define GAME_ID       "flfaults"
+#define GAME_DATA     "FAULTS.DAT"
+#define GAME_W        64
+#define GAME_H        36
+#define GAME_HZ       60
+#define GAME_RATE     48000
+#define GAME_CHANNELS 1
+#define GAME_SLOT     512
+M
+cat > "$game/game/core/build" <<'M'
+#!/bin/sh
+set -eu
+out=$2
+mkdir -p "$out"
+for f in game/core/core game/floplib/base/rt; do
+    ${CC:-gcc} -std=c11 -Os -ffreestanding -fPIE -mno-red-zone -ffunction-sections ${FAULTY-} -Igame/floplib -include manifest.h -c "$f.c" -o "$out/${f##*/}.o"
+done
+M
+cat > "$game/game/build" <<'M'
+#!/bin/sh
+set -eu
+mkdir -p build
+echo data > build/FAULTS.DAT
+game/core/build --objects build/objects
+game/floplib/check/harness/build manifest.h build/harness build/objects/core.o build/objects/rt.o
+gcc -nostdlib -nostartfiles -pie -Wl,-e,flop_tick -o build/SHIPS build/objects/core.o build/objects/rt.o
+M
+chmod +x "$game/game/build" "$game/game/core/build"
+head -c 1024 /dev/zero > "$game/old.sav"
+echo '5 pad.x' > "$game/x.script"
+echo '5 down' > "$game/down.script"
+echo 'plays quick build/harness -q -n 20 -s x.script   # the check' > "$game/tools/check/subjects"
+echo 'last  full  build/harness -q -n 60 -s down.script' > "$game/tools/check/faults"
+{   # a session that presses F1 (HID 58, bit 2 of byte 7) at tick 3
+    echo "flop-session 1"
+    printf '3 %014d04%0440d\n' 0 0
+    echo "end 9"
+} > "$game/sessions/one/session.txt"
+(cd "$game" && git init -q . && git add -A)
+export FLOP_SESSIONS="$game/sessions" XDG_CACHE_HOME="$dir/cache"
+fail() { echo "FAIL faults: $1"; cat "$dir/said"; exit 1; }
+
+cd "$game"
+"$top/check/faults/faults" --wander 1 --seconds 2 --save old.sav > "$dir/said" 2>&1 || fail "it finds a fault in a game with none"
+grep -q '^0 faults in 5 drives' "$dir/said" || fail "the clean game's drives are not the four there are"
+grep -q 'game/core/core.c: never$' "$dir/said" || fail "the function no drive enters is not named, alone"
+! grep -aqE '__asan|__ubsan|__llvm_prf' build/faults/tree/build/SHIPS || fail "what ships holds the checks"
+grep -aq '__asan' build/faults/tree/build/harness || fail "the harness holds none"
+
+code=0
+FAULTY=-DFAULTY "$top/check/faults/faults" --wander 1 --seconds 2 --save old.sav > "$dir/said" 2>&1 || code=$?
+[ "$code" = 1 ] || fail "it ended $code on a faulty game"
+line() { grep -n "$1" game/core/core.c | cut -d: -f1; }
+found() { grep -qE "$1" "$dir/said" || fail "$2 is not found"; }
+found "WRITE  game/core/core.c:$(line 'static void words') words: stack-buffer-overflow" "words too long for their box"
+found "memory game/core/core.c:$(line 'list\[g.row') flop_tick: index" "a list read past its end"
+found "sum    game/core/core.c:$(line 'list\[g.row\|0x7ffffff0' | tail -n 1) flop_tick: signed" "a sum past an int's largest"
+found "WRITE  game/core/core.c:$(line 'size < 64') flop_keep: global-buffer-overflow" "a save copied past its record"
+echo "ok: faults: each fault planted is found where it is, the game without them is clean, and what ships is as ever"

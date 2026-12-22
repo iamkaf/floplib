@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+"""check/faults/faults: a game's own build and check, run on a core that says
+each time it writes or reads outside its memory.
+
+    faults [--wander N] [--seconds S] [--save FILE] [--also FILE] [--jobs J] [NAME ...]
+
+Run from a game's root (where its manifest.h is), by the copy of floplib it
+pins or by any other. It copies the game as it stands to build/faults/tree
+and leaves the game's own build/ alone; builds it there (game/build) with
+the compilers of check/faults/cc.py first on PATH, so that every harness it
+makes holds a checked core; and then drives it with what there is:
+
+  - its check's subjects (check/README.md), all but those that soak; or,
+    of a game with none, its tools/land/quick whole;
+  - the lines of its tools/check/faults, in the subjects' form, for what no
+    check visits: long names, the last page of a list, an old save; and of
+    each --also FILE's;
+  - the sessions its dev build kept (dev/keep.c), each with its save;
+  - players with no aim (check/faults/wander.c): N of them (6), S seconds
+    each (60), the first with a pad, no save and each with its own seed;
+    another with each FILE given, a save of any version.
+
+NAMEs run those subjects alone (session and wander name the last two).
+What it says: each fault once, by its place in the source, writes first,
+with how many runs met it and one to repeat it by; the drives that failed,
+which a slower core can do to a check of the clock; and the functions of
+game/core no drive entered. All of it, and each fault whole, is kept in
+build/faults/. Exits 1 on a fault of memory.
+
+Linux, clang with its sanitizers, and llvm-cov. Standard library only."""
+
+import argparse
+import collections
+import concurrent.futures
+import glob
+import hashlib
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+FLOPLIB = os.path.dirname(os.path.dirname(HERE))
+CAP = 900               # seconds a drive may take
+MEMORY = ("heap-", "global-", "stack-", "SEGV", "dynamic-", "use-after", "unknown-crash", "negative-size", "index ",
+          "insufficient space", "null pointer", "memcpy-param-overlap", "bus", "BUS", "stack-overflow")
+
+
+def define(key):
+    with open("manifest.h") as f:
+        m = re.search(rf'^#define\s+GAME_{key}\s+"([^"]*)"', f.read(), re.M)
+    return m and m.group(1)
+
+
+def check():
+    """What the game's check module gives floplib's runner (check/README.md):
+    its build, its subjects' file and the names each runs with."""
+    path, here = define("CHECK"), {}
+    if path and os.path.isfile(path):
+        here["__file__"] = os.path.abspath(path)
+        with open(path) as f:
+            exec(compile(f.read(), path, "exec"), here)
+    c = here.get("check")
+    env = c.step_env("full") if hasattr(c, "step_env") else {}
+    return (list(getattr(c, "BUILD", None) or ["game/build"]), getattr(c, "SUBJECTS", None) or "tools/check/subjects",
+            {k: v for k, v in env.items() if v is not None})
+
+
+def compilers():
+    """cc.py under each compiler's name, in a directory of this version's own,
+    so that no store mistakes its objects for another's."""
+    with open(os.path.join(HERE, "cc.py"), "rb") as f:
+        code = f.read()
+    said = subprocess.run(["clang", "--version"], capture_output=True).stdout
+    top = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "floplib", "faults",
+                       hashlib.sha256(code + said).hexdigest()[:16])
+    os.makedirs(os.path.join(top, "twins"), exist_ok=True)
+    os.makedirs(os.path.join(top, "bin"), exist_ok=True)
+    # a check's `timeout`, for a core several times slower
+    slow = f'#!/bin/sh\nshift\nexec /usr/bin/timeout {CAP} "$@"\n'.encode()
+    for name, text in (("gcc", code), ("clang", code), ("cc", code), ("timeout", slow)):
+        p = os.path.join(top, "bin", name)
+        if not os.path.exists(p):
+            with open(f"{p}.{os.getpid()}", "wb") as f:
+                f.write(text)
+            os.chmod(f.name, 0o755)
+            os.replace(f.name, p)
+    return os.path.join(top, "bin")
+
+
+def copy(tree):
+    """The game as it stands, git's files and the new ones, without its build/."""
+    names = subprocess.run(["git", "ls-files", "-z", "-co", "--exclude-standard", "."], capture_output=True,
+                           check=True).stdout.split(b"\0")
+    names = [n for n in names if n and not n.startswith(b"build/") and os.path.lexists(n)]
+    keep, held = os.path.join(tree, "build"), os.path.join(os.path.dirname(tree), "held")
+    if os.path.isdir(keep):
+        os.replace(keep, held)
+    shutil.rmtree(tree, ignore_errors=True)
+    os.makedirs(tree)
+    subprocess.run(["cp", "-a", "--parents", "--reflink=auto", "-t", tree, *names], check=True)
+    if os.path.isdir(held):
+        os.replace(held, keep)
+    for path in glob.glob(f"{tree}/tools/**", recursive=True):      # a check's own cap on processor time
+        if os.path.isfile(path) and not os.path.islink(path):
+            with open(path, "rb") as f:
+                was = f.read()
+            now = re.sub(rb"ulimit -t \d+", b"ulimit -t %d" % CAP, was)
+            if now != was:
+                with open(path, "wb") as f:
+                    f.write(now)
+
+
+def subjects(path):
+    """[(name, command)] of a subjects file's lines (check/runner.py's form)."""
+    out = []
+    if path and os.path.isfile(path):
+        with open(path) as f:
+            for line in f:
+                w = line.split("#")[0].split(None, 2) if not line.startswith("#") else []
+                if len(w) == 3 and w[1].split("+")[0] in ("quick", "lane", "full"):
+                    out.append((w[0], w[2].strip()))
+    return out
+
+
+def ticks(session):
+    """How long a kept session (dev/keep.c) is, its end written or not (the
+    game may have been stopped); 0 for a file that is none."""
+    with open(session, errors="replace") as f:
+        if not f.readline().startswith("flop-session 1"):
+            return 0
+        last = 0
+        for line in f:
+            w = line.split()
+            last = int(w[1]) if w[:1] == ["end"] and len(w) > 1 else int(w[0]) + 1 if w and w[0].isdigit() else last
+    return last
+
+
+def told(name, env, log):
+    """env, with where a checked program says what it finds."""
+    return dict(env, UBSAN_OPTIONS=f"print_stacktrace=1:log_path={log}/{name}",
+                ASAN_OPTIONS=f"halt_on_error=0:detect_leaks=0:print_legend=0:handle_sigill=1:handle_sigtrap=1:log_path={log}/{name}",
+                LLVM_PROFILE_FILE=os.path.join(os.path.dirname(log), "counts", "%m.profraw"))
+
+
+def run(name, argv, cwd, env, log, cap=CAP):
+    """One drive, in a process group of its own that ends with it."""
+    env = told(name, env, log)
+    t = time.monotonic()
+    with open(f"{log}/{name}.said", "w") as f:
+        p = subprocess.Popen(argv, cwd=cwd, env=env, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                             start_new_session=True)
+        try:
+            code = p.wait(cap)
+        except subprocess.TimeoutExpired:
+            code = f"stopped at {cap} s"
+        finally:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            p.wait()
+    return name, code, time.monotonic() - t
+
+
+def faults(log, tree):
+    """{(place, what): [count, runs, one whole]} of every report kept in log."""
+    found = collections.OrderedDict()
+    for path in sorted(glob.glob(f"{log}/*")):
+        run_ = os.path.basename(path)
+        if run_.endswith(".said"):          # a program with checks of its own, or one that died before its log
+            continue
+        run_ = run_.rsplit(".", 1)[0]
+        with open(path, errors="replace") as f:
+            text = f.read()
+        for part in re.split(r"(?m)^(?=.*(?:runtime error:|ERROR: AddressSanitizer:))", text):
+            m = re.search(r"^(\S+?):(\d+):\d+: runtime error: (.*)", part, re.M)
+            frames = re.findall(r"^\s*#\d+ 0x\w+ in (\S+) (\S+?):(\d+)", part, re.M)
+            own = [(f, p, l) for f, p, l in frames if tree in p or not p.startswith("/")]
+            if m:
+                what, at, line = m.group(3), m.group(1), m.group(2)
+                fn = frames[0][0] if frames else "?"
+                what = re.sub(r"0x[0-9a-f]+", "ADDRESS", what)
+                what = re.sub(r"-?\d+(\.\d+)?(e[+-]\d+)?", "N", what) if "overflow" in what else what
+            elif "AddressSanitizer:" in part:
+                kind = re.search(r"AddressSanitizer:? (.*?)(?: on | in |:|$)", part, re.M).group(1)
+                how = re.search(r"^(READ|WRITE) of size (\d+)", part, re.M)
+                what = kind + (f", {how.group(1).lower()} of {how.group(2)}" if how else "")
+                near = re.search(r"is located .*", part)
+                what += f": {re.sub('0x[0-9a-f]+', 'ADDRESS', near.group(0))}" if near else ""
+                fn, at, line = own[0] if own else ("?", "?", "0")
+            else:
+                continue
+            place = f"{at.replace(tree + '/', '')}:{line}"
+            key = (place, fn, re.sub(r"\d+", "N", what))
+            e = found.setdefault(key, [0, set(), part, what])
+            e[0] += 1
+            e[1].add(run_)
+    return found
+
+
+def rank(what):
+    if "write" in what:
+        return 0
+    return 1 if any(m in what for m in MEMORY) else 2
+
+
+def unseen(out, tree):
+    """(functions of game/core no drive entered, how many there are), by llvm-cov."""
+    raw = glob.glob(f"{out}/counts/*.profraw")
+    with open(f"{out}/log/links") as f:
+        progs = sorted({line.split("\t")[0] for line in f if line.strip()})
+    progs = [p for p in progs if os.path.isfile(p)]
+    if not raw or not progs:
+        return [], 0
+    data = f"{out}/counts/all.profdata"
+    subprocess.run(["llvm-profdata", "merge", "-sparse", "--failure-mode=all", "-o", data, *raw], check=True, capture_output=True)
+    said = subprocess.run(["llvm-cov", "export", "-format=lcov", f"-instr-profile={data}", progs[0],
+                           *(a for p in progs[1:] for a in ("-object", p))], capture_output=True, text=True).stdout
+    hits, at = {}, ""
+    for line in said.splitlines():
+        if line.startswith("SF:"):
+            at = line[3:].replace(tree + "/", "")
+        elif line.startswith("FNDA:") and at.startswith("game/core/"):
+            n, name = line[5:].split(",", 1)
+            k = (at, name.split(":")[-1])
+            hits[k] = hits.get(k, 0) + int(n)
+    return sorted(k for k, n in hits.items() if not n), len(hits)
+
+
+def main():
+    a = argparse.ArgumentParser(usage=__doc__.split("\n\n")[1].strip())
+    a.add_argument("--wander", type=int, default=6)
+    a.add_argument("--seconds", type=int, default=60)
+    a.add_argument("--save", action="append", default=[])
+    a.add_argument("--also", action="append", default=[])
+    a.add_argument("--jobs", type=int, default=8)
+    a.add_argument("names", nargs="*")
+    a = a.parse_args()
+    if not os.path.isfile("manifest.h"):
+        sys.exit("faults: run it from a game's root, where its manifest.h is")
+    os.nice(19 - os.nice(0))
+    root, t0 = os.getcwd(), time.monotonic()
+    out = os.path.join(root, "build", "faults")
+    tree, log = os.path.join(out, "tree"), os.path.join(out, "log")
+    saves, also = [os.path.abspath(s) for s in a.save], [os.path.abspath(f) for f in a.also]
+    for d in ("log", "counts"):
+        shutil.rmtree(os.path.join(out, d), ignore_errors=True)
+        os.makedirs(os.path.join(out, d))
+    copy(tree)
+    build, listed, given = check()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("FLOP_", "ASAN_", "UBSAN_"))}
+    env.update(PATH=compilers() + os.pathsep + env.get("PATH", "/usr/bin:/bin"), FLOP_FAULTS_LOG=log)
+    _, code, secs = run("build", build, tree, env, log)
+    env.update(given)
+    objs = os.path.join(out, "objects")
+    shutil.rmtree(objs, ignore_errors=True)
+    r = subprocess.run(["game/core/build", "--objects", objs], cwd=tree, env=told("objects", env, log), capture_output=True, text=True)
+
+    def core(name, source):
+        """source linked with the core's objects, into build/faults/name: whether it did."""
+        o = [p for p in glob.glob(f"{objs}/*.o") if os.path.basename(p) != "table.o"]
+        w = subprocess.run([f"{env['PATH'].split(os.pathsep)[0]}/gcc", "-std=c11", "-O2", "-include", "manifest.h",
+                            "-Wl,--gc-sections", "-o", f"{out}/{name}", source, *o, "-lm"], cwd=tree, env=env,
+                           capture_output=True, text=True) if o else r
+        if not o or w.returncode:
+            print(f"no {name}: {(r.stderr + w.stderr).strip()[-900:]}")
+        return bool(o) and not w.returncode
+
+    print(f"built in {secs:.0f} s" + (f", but {' '.join(build)} ended {code} (build/faults/log/build.said)" if code else ""), flush=True)
+    lines = [f"{tree}/{listed}", f"{tree}/tools/check/faults", *also]
+    drives = [(n, ["sh", "-c", c], tree) for path in lines for n, c in subjects(path)]
+    if not os.path.isfile(lines[0]) and os.path.isfile(f"{tree}/tools/land/quick"):
+        drives.insert(0, ("quick", ["tools/land/quick"], tree))
+    if core("wander", f"{HERE}/wander.c"):
+        data = ["-d", f"{tree}/build/{define('DATA')}"]
+        for i in range(a.wander):
+            drives.append((f"wander-{i + 1}", [f"{out}/wander", *data, "-r", str(i + 1), "-t", str(a.seconds), "-n", "9999999"], tree))
+        for i, s in enumerate(saves):
+            drives.append((f"wander-save-{i + 1}", [f"{out}/wander", *data, "-r", str(100 + i), "-t", str(a.seconds), "-n", "9999999",
+                                                    "-k", s], tree))
+    kept = os.environ.get("FLOP_SESSIONS") or os.path.join(
+        os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), define("ID") or "-", "sessions")
+    sessions = [(path, n) for path in sorted(glob.glob(f"{kept}/*/session.txt")) if (n := ticks(path))]
+    if sessions and core("harness", f"{FLOPLIB}/check/harness/harness.c"):
+        for i, (path, n) in enumerate(sessions):
+            drives.append((f"session-{i + 1}", [f"{out}/harness", "-d", f"{tree}/build/{define('DATA')}", "-p", path, "-n", str(n)],
+                           tree))
+    if a.names:
+        drives = [d for d in drives if d[0] in a.names or d[0].rsplit("-", 1)[0] in a.names or d[0].split("-")[0] in a.names]
+    failed = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, a.jobs)) as pool:
+        for done in concurrent.futures.as_completed([pool.submit(run, *d, env, log) for d in drives]):
+            name, code, secs = done.result()
+            if code:
+                failed.append(f"{name} ({code})")
+            print(f"  {name:<14} {secs:5.0f} s{'' if not code else f'  ended {code}'}", flush=True)
+
+    found = sorted(faults(log, tree).items(), key=lambda kv: (rank(kv[1][3]), kv[0]))
+    with open(f"{out}/report.txt", "w") as f:
+        for (place, fn, _), (n, runs, whole, what) in found:
+            f.write(f"==== {place} {fn}: {what} ({n}, in {', '.join(sorted(runs))})\n{whole}\n")
+    print(f"\n{len(found)} faults in {len(drives)} drives, {time.monotonic() - t0:.0f} s (each whole in build/faults/report.txt)")
+    for (place, fn, _), (n, runs, whole, what) in found:
+        print(f"  {('WRITE ', 'memory', 'sum   ')[rank(what)]} {place} {fn}: {what[:150]}  [{len(runs)}: {sorted(runs)[0]}]")
+    if os.path.exists(f"{log}/refused"):
+        with open(f"{log}/refused") as f:
+            print("not checked, as clang refused it (build/faults/log/refused):\n  " +
+                  "\n  ".join(sorted({line.split(": ")[0] for line in f if ": " in line and ".c:" in line or "/" in line.split(":")[0]})[:20]))
+    if failed:
+        print("ended badly: " + ", ".join(failed))
+    if os.path.exists(f"{log}/links"):
+        never, every = unseen(out, tree)
+        print(f"never entered: {len(never)} of game/core's {every} functions")
+        for file, names in sorted({f: [n for g, n in never if g == f] for f, _ in never}.items()):
+            print(f"  {file}: {' '.join(names)}")
+    sys.exit(1 if any(rank(e[3]) < 2 for _, e in found) else 0)
+
+
+if __name__ == "__main__":
+    main()

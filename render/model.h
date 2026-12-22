@@ -57,7 +57,8 @@
    called after, and mips (md_mipmap) are made for it at the levels last
    asked, and again by each md_mipmap after. A paint (md_paint) moves a
    recoloured material's u as it moves its own; which faces give light is
-   as loaded. md_recolour_clear forgets every set (a new match, a new
+   as loaded, and a colour made one of md_glow_rgb's (a window lit by
+   night) keeps out of the place's light as that one does. md_recolour_clear forgets every set (a new match, a new
    venue), as md_load does; never between a frame's first draw and its
    finish, whose faces a sized picture's bands draw after.
 

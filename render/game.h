@@ -10,7 +10,10 @@
      int wd_ground(int32_t x, int32_t z), its kind, WD_ROCK for rock;
      int32_t wd_path(int32_t x, int32_t z), how far from a path's edge,
      Q12 m, below 0 on it; int32_t wd_shore(int32_t x, int32_t z), the
-     same from the water's edge; int32_t wd_glow(int32_t x, int32_t z),
+     same from the water's edge, which the terrain draws up to 50 m
+     wider on its far, coarse levels, so that a river never slips between
+     their corners: a sea's must rise steeply from its shore, or the far
+     land drowns (a height times 256 does); int32_t wd_glow(int32_t x, int32_t z),
      light the ground gives, 0 none; and WD_SIZE, the side of the region
      the ground covers, Q12 m.
 
@@ -87,6 +90,10 @@
      RD_WATER(g, x, y, z): on a city, a pixel of water (a share of 254),
      its word g and where it is: the game's to move and light. Default
      none.
+     RD_BEACH: how near the water's edge the ground is WD_ROCK's, as a
+     beach, Q12 m as wd_shore gives it: the terrain cuts its edge where it
+     runs, and asks wd_ground nothing. Default 0: wd_ground says each
+     quad's kind.
    - RD_TILT: 1 for the tilt-shift in a sized picture (frame.h's
      fr_tilt). Default 0: the finish compiled as it was, without its
      2.5 KB of code and the halved picture's room.
@@ -157,6 +164,9 @@
 #endif
 #ifndef RD_WATER_RAMP
 #define RD_WATER_RAMP RP_SKY
+#endif
+#ifndef RD_BEACH
+#define RD_BEACH 0
 #endif
 #ifndef RD_WATER
 #define RD_WATER(g, x, y, z) ((void)(g))

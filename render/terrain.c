@@ -29,6 +29,10 @@
    their corners. The path is cut on the bank only: a path that meets
    the water stops at its edge.
 
+   The beach: a game may name how near the water the ground is rock, as
+   sand (RD_BEACH); a quad that line crosses is cut along it too, so that
+   a beach's edge runs as the shore does.
+
    The path: each corner keeps how far it is from a path's middle
    (wd_path), and a quad that the path's edge crosses is cut along it,
    the path's side drawn in RP_PATH, so that the edge runs where the path
@@ -191,7 +195,7 @@ static void make(struct level *L, int n, int32_t cx, int32_t cz, int32_t s)
     for (j = 0; j < n; j++)
         for (i = 0; i < n; i++) {
             int k = keep && in(i + dx, n) && in(j + dz, n);
-            L->c.g[j][i] = k ? old.g[j + dz][i + dx] : ramp_of(wd_ground(x0 + i * s - s / 2, z0 + j * s - s / 2));
+            L->c.g[j][i] = k ? old.g[j + dz][i + dx] : RD_BEACH ? RP_GRASS : ramp_of(wd_ground(x0 + i * s - s / 2, z0 + j * s - s / 2));
             L->c.w[j][i] = k ? old.w[j + dz][i + dx] : shore(x0 + i * s, z0 + j * s);
             L->c.p[j][i] = k ? old.p[j + dz][i + dx] : (uint8_t)(wd_path(x0 + i * s, z0 + j * s) >> 9);
         }
@@ -367,11 +371,73 @@ static void land_poly(const struct pv *c, int n, int ramp, int any)
     }
 }
 
+#if RD_BEACH > 0
+/* Land, n <= 7 corners: rock where w is within RD_BEACH of the water, cut
+   from the rest along that line, each edge from its corner first by x,
+   then z, as cut() does. A polygon the line crosses more than twice is
+   cut a triangle at a time, a fan from its first corner. */
+static void shore_poly(const struct pv *c, int n, int any)
+{
+    const int32_t wide = RD_BEACH >> 9;
+    struct pv sand[DR_MAXN], up[DR_MAXN];
+    int k, ns = 0, nu = 0, near = 0, crossed = 0;
+
+    for (k = 0; k < n; k++) {
+        near += c[k].w < wide;
+        crossed += (c[k].w < wide) != (c[(k + 1) % n].w < wide);
+    }
+    if (near == 0 || near == n) {
+        land_poly(c, n, near ? RP_ROCK : RP_GRASS, any);
+        return;
+    }
+    if (crossed > 2) {
+        for (k = 1; k + 1 < n; k++) {
+            const struct pv t[3] = { c[0], c[k], c[k + 1] };
+            shore_poly(t, 3, -1);
+        }
+        return;
+    }
+    for (k = 0; k < n; k++) {
+        const struct pv *p = c + k, *q = c + (k + 1) % n, *a = p, *b = q;
+        if (p->w < wide)
+            sand[ns++] = *p;
+        else
+            up[nu++] = *p;
+        if ((p->w < wide) != (q->w < wide)) {
+            struct pv m = *p;
+            i64 t;
+            if (a->x > b->x || (a->x == b->x && a->z > b->z)) {
+                a = q;
+                b = p;
+            }
+            t = (i64)(a->w - wide) * 65536 / (a->w - b->w);
+            m.d.c.r = mix(a->d.c.r, b->d.c.r, t);
+            m.d.c.u = mix(a->d.c.u, b->d.c.u, t);
+            m.d.c.a = mix(a->d.c.a, b->d.c.a, t);
+            m.d.l = mix(a->d.l, b->d.l, t);
+            m.d.f = mix(a->d.f, b->d.f, t);
+            m.f = mix(a->f, b->f, t);
+            m.w = wide;
+            m.x = mix(a->x, b->x, t);
+            m.z = mix(a->z, b->z, t);
+            sand[ns++] = m;
+            up[nu++] = m;
+        }
+    }
+    if (ns >= 3)
+        land_poly(sand, ns, RP_ROCK, -1);
+    if (nu >= 3)
+        land_poly(up, nu, RP_GRASS, -1);
+}
+#define land_poly(c, n, ramp, any) shore_poly(c, n, any)
+#endif
+
 /* A polygon of n <= 5 corners: the water, where w < 0, lit as the sky,
    and the land, cut from it along the edge where w, blended, is 0; each
    edge cut from its corner first by x, then z, as cut() does. */
 static void ground(const struct pv *c, int n, int ramp, int any)
 {
+    (void)ramp;                        /* a beach's land has no kind of its own (shore_poly) */
     struct pv wet[DR_MAXN], dry[DR_MAXN];
     struct dv d[DR_MAXN];
     int k, nw = 0, nd = 0;
@@ -558,6 +624,11 @@ static void block(const struct view *v, const struct level *L, int bx, int bz, i
                 d[k].x = x0 + a * s;
                 d[k].z = z0 + b * s;
             }
+            /* A steep shore's corner far up the bank from water its quad holds: the water's light there too. */
+            if (d[0].w < 0 || d[1].w < 0 || d[2].w < 0 || d[3].w < 0)
+                for (k = 0; k < 4; k++)
+                    if (d[k].w >= 8 * 16)
+                        d[k].lw = water(v, d[k].x, d[k].z);
             dr_s = L->c.s[j][i];       /* the light's share, for the shadows (shadow.h) */
             if (place->look.flat) {
                 /* The finish: rock as facets, a quad one light. */

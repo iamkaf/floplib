@@ -39,6 +39,7 @@ tests/list
 tests/model
 tests/skin
 tests/cast
+tests/shore
 tests/bands
 tests/inked
 tests/parts
@@ -68,6 +69,7 @@ tests/gain
 tests/clock
 check/memo/rehearsal
 tests/nice
+tests/faults
 python3 tests/shipped.py
 tests/locket
 tests/marks
@@ -88,6 +90,7 @@ What each check holds:
 - `tests/model`: draws the test kit's models with `render/model.c`, alike from gcc and clang.
 - `tests/skin`: a model bent on its skin by its clip (`MD_POSED`), every vertex and normal held to glTF's skinning in doubles.
 - `tests/cast`: a square's shadow on a floor, held to the square's outline.
+- `tests/shore`: a round island's shore as the terrain draws it (`render/terrain.c`): sea, beach (`RD_BEACH`) and grass each where the ground's height says, and the sea by a steep shore lit as the sky.
 - `tests/bands`: a sized picture (`render/frame.h`'s bands) at three sizes, the same with the bands done in order, in reverse and on several threads. Also `MD_BOUNCE`, `RD_TINT` gradients, drawing nearest first (`dr_near_first`, `md_near_first`) and the tilt-shift (`fr_tilt`). Builds the renderer's sized files freestanding.
 - `tests/inked`: ink (`render/ink.h`) on a picture of one size (`ink_onto`): boxes, lines, rings, paths and words drawn at once, a second outline face (`ink_use`), one side darkened (`ink_side`), alike from gcc and clang, and at 1280 pixels wide under the sanitizers; builds `ink.c` freestanding for a one-size core.
 - `tests/parts`: a kit's parts drawn many times, plainly and in bands at three sizes: sets of colours (`md_recolour`) to the pixel, parts placed on a posed node (`md_attach`), no gap between stands' parts, culling by the view, haze on a long floor (`DR_FOG`), and baked light (`md_colour_light`).
@@ -115,6 +118,7 @@ What each check holds:
 - `tests/clock`: the shells' song clock (`base/clock.h`, for `flop_time`) on made-up sound devices; a timed core's sessions played again; the timed shells and Linux's dev build built.
 - `check/memo/rehearsal`: the store never keeps a step one of whose inputs changed.
 - `tests/nice`: the store's compiler server started by a build under `nice` runs at that nice.
+- `tests/faults`: `check/faults/faults` on a small game made for it: each fault of memory planted is found at its line, by a drive of each kind, the same game without them is clean, the function no drive enters is named, and what the build ships holds none of the checks.
 - `tests/shipped.py`: `check/shipped.py` finds a word in a floppy's programs, core, sections and text, in a page and in a picture's packed note, and none in bytes made at random. After `example/build`.
 - `tests/locket`: the copy of Locket against `locket/locket.sha256`; built by gcc and by clang, each makes the same disk of a folder, track 1 marked bad, and reads it back.
 - `tests/marks`: a dev build's mark (`dev/`) on the example's core, from the keys and from a pad's L3 and R3, and the session played again; the example's dev build links; and the names of the Windows dev build's files (`windows/utf.h`).
