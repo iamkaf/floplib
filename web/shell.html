@@ -1091,8 +1091,21 @@ function pace(acc, dt, step, sized, cost) {
   return [due, acc];
 }
 
+/* A frame's ticks (pace.mjs holds this too): up to `due`, each run(left out)
+   once ready() says it may, all but the last left out of a sized game's
+   pictures. One not ready ends them, and when the one before it was left out
+   there is no picture to show: the frame shows none, and the next (blank)
+   runs one tick alone, drawn. It gives the ticks run and whether the last
+   was left out. */
+function turn(due, blank, sized, ready, run) {
+  if (blank) due = Math.min(due, 1);
+  let n = 0, out = blank;
+  while (n < due && ready()) run(out = sized && n < due - 1), n++;
+  return [n, out];
+}
+
 /* FLOP_HZ ticks a second by the page's clock; a frame draws the latest picture */
-let last = performance.now(), acc = 0, frames = 0, fps = 0, second = last, work = 0;
+let last = performance.now(), acc = 0, frames = 0, fps = 0, second = last, work = 0, blank = false;
 const step = 1000 / HZ;
 let hold = query.has("hold");
 musicAway();
@@ -1105,13 +1118,10 @@ function frame(now) {
   let due;
   /* the lesser of the last two ticks: one slow tick alone (a stall) still catches up */
   [due, acc] = pace(acc, dt, step, SIZED, times.length > 1 ? Math.min(times.at(-1), times.at(-2)) : Infinity);
-  let n = 0;
-  while (n < due) {
-    if (!musicReady()) { acc += (due - n) * step; break; }
-    tick(n < due - 1); n++;
-    if (ended) break;
-  }
-  if (n) { draw(); cursor(); frames++; }
+  let n;
+  [n, blank] = turn(due, blank, SIZED, () => !ended && musicReady(), tick);
+  acc += (due - n) * step;
+  if (n && !blank) { draw(); cursor(); frames++; }
   work += performance.now() - began;
   if (now - second >= 1000) {
     if (SIZED && (slow = ease(slow, frames, work, now - second, step)) === 3) slow = 0, smaller();

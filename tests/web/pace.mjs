@@ -12,7 +12,9 @@
 //   - a core that draws in its tick and is slow (a tick over half of one)
 //     plays a tick a frame, every frame drawn, and gains nothing by
 //     catching up;
-//   - a sized game catches up by four, as it draws only the last.
+//   - a sized game catches up by four, as it draws only the last;
+//   - a tick left out is never the one shown (turn), however late the music
+//     each tick waits for, and the next frame draws.
 // Node 22 or later; run from floplib's root.
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
@@ -91,3 +93,28 @@ console.log("ok pace: a slow core that draws in its tick plays a tick a frame, e
 r = play({ hz: 60, cost: 24, sized: true });
 assert(r.most === 4, `sized: caught up by ${r.most}`);
 console.log("ok pace: a sized game catches up by four");
+
+// The frame's ticks: a picture is shown only of a tick that was drawn, and
+// at least every other frame with a tick has one.
+const src2 = html.match(/^function turn\([\s\S]*?^}$/m);
+assert(src2, "no function turn in web/shell.html");
+const turn = new Function(src2[0] + "\nreturn turn;")();
+for (const sized of [false, true])
+  for (let gap = 1; gap <= 5; gap++) {               // the music lets this many ticks through, then ends the frame's
+    let blank = false, blanks = 0, ran = 0;
+    for (let f = 0; f < 60; f++) {
+      const outs = [], due = 1 + f % 4;
+      let left = gap;
+      const [n, out] = turn(due, blank, sized, () => left-- > 0, o => outs.push(o));
+      assert.equal(n, outs.length);
+      assert.equal(n, Math.min(blank ? 1 : due, gap), `${n} ticks of ${due}`);
+      assert.equal(out, outs.at(-1), "the last tick drawn, and not said so");
+      assert(outs.slice(0, -1).every(o => o === sized), "a tick caught up on drawn, or one of a single size left out");
+      assert(!(out && blank), "two frames in turn with no picture");
+      blank = out, blanks += out, ran += n;
+    }
+    assert(ran >= 60);
+    assert(sized && gap < 4 ? blanks > 0 : !blanks, `sized ${sized}, ${gap} a frame: ${blanks} frames with no picture`);
+  }
+assert.deepEqual(turn(3, true, true, () => false, () => assert.fail("a tick not ready was run")), [0, true]);
+console.log("ok pace: a frame whose music is late shows no tick left out, and the next draws");
