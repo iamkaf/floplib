@@ -36,7 +36,9 @@
    samples, and every hash over them, are the same at any gain. Unset, 0.
 
    and, as strings, the names the shells use: GAME_NAME (the window's
-   title, the messages, the folder a save falls back to on Windows),
+   title, the messages), GAME_FOLDER (the folder a save falls back to on
+   Windows, GAME_NAME if unset: a game given a new name keeps its old one
+   here, so the saves in it are still found),
    GAME_ID (the window's class, the folder under ~/.local/share), GAME_DATA
    (the data file, beside the executables), GAME_SAVE (the save beside it:
    GAME_DATA's name with .SAV), GAME_LINUX and GAME_WINDOWS (the

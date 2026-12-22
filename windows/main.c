@@ -584,13 +584,16 @@ __attribute__((noreturn)) void flop_nocore(void)
 /* ---- the save ---- */
 
 /* The save (floplib.h's flop_save) beside the game, or, when the disk
-   refuses it (write-protected, full), in %LOCALAPPDATA%\GAME_NAME: written
+   refuses it (write-protected, full), in %LOCALAPPDATA%\GAME_FOLDER: written
    by a thread of its own, since a floppy set for quick removal writes
    through to the disk before WriteFile returns, which would hold up a
    tick. While it writes, the game does not ask for the next save, which
    the core keeps till it is asked; quitting waits for it, then writes the
    last itself. Once the disk has refused, the folder is tried first. */
-#define SAVE_TAIL sizeof "\\" GAME_NAME "\\" GAME_SAVE   /* after %LOCALAPPDATA%: the game's folder and the save */
+#ifndef GAME_FOLDER
+#define GAME_FOLDER GAME_NAME
+#endif
+#define SAVE_TAIL sizeof "\\" GAME_FOLDER "\\" GAME_SAVE   /* after %LOCALAPPDATA%: the game's folder and the save */
 static uint16_t savepath[2][32768 + (SAVE_TAIL > 32 ? SAVE_TAIL : 32)];   /* a folder's path, and room for the tail */
 _Static_assert(sizeof GAME_SAVE == sizeof GAME_DATA, "the save's path is the data's, its last three letters SAV");
 static uint8_t saveslot[FLOP_SLOT];
@@ -1430,7 +1433,7 @@ void start(void)
 #else
         /* The save: beside the game, then in the player's own folder. */
         static const uint16_t local[] = { 'L', 'O', 'C', 'A', 'L', 'A', 'P', 'P', 'D', 'A', 'T', 'A', 0 };
-        static const char tail[] = "\\" GAME_NAME "\\" GAME_SAVE;
+        static const char tail[] = "\\" GAME_FOLDER "\\" GAME_SAVE;
         int i;
         for (i = 0; path[i]; i++)
             savepath[0][i] = path[i];
