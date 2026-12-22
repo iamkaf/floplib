@@ -223,6 +223,7 @@ WEB int web_tick(uint32_t w, uint32_t h, uint32_t skip)
     w = w < 16 ? 16 : w > FLOP_MAX_W ? FLOP_MAX_W : w;
     h = h < 16 ? 16 : h > FLOP_MAX_H ? FLOP_MAX_H : h;
     flop_size(w, h);
+    input.unseen = skip != 0;          /* behind: this one's picture is not even worked out */
     int quit = flop_tick(&input, pixels, audio);
     if (skip)
         return quit;

@@ -55,7 +55,9 @@
      - The page ticks only while it is shown; hidden, the game waits, silent.
        FLOP_HZ ticks a second by its clock: behind it (a slow phone), up to
        four in a frame, a sized game's drawn only for the last, the one
-       shown.
+       shown. A sized game whose pictures stay late, as they take this
+       thread longer than it has, is drawn smaller and scaled up to its
+       place, a step at a time, and stays so (ease).
      - A game whose music is Tine's (sound/tine.h) has it rendered by a
        worker, on a second instance of the module, so this thread keeps its
        time for the ticks and the picture. The sound and the state are the
@@ -188,15 +190,33 @@ function enlarge() {
 const safe = document.createElement("div");
 safe.style.cssText = "position:absolute;visibility:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)";
 document.body.appendChild(safe);
+/* The way down for a machine too slow for a sized picture as large as its
+   window: the most pixels one may have, a step at a time, each step taken
+   where the picture has at least a quarter more. */
+const LESS = [1280 * 720, 960 * 540, 640 * 360];
+let largest = Infinity, slow = 0;
+/* The seconds in a row, with this one, whose pictures were late by the
+   page's own doing: under nine in ten of the game's ticks a second shown, each
+   having taken this thread most of a tick or more. A display slower than
+   the game, or a page left alone a while, shows fewer too, but its thread
+   has time to spare. (tests/web/ease.mjs holds it.) */
+function ease(slow, frames, work, elapsed, step) {
+  return frames * step < elapsed * 0.9 && work > Math.max(frames, 1) * step * 0.85 ? slow + 1 : 0;
+}
+function smaller() {
+  const next = LESS.find(n => n * 1.25 <= picW * picH);
+  if (next) largest = next, layout();
+}
 function layout() {
   const cs = getComputedStyle(safe), inset = k => parseFloat(cs["padding" + k]) || 0;
   const sl = inset("Left"), st = inset("Top");
   const vw = window.innerWidth - sl - inset("Right"), vh = window.innerHeight - st - inset("Bottom"), dpr = ratio = window.devicePixelRatio || 1;
   if (SIZED) {                                   /* the window's shape, within the most, scaled up to fill it */
-    const k = Math.min(1, MAXW / vw, MAXH / vh);
+    const k = Math.min(1, MAXW / vw, MAXH / vh, Math.sqrt(largest / (vw * vh)));
     picW = Math.max(16, Math.floor(vw * k)), picH = Math.max(16, Math.floor(vh * k));
     const s = Math.min(vw / picW, vh / picH);
     cssW = picW * s, cssH = picH * s;
+    canvas.style.imageRendering = k < 1 ? "auto" : "";   /* scaled by a part: smooth */
   } else {
     const f = fit(vw * dpr, vh * dpr, W, H);
     cssW = W * f.k / dpr, cssH = H * f.k / dpr, up = f.up;
@@ -1072,7 +1092,7 @@ function pace(acc, dt, step, sized, cost) {
 }
 
 /* FLOP_HZ ticks a second by the page's clock; a frame draws the latest picture */
-let last = performance.now(), acc = 0, frames = 0, fps = 0, second = last;
+let last = performance.now(), acc = 0, frames = 0, fps = 0, second = last, work = 0;
 const step = 1000 / HZ;
 let hold = query.has("hold");
 musicAway();
@@ -1080,7 +1100,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   if (ratio !== (window.devicePixelRatio || 1)) layout();   /* on another screen now, which a page of the same size is not told */
   if (ended || document.hidden || away || hold) { last = now; acc = 0; return; }
-  const dt = Math.min(now - last, 250);
+  const dt = Math.min(now - last, 250), began = performance.now();
   last = now;
   let due;
   /* the lesser of the last two ticks: one slow tick alone (a stall) still catches up */
@@ -1092,11 +1112,13 @@ function frame(now) {
     if (ended) break;
   }
   if (n) { draw(); cursor(); frames++; }
+  work += performance.now() - began;
   if (now - second >= 1000) {
-    fps = frames, frames = 0, second = now;
+    if (SIZED && (slow = ease(slow, frames, work, now - second, step)) === 3) slow = 0, smaller();
+    fps = frames, frames = 0, second = now, work = 0;
     if (stats) {
       const s = [...times].sort((a, b) => a - b);
-      statsEl.textContent = `${fps} fps  tick ${s[s.length >> 1].toFixed(2)} ms median, ${s[Math.floor(s.length * 0.95)].toFixed(2)} p95${X.web_arm ? "  " + drawnBy : ""}`;
+      statsEl.textContent = `${fps} fps  tick ${s[s.length >> 1].toFixed(2)} ms median, ${s[Math.floor(s.length * 0.95)].toFixed(2)} p95${X.web_arm ? "  " + drawnBy : ""}${SIZED ? `  ${picW}x${picH}` : ""}`;
     }
   }
 }

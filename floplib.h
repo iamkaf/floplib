@@ -64,7 +64,8 @@
      FLOP_W * FLOP_H pixels and every one of the FLOP_SAMPLES * FLOP_CHANNELS
      samples; the shell never needs to clear either buffer. Neither pointer
      is ever NULL.
-   - But for a harness's unseen tick (struct flop_input's unseen): the
+   - But for an unseen tick (struct flop_input's unseen; a harness's, or a
+     sized game's web page's while it catches up): the
      core may leave the pixels as they were and skip drawing, as a harness
      that hashes or keeps only some pictures asks, so that a long run is
      quick. The game plays the same, and its sound and state are the same,
@@ -281,7 +282,8 @@ struct flop_input {
     uint8_t  ntyped;           /* characters in typed */
     char     typed[FLOP_TYPED];
     uint8_t  unseen;           /* 0 from a shell; 1 from a harness that keeps no picture of this
-                                  tick: the core may write no pixel (above) */
+                                  tick, or a sized game's page catching up: the core may write
+                                  no pixel (above) */
     int32_t  x, y;             /* FLOP_MOUSE_AT's */
     int32_t  dx, dy;           /* the mouse's motion since the last tick while it is captured: +x right, +y down */
     struct flop_pad pad[FLOP_PADS];
@@ -427,7 +429,7 @@ _Static_assert(sizeof(struct flop_trigger) == 12 && __builtin_offsetof(struct fl
      what never changes. A shell does so only when it is behind its
      clock, so a game that keeps up shows each picture as soon as ever.
    - The web page, behind its clock, does the ticks it is behind by with
-     no bands but the last's, the one it shows; so flop_band changes
+     no bands but the last's, the one it shows, those before it unseen; so flop_band changes
      nothing flop_tick reads, and a game plays the same drawn or not.
    - The picture is the same however its bands are shared out: the same
      tick at the same size draws the same pixels on one thread or many.
