@@ -371,6 +371,7 @@ function clockSee(cf, core) {
   ck.slope = Math.max(RATE / 1000 * 0.99, Math.min(RATE / 1000 * 1.01, ck.slope + e / 1024 / Math.max(dt, 1)));
 }
 function stamp(kind, code, down, t) { if (!hasTime) return; if (ck.ev.length < 32) ck.ev.push([kind, code, down, t]); else ck.lost++; }
+let wasHeld = 0;                                  /* no ticks for a while, the page not in front or held: flop_time's held */
 const hasTime = typeof X.flop_time === "function", TIME = X.web_time();
 function stampTick() {
   if (!hasTime) return;                           /* a game that keeps no time (GAME_TIME): none of it */
@@ -380,13 +381,13 @@ function stampTick() {
   const heard = Math.min(0, at(now));
   ck.ev.sort((a, b) => a[3] - b[3]);
   dv.setInt32(TIME, Math.round(heard), true);
-  dv.setUint8(TIME + 4, ck.ev.length); dv.setUint8(TIME + 5, Math.min(255, ck.lost)); dv.setUint8(TIME + 6, ck.known);
+  dv.setUint8(TIME + 4, ck.ev.length); dv.setUint8(TIME + 5, Math.min(255, ck.lost)); dv.setUint8(TIME + 6, ck.known); dv.setUint8(TIME + 7, wasHeld);
   ck.ev.forEach(([kind, code, down, t], i) => {
     const o = TIME + 8 + 8 * i;
     dv.setUint8(o, kind); dv.setUint8(o + 1, down); dv.setUint16(o + 2, code, true);
     dv.setInt32(o + 4, Math.round(Math.min(heard, at(t))), true);
   });
-  ck.ev = []; ck.lost = 0;
+  ck.ev = []; ck.lost = 0; wasHeld = 0;
   if (hasTime) X.flop_time(TIME);
 }
 function sound() {
@@ -1112,7 +1113,7 @@ musicAway();
 function frame(now) {
   requestAnimationFrame(frame);
   if (ratio !== (window.devicePixelRatio || 1)) layout();   /* on another screen now, which a page of the same size is not told */
-  if (ended || document.hidden || away || hold) { last = now; acc = 0; return; }
+  if (ended || document.hidden || away || hold) { last = now; acc = 0; wasHeld = 1; return; }
   const dt = Math.min(now - last, 250), began = performance.now();
   last = now;
   let due;
@@ -1142,7 +1143,7 @@ window.flop = { exports: X, times, get fps() { return fps; }, name: NAME, id: ID
   get audio() { return audio; }, get out() { return out; }, get node() { return node; }, play: f => node && play(f),
   get drawn() { return drawnBy; },
   get hold() { return hold; }, set hold(v) { hold = !!v; musicAway(); },
-  tick: n => { musicHere(); for (let i = 0; i < (n || 1) && !ended; i++) tick(false); draw(); cursor(); },
+  tick: n => { wasHeld = 0; musicHere(); for (let i = 0; i < (n || 1) && !ended; i++) tick(false); draw(); cursor(); },
   at: (x, y) => [left + (x + 0.5) * scale, topPx + (y + 0.5) * scale], get size() { return [picW, picH]; }, release,
   get controls() { return controls.map(c => ({ kind: c.kind, label: c.label, x: c.x, y: c.y, r: c.r, on: c.on })); },
   get shown() { return shown; }, set shown(v) { showControls(!!v); } };

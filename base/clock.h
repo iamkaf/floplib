@@ -41,6 +41,7 @@ struct flop_clock {
     double jump;            /* frames off the line that start it again */
     struct { uint8_t kind, down; uint16_t code; int64_t t; } ev[FLOP_STAMPS];
     int nev, lost;
+    int held;               /* the shell held the game since the last tick: it sets this */
     struct flop_time time;
 };
 
@@ -135,14 +136,14 @@ FC const struct flop_time *fc_tick(struct flop_clock *c, int64_t now, int64_t ma
     struct flop_time *f = &c->time;
     double h = fc_core(c, fc_device_at(c, now)) - base;
     f->heard = (int32_t)(h < -1e9 ? -1e9 : h > 0 ? 0 : h);
-    f->n = (uint8_t)c->nev, f->lost = (uint8_t)(c->lost > 255 ? 255 : c->lost), f->known = (uint8_t)c->known, f->spare = 0;
+    f->n = (uint8_t)c->nev, f->lost = (uint8_t)(c->lost > 255 ? 255 : c->lost), f->known = (uint8_t)c->known, f->held = (uint8_t)c->held;
     for (int i = 0; i < c->nev; i++) {
         double a = fc_core(c, fc_device_at(c, c->ev[i].t < now ? c->ev[i].t : now)) - base;
         a = a > f->heard ? f->heard : a < -1e9 ? -1e9 : a;
         f->s[i] = (struct flop_stamp){ c->ev[i].kind, c->ev[i].down, c->ev[i].code, (int32_t)(a < 0 ? a - 0.5 : a + 0.5) };
     }
     for (int i = c->nev; i < FLOP_STAMPS; i++) f->s[i] = (struct flop_stamp){ 0 };
-    c->nev = c->lost = 0;
+    c->nev = c->lost = c->held = 0;
     return f;
 }
 

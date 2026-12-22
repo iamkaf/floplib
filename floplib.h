@@ -566,6 +566,9 @@ const char *flop_goal(void);
      when it happened, in the order they happened; it happened before the
      tick, so at <= heard. More than FLOP_STAMPS in a tick: the rest are
      counted in lost, and only flop_input has them.
+   - held: 1 where the game goes on after a while with no ticks (its
+     window or page was not in front, or the page that holds the game held
+     it): a song in play can come back on a count. 0 on every other tick.
    A core judges a hit by the frame of its song at stamp's at, not by the
    tick it came on: to a frame, where the tick is a 60th of a second. It is
    input like any other, integers kept with a session (dev/keep.c) and
@@ -600,7 +603,7 @@ struct flop_time {
     uint8_t  n;                /* stamps in s */
     uint8_t  lost;             /* stamps past FLOP_STAMPS, not in s */
     uint8_t  known;            /* FLOP_KNOWN_* */
-    uint8_t  spare;            /* 0 */
+    uint8_t  held;             /* 1 on the first tick after the shell held the game: not in front, or its page held it */
     struct flop_stamp s[FLOP_STAMPS];
 };
 

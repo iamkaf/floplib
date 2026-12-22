@@ -1175,6 +1175,9 @@ static int waiting(void)
     messages();
     if (win && (!front || mini)) {                  /* not in front: wait for a message */
         capture(0);
+#if FLOP_TIMED
+        ck.held = 1;
+#endif
         for (int i = 0; i < FLOP_PADS; i++)
             pad_still(i);                           /* no ticks now: XInput and a DualSense would keep them going */
         MsgWaitForMultipleObjects(0, 0, 0, 0xFFFFFFFF, 0x04FF);

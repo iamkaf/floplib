@@ -170,6 +170,9 @@ int main(void)
         if (k % 7 == 3) fc_stamp(&c, FLOP_STAMP_KEY, 44, 1, (int64_t)(t - rnd() * NS / GAME_HZ));
         kept[k] = *fc_tick(&c, (int64_t)t, (int64_t)k * TICK);
     }
+    c.held = 1;            /* the shell held the game: said on the next tick, and on no other */
+    int first = fc_tick(&c, 10 * (int64_t)NS, 600 * TICK)->held, then = fc_tick(&c, 10 * (int64_t)NS + (int64_t)(NS / GAME_HZ), 601 * TICK)->held;
+    if (first != 1 || then || kept[599].held) { printf("FAIL clock: held %d, then %d\n", first, then); fails++; }
     uint32_t a = judge(kept, 600, 0);
     static struct flop_time again[600];
     memcpy(again, kept, sizeof kept);

@@ -1587,6 +1587,9 @@ static void cursor_is(u32 cur)
 static int ready(void)
 {
     if (!devices()) {
+#if FLOP_TIMED
+        ck.held = 1;
+#endif
         ungrab();
         if (mouse.hidden) mouse.hidden = 0, cursor_is(0);   /* the desktop's mouse again */
         if (redraw) {
