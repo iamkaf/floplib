@@ -39,6 +39,7 @@ tests/list
 tests/model
 tests/skin
 tests/cast
+tests/shore
 tests/bands
 tests/inked
 tests/parts
@@ -88,6 +89,7 @@ What each check holds:
 - `tests/model`: draws the test kit's models with `render/model.c`, alike from gcc and clang.
 - `tests/skin`: a model bent on its skin by its clip (`MD_POSED`), every vertex and normal held to glTF's skinning in doubles.
 - `tests/cast`: a square's shadow on a floor, held to the square's outline.
+- `tests/shore`: a round island's shore as the terrain draws it (`render/terrain.c`): sea, beach (`RD_BEACH`) and grass each where the ground's height says, and the sea by a steep shore lit as the sky.
 - `tests/bands`: a sized picture (`render/frame.h`'s bands) at three sizes, the same with the bands done in order, in reverse and on several threads. Also `MD_BOUNCE`, `RD_TINT` gradients, drawing nearest first (`dr_near_first`, `md_near_first`) and the tilt-shift (`fr_tilt`). Builds the renderer's sized files freestanding.
 - `tests/inked`: ink (`render/ink.h`) on a picture of one size (`ink_onto`): boxes, lines, rings, paths and words drawn at once, a second outline face (`ink_use`), one side darkened (`ink_side`), alike from gcc and clang, and at 1280 pixels wide under the sanitizers; builds `ink.c` freestanding for a one-size core.
 - `tests/parts`: a kit's parts drawn many times, plainly and in bands at three sizes: sets of colours (`md_recolour`) to the pixel, parts placed on a posed node (`md_attach`), no gap between stands' parts, culling by the view, haze on a long floor (`DR_FOG`), and baked light (`md_colour_light`).

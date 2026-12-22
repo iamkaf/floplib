@@ -65,6 +65,8 @@ jobs:
         run: tests/skin
       - name: A body's own shadow
         run: tests/cast
+      - name: A sea's shore, its beach and its light
+        run: tests/shore
       - name: A sized picture, a band at a time
         run: tests/bands
       - name: Ink on a picture of one size

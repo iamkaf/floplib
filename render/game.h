@@ -10,7 +10,10 @@
      int wd_ground(int32_t x, int32_t z), its kind, WD_ROCK for rock;
      int32_t wd_path(int32_t x, int32_t z), how far from a path's edge,
      Q12 m, below 0 on it; int32_t wd_shore(int32_t x, int32_t z), the
-     same from the water's edge; int32_t wd_glow(int32_t x, int32_t z),
+     same from the water's edge, which the terrain draws up to 50 m
+     wider on its far, coarse levels, so that a river never slips between
+     their corners: a sea's must rise steeply from its shore, or the far
+     land drowns (a height times 256 does); int32_t wd_glow(int32_t x, int32_t z),
      light the ground gives, 0 none; and WD_SIZE, the side of the region
      the ground covers, Q12 m.
 
