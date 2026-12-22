@@ -116,6 +116,8 @@ jobs:
         run: tests/clock
       - name: The store keeps no step whose input changed
         run: check/memo/rehearsal
+      - name: The compiler server at its caller's nice
+        run: tests/nice
       - name: Locket's copy, and a disk made and read back
         run: tests/locket
       - name: A mark in a dev build

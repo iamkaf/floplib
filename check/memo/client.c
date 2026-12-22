@@ -9,7 +9,10 @@
  * code's files by their stat, and the store; a change to the code is a new
  * server, and the old one goes when idle. None there: it starts one, in
  * the game's slice ($FLOP_SLICE, by systemd-run) when it names one, else
- * on its own, and waits for it. Anything
+ * on its own, and waits for it. The server runs at the caller's nice, which
+ * systemd-run would drop: passed on when it is above 0, since a user's
+ * manager may not be let below it, and part of the server's name, so a
+ * build under nice never compiles in a server started without it. Anything
  * that goes wrong on the way: the compile runs here, as the command alone
  * (python3 MEMO-DIR/cc.py). Built by check/memo/cc, into the store. */
 #define _GNU_SOURCE
@@ -73,6 +76,8 @@ static const char *const ENVS[] = {"FLOP_STORE", "XDG_CACHE_HOME", "HOME", "FLOP
                                    "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "FLOP_MANIFEST", "FLOP_SHARE_FILE"};
 #define NENVS (int)(sizeof ENVS / sizeof *ENVS)
 
+static int nice_;               /* this process's */
+
 static void start(const char *name) {
     pid_t p = fork();
     if (p != 0) {
@@ -90,7 +95,7 @@ static void start(const char *name) {
     char unit[64];
     snprintf(unit, sizeof unit, "--unit=flop-cc-%016llx", (unsigned long long)h);
     const char *slice = getenv("FLOP_SLICE");
-    static char sliced[96];
+    static char sliced[96], niced[32];
     char *v[32];
     int n = 0;
     v[n++] = "systemd-run";
@@ -102,6 +107,10 @@ static void start(const char *name) {
         v[n++] = sliced;
     }
     v[n++] = "--property=LimitCORE=1";
+    if (nice_ > 0) {
+        snprintf(niced, sizeof niced, "--property=Nice=%d", nice_);
+        v[n++] = niced;
+    }
     v[n++] = unit;
     static char envs[NENVS][PATH_MAX + 32];
     for (int i = 0; i < NENVS; i++) {
@@ -172,6 +181,9 @@ int main(int argc, char **argv) {
     stamp("../port.py");
     if (getenv("FLOP_SHARE_FILE"))      /* the game's own share, which the server imports */
         stamp(getenv("FLOP_SHARE_FILE"));
+    nice_ = getpriority(PRIO_PROCESS, 0);
+    if (nice_ > 0)
+        mix(&nice_, sizeof nice_);
     for (int i = 0; i < NENVS; i++) {
         const char *e = getenv(ENVS[i]);
         mix(ENVS[i], strlen(ENVS[i]));
