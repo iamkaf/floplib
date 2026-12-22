@@ -118,6 +118,8 @@ jobs:
         run: check/memo/rehearsal
       - name: The compiler server at its caller's nice
         run: tests/nice
+      - name: Faults of memory, found where they are
+        run: tests/faults
       - name: Words that must not ship, found wherever a game holds them
         run: python3 tests/shipped.py
       - name: Locket's copy, and a disk made and read back

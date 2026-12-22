@@ -67,6 +67,7 @@ tests/gain
 tests/clock
 check/memo/rehearsal
 tests/nice
+tests/faults
 python3 tests/shipped.py
 tests/locket
 tests/marks
@@ -113,6 +114,7 @@ What each check holds:
 - `tests/clock`: the shells' song clock (`base/clock.h`, for `flop_time`) on made-up sound devices; a timed core's sessions played again; the timed shells and Linux's dev build built.
 - `check/memo/rehearsal`: the store never keeps a step one of whose inputs changed.
 - `tests/nice`: the store's compiler server started by a build under `nice` runs at that nice.
+- `tests/faults`: `check/faults/faults` on a small game made for it: each fault of memory planted is found at its line, by a drive of each kind, the same game without them is clean, the function no drive enters is named, and what the build ships holds none of the checks.
 - `tests/shipped.py`: `check/shipped.py` finds a word in a floppy's programs, core, sections and text, in a page and in a picture's packed note, and none in bytes made at random. After `example/build`.
 - `tests/locket`: the copy of Locket against `locket/locket.sha256`; built by gcc and by clang, each makes the same disk of a folder, track 1 marked bad, and reads it back.
 - `tests/marks`: a dev build's mark (`dev/`) on the example's core, from the keys and from a pad's L3 and R3, and the session played again; the example's dev build links; and the names of the Windows dev build's files (`windows/utf.h`).
