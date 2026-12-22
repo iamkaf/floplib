@@ -7,7 +7,7 @@
 # same of the example's core timed (tests/timed/core.c, GAME_TIME), its
 # session's times changed, so flop_time is given as the harness gives it; and
 # base/fix.c's square root in WebAssembly (tests/web/sqrt.mjs) and Opus's
-# samples (tests/web/opus.mjs), the native builds' own; the shell's pacing against made-up displays (tests/web/pace.mjs), its pads' makers (tests/web/maker.mjs) and how large a picture of one size is shown (tests/web/fit.mjs); a page
+# samples (tests/web/opus.mjs), the native builds' own; the shell's pacing against made-up displays (tests/web/pace.mjs) and when a sized picture is drawn smaller (tests/web/ease.mjs), its pads' makers (tests/web/maker.mjs) and how large a picture of one size is shown (tests/web/fit.mjs); a page
 # built with icons (--icons) and with credits (--credits, made by
 # pack/credits) as web/build says, and where Chrome is, served installable
 # and offline (tests/web/offline.mjs). Then,
@@ -86,6 +86,7 @@ node tests/web/opus.mjs "$o/sqrt/opus.wasm"
 
 # The shell's pacing (web/shell.html's pace) against made-up displays.
 node tests/web/pace.mjs
+node tests/web/ease.mjs
 node tests/web/mouse.mjs
 node tests/web/maker.mjs
 node tests/web/fit.mjs
