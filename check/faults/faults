@@ -293,7 +293,8 @@ def main():
         drives = [d for d in drives if d[0] in a.names or d[0].rsplit("-", 1)[0] in a.names or d[0].split("-")[0] in a.names]
     failed = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, a.jobs)) as pool:
-        for name, code, secs in pool.map(lambda d: run(d[0], d[1], d[2], env, log), drives):
+        for done in concurrent.futures.as_completed([pool.submit(run, *d, env, log) for d in drives]):
+            name, code, secs = done.result()
             if code:
                 failed.append(f"{name} ({code})")
             print(f"  {name:<14} {secs:5.0f} s{'' if not code else f'  ended {code}'}", flush=True)
