@@ -8,10 +8,12 @@
      (web/main.c says what the module exports) FLOP_HZ times a second.
 
      - The picture is drawn on a canvas of its own size, scaled to the page
-       by whole numbers of the screen's own pixels (devicePixelRatio), as
-       large as fits, centred, in portrait and landscape; by a fraction only
-       where even one whole time is too large. A sized game (GAME_MAX_W) is
-       drawn at the page's size in CSS pixels, up to its most.
+       by a whole number of the screen's own pixels (devicePixelRatio) where
+       that fills nine tenths of the room, else to as large as fits, centred,
+       in portrait and landscape: by a fraction, from a larger copy laid over
+       it whose pixels are whole, so none is wider than another (fit). A
+       sized game (GAME_MAX_W) is drawn at the page's size in CSS pixels, up
+       to its most.
      - In a page made to (web/build --gpu), the GPU draws the picture from a
        list the core keeps in place of drawing it (gpu.js), and it is laid
        on the canvas as any is. Without WebGL2, while the browser has taken
@@ -78,6 +80,7 @@
   body { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
          -webkit-tap-highlight-color: transparent; }
   canvas { position: absolute; image-rendering: pixelated; image-rendering: crisp-edges; outline: none; }
+  #large { image-rendering: auto; pointer-events: none; display: none; }
   #stats { position: absolute; left: 4px; top: 4px; font: 12px monospace; color: #9f9; background: #0008;
            padding: 2px 4px; pointer-events: none; white-space: pre; display: none; }
   #ended { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
@@ -96,6 +99,7 @@
 </head>
 <body>
 <canvas id="screen" tabindex="0"></canvas>
+<canvas id="large" width="1" height="1"></canvas>
 <div id="stats"></div>
 <div id="pad"></div>
 <div id="ended">Tap to play again</div>
@@ -161,29 +165,51 @@ function poll(quitting) {
 /* within the screen's safe area (a phone's notch and corners), read from
    CSS's env() through an element of no size */
 let picW = W, picH = H, scale = 1, left = 0, topPx = 0, cssW = W, cssH = H;
+/* The times a w by h picture is enlarged in a room of rw by rh of the
+   screen's pixels, and the whole times its pixels are first, `up`: 0, they
+   are the screen's own, each alike. (tests/web/fit.mjs holds it.) The most
+   whole times that fit, where that leaves less than a tenth of the room's
+   nearer side empty. Else as large as fits: pixels taken so many times and a
+   part would be of two sizes side by side, so they are enlarged alike, to
+   the next whole times, and that picture smoothed down to its size. */
+function fit(rw, rh, w, h) {
+  const k = Math.min(rw / w, rh / h), n = Math.floor(k);
+  return n >= k * 0.9 ? { k: n, up: 0 } : { k, up: Math.ceil(k) };
+}
+/* that larger picture, laid over the canvas, which keeps the game's own
+   pixels, the pointer and the fingers */
+const large = document.getElementById("large"), lg = large.getContext("2d", { alpha: false });
+let up = 0, ratio = 0;                          /* ratio: the screen's pixels to the page's at the last layout */
+function enlarge() {
+  if (!up) return;
+  lg.imageSmoothingEnabled = false;
+  lg.drawImage(canvas, 0, 0, W * up, H * up);
+}
 const safe = document.createElement("div");
 safe.style.cssText = "position:absolute;visibility:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)";
 document.body.appendChild(safe);
 function layout() {
   const cs = getComputedStyle(safe), inset = k => parseFloat(cs["padding" + k]) || 0;
   const sl = inset("Left"), st = inset("Top");
-  const vw = window.innerWidth - sl - inset("Right"), vh = window.innerHeight - st - inset("Bottom"), dpr = window.devicePixelRatio || 1;
+  const vw = window.innerWidth - sl - inset("Right"), vh = window.innerHeight - st - inset("Bottom"), dpr = ratio = window.devicePixelRatio || 1;
   if (SIZED) {                                   /* the window's shape, within the most, scaled up to fill it */
     const k = Math.min(1, MAXW / vw, MAXH / vh);
     picW = Math.max(16, Math.floor(vw * k)), picH = Math.max(16, Math.floor(vh * k));
     const s = Math.min(vw / picW, vh / picH);
     cssW = picW * s, cssH = picH * s;
   } else {
-    const s = Math.floor(Math.min(vw * dpr / W, vh * dpr / H));
-    const k = s >= 1 ? s / dpr : Math.min(vw / W, vh / H);
-    cssW = W * k, cssH = H * k;
+    const f = fit(vw * dpr, vh * dpr, W, H);
+    cssW = W * f.k / dpr, cssH = H * f.k / dpr, up = f.up;
   }
   scale = cssW / picW;
   /* upright with the controls shown, centred in the room above them where it fits */
   const room = vh - placeControls(sl, st, vw, vh);
   left = Math.round(sl + (vw - cssW) / 2), topPx = Math.round(st + Math.max(0, Math.min((vh - cssH) / 2, (room - cssH) / 2)));
   if (canvas.width !== picW || canvas.height !== picH) canvas.width = picW, canvas.height = picH;
-  Object.assign(canvas.style, { left: left + "px", top: topPx + "px", width: cssW + "px", height: cssH + "px" });
+  for (const c of [canvas, large]) Object.assign(c.style, { left: left + "px", top: topPx + "px", width: cssW + "px", height: cssH + "px" });
+  large.style.display = up ? "block" : "none";
+  if (large.width !== (up ? W * up : 1)) large.width = up ? W * up : 1, large.height = up ? H * up : 1;
+  enlarge();
   shape = -1;
 }
 /* what the GPU is doing, for ?stats and a check: "gpu", or why the core draws */
@@ -192,7 +218,8 @@ if (X.web_arm && query.has("soft")) drawnBy = "asked for software";
 else if (X.web_arm) {
   try { gpu = flopGpu(X, query.has("anygl")); if (gpu) drawnBy = "gpu"; } catch (e) { drawnBy = "WebGL2: " + e.message; }
 }
-function draw() {
+function draw() { paint(); enlarge(); }
+function paint() {
   const lacks = X.web_arm ? X.web_listed() : -1;
   if (lacks >= 0) {
     let wrong = lacks ? "a frame lacks " + lacks : "its images do not fit the GPU";
@@ -1051,6 +1078,7 @@ let hold = query.has("hold");
 musicAway();
 function frame(now) {
   requestAnimationFrame(frame);
+  if (ratio !== (window.devicePixelRatio || 1)) layout();   /* on another screen now, which a page of the same size is not told */
   if (ended || document.hidden || away || hold) { last = now; acc = 0; return; }
   const dt = Math.min(now - last, 250);
   last = now;
