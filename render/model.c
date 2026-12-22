@@ -368,7 +368,8 @@ static int src_of(int i)
     return i < MD_IMAGES ? i : set_src[i - MD_IMAGES];
 }
 
-/* image i's colours as drawn: as made, times the place's light, but for those that give light */
+/* image i's colours as drawn: as made, times the place's light, but for those that give light, and those a set
+   has changed to one that does */
 static void relight(int i)
 {
     uint32_t r = light_rgb >> 16 & 255, g = light_rgb >> 8 & 255, b = light_rgb & 255, *pal = (uint32_t *)img[i].pal;
@@ -377,7 +378,7 @@ static void relight(int i)
 
     for (int c = 0; c < img_n[i]; c++) {
         uint32_t p = own[c];
-        p = img_glow[src_of(i)] || glow_colour(was[c]) ? p
+        p = img_glow[src_of(i)] || glow_colour(was[c]) || (p != was[c] && glow_colour(p)) ? p
             : (p & 0xff000000u) | ((p >> 16 & 255) * r / 255) << 16 | ((p >> 8 & 255) * g / 255) << 8 | (p & 255) * b / 255;
         moved |= pal[c] != p;
         pal[c] = p;

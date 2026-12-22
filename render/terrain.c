@@ -427,6 +427,7 @@ static void shore_poly(const struct pv *c, int n, int any)
    edge cut from its corner first by x, then z, as cut() does. */
 static void ground(const struct pv *c, int n, int ramp, int any)
 {
+    (void)ramp;                        /* a beach's land has no kind of its own (shore_poly) */
     struct pv wet[DR_MAXN], dry[DR_MAXN];
     struct dv d[DR_MAXN];
     int k, nw = 0, nd = 0;
