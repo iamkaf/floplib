@@ -101,7 +101,7 @@ void pt_burst(struct pt_pool *f, int k, const int32_t p[3], const int32_t v[3], 
         for (int c = 0; c < 3; c++) {
             int32_t u = (int32_t)(((i64)d[c] << 14) / len);   /* Q14, length one */
             int32_t how = (int32_t)(rnd(f) & 0xffff);           /* how far along it, 0 .. 1 */
-            w[c] = (v ? v[c] : 0) + (int32_t)((i64)spread * u >> 14) * (32768 + how / 2) / 65536;
+            w[c] = (v ? v[c] : 0) + (int32_t)(((i64)spread * u >> 14) * (32768 + how / 2) / 65536);
             q[c] = p[c] + (int32_t)((i64)scatter * u >> 14) * (int32_t)(rnd(f) & 0xff) / 256;
         }
         pt_add(f, k, q, w, size);

@@ -212,6 +212,11 @@ int main(void)
     v[0] = v[1] = v[2] = 0;
     pt_burst(&pool, K_STILL, p, v, 40, 65536 * 5, FX_M * 2, 256);
     check(pt_live(&pool) == 40, "pt_burst did not put 40");
+    for (int i = 0; i < N; i++) {      /* each at half of `spread` or more, up to all of it, any way */
+        if (!bits[i].life) continue;
+        double x = bits[i].v[0] / 65536.0, y = bits[i].v[1] / 65536.0, z = bits[i].v[2] / 65536.0, s = x * x + y * y + z * z;
+        check(s > 2.45 * 2.45 && s < 5.05 * 5.05, "pt_burst: a speed outside half of spread to all of it");
+    }
     ticks(5);
     pt_burst(&pool, K_SMOKE, p, v, 40, 65536 * 5, FX_M * 2, 256);
     check(pt_live(&pool) == N && alive(K_STILL) == 24 && alive(K_SMOKE) == 40, "a full pool did not give its oldest");
@@ -220,7 +225,7 @@ int main(void)
     ticks(1000);
     check(pt_live(&pool) == 0, "a particle outlived its life");
 
-    fails += changed(0xaeb73f87u);
+    fails += changed(0xb41fb143u);
     printf("%08x pictures\n", pictures);
     if (fails)
         return 1;
