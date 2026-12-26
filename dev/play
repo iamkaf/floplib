@@ -1,0 +1,45 @@
+#!/bin/sh
+# dev/play: a game built and played here, for a person: only its dev build
+# (build, beside this), nothing that ships. Run from the game's root:
+#
+#   floplib/dev/play [ARGUMENTS]     builds, then plays; they go to the game
+#   floplib/dev/play --build         only builds
+#
+# The game's own two scripts make its parts:
+#
+#   game/core/build --objects DIR        its core's objects, by $CC, in DIR
+#   game/pack/build --sans-core FILE     its data file, all but the core
+#
+# Both run every time, and each does only what changed: a compile is kept by
+# its source and every header (../check/memo/cc), the data file by every
+# file its making read (../check/memo/memo.py). So an edit to the code
+# compiles that file, an edit to a picture, a model, a sound or a word
+# packs the data again, and nobody says which it was. Where either fails,
+# nothing plays: never the game as it was before.
+#
+# All of it goes under build/dev, so what game/build made stays as it was.
+# The data is a file of its own there, in data/: build/dev/GAME_DATA may
+# still be a link to the shipped one (build's), which nothing here writes.
+set -eu
+d=$(dirname "$0")
+fl=${d%/dev}
+only=
+[ "${1-}" != --build ] || { only=1; shift; }
+name() { sed -n "s/^#define[ \t]*GAME_$1[ \t]*\"\([^\"]*\)\".*/\1/p" manifest.h; }
+exe=$(name LINUX) data=$(name DATA)
+[ -n "$exe" ] && [ -n "$data" ] || { echo "dev/play: manifest.h has no GAME_LINUX or no GAME_DATA" >&2; exit 2; }
+o=build/dev
+mkdir -p "$o/data"
+export FLOPLIB_CC="$fl/check/memo/cc"
+
+pack() {                       # quiet, unless it fails
+    said=$(nice -n 19 "$fl/check/memo/memo.py" game/pack/build --sans-core "$o/data/$data") ||
+        { echo "$said" >&2; return 1; }
+}
+pack & packed=$!
+fail=0
+{ CC=gcc nice -n 19 game/core/build --objects "$o/core" &&
+    nice -n 19 "$fl/dev/build" "$o/core" manifest.h "$o" "data/$data"; } >/dev/null || fail=1
+wait "$packed" || { echo "dev/play: the data file was not made" >&2; fail=1; }
+[ "$fail" = 0 ] || exit 1
+[ -n "$only" ] || exec "$o/$exe" "$@"

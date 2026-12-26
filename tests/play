@@ -1,0 +1,96 @@
+#!/bin/sh
+# tests/play: a game built to be played (dev/play), on a small game made
+# here: an edit to the core makes the program again and not the data, an
+# edit to what the data is made of makes the data again and not the
+# program, one to a maker or to a header a maker includes too, and nothing
+# changed makes neither; what fails to build does not play; and what the
+# game's own build left is not touched, even where the dev build's data was
+# a link to it. From the repository's root. The store is this test's alone.
+set -eu
+top=$(pwd -P)
+dir=$(mktemp -d)
+servers() {     # the compiler servers that keep this test's store
+    for p in $(pgrep -u "$(id -u)" -f "$top/check/memo/cc.py --serve"); do
+        tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -qxF "FLOP_STORE=$dir/store" && echo "$p" || true
+    done
+}
+# shellcheck disable=SC2046
+trap 'kill $(servers) 2>/dev/null || true; rm -rf "$dir"' EXIT
+unset FLOP_SLICE FLOP_TRACED FLOP_ROOT FLOP_MANIFEST 2>/dev/null || true
+export FLOP_STORE="$dir/store"
+game="$dir/game"
+mkdir -p "$game/game/core" "$game/game/pack" "$game/build/dev"
+ln -s "$top" "$game/game/floplib"
+cd "$game"
+sed '/GAME_CHECK/d; s|"sections"|"game/pack/sections"|' "$top/example/manifest.h" > manifest.h
+sed 's|"\.\./|"../floplib/|' "$top/example/core.c" > game/core/core.c
+cp "$top/example/knock.wav" .
+cat > game/core/build <<'M'
+#!/bin/sh
+set -eu
+out=$2
+mkdir -p "$out"
+rm -f "$out"/*.o
+for f in game/core/core game/floplib/base/rt game/floplib/base/data game/floplib/base/fix game/floplib/sound/sfx game/floplib/sound/place game/floplib/render/text; do
+    game/floplib/check/memo/cc "$CC" -std=c11 -Os -ffreestanding -fno-stack-protector -fno-pic -Wall -Wextra -Werror \
+        -Igame/floplib -Igame/floplib/example -include manifest.h -c "$f.c" -o "$out/${f##*/}.o"
+done
+M
+sed 's|"\.\./|"../floplib/|' "$top/example/sounds.c" > game/pack/sounds.c
+cp "$top/example/look.c" game/pack/look.c
+cp "$top/example/sounds.txt" "$top/example/look.txt" .
+printf 'core\nlook\nsounds\n' > game/pack/sections
+cat > game/pack/build <<'M'
+#!/bin/sh
+exec game/floplib/pack/flop-pack "$@"
+M
+chmod +x game/core/build game/pack/build
+git init -q .
+fail() { echo "FAIL play: $1"; cat "$dir/said" 2>/dev/null; exit 1; }
+sum() { sha256sum < "$1"; }
+
+# What the game's own build left, which the dev build's data links to.
+echo shipped > build/EXAMPLE.DAT
+ln -s ../EXAMPLE.DAT build/dev/EXAMPLE.DAT
+
+# Builds, and says which of the two was made to be other than it was.
+exe= data=
+made() {
+    game/floplib/dev/play --build > "$dir/said" 2>&1 || fail "it does not build after $1"
+    e=$(sum build/dev/EXAMPLE.COM) d=$(sum build/dev/EXAMPLE.DAT)
+    got="$([ "$e" = "$exe" ] || echo program) $([ "$d" = "$data" ] || echo data)"
+    exe=$e data=$d
+    [ "$(echo $got)" = "$2" ] || fail "after $1 it made other: '$(echo $got)', not '$2'"
+}
+made "nothing" "program data"
+[ -x build/dev/EXAMPLE.COM ] || fail "the program cannot be run"
+made "no change" ""
+sed -i 's/^square .*/square 123456/' look.txt
+made "an edit to the colours" "data"
+sed -i 's/vol=4096/vol=2048/' sounds.txt
+made "an edit to the sounds' list" "data"
+sed -i 's/>> 8 \* b & 255/>> 8 * b \& 254/' game/pack/look.c
+made "an edit to a maker" "data"
+echo '#define SOUNDS_TEXT "other.txt"' > game/pack/text.h
+sed 's/vol=2048/vol=1024/' sounds.txt > other.txt
+sed -i 's/^#define SOUNDS_TEXT.*/#include "text.h"/' game/pack/sounds.c
+made "a maker's text named in a header" "data"
+echo '#define SOUNDS_TEXT "sounds.txt"' > game/pack/text.h
+made "an edit to a header of a maker's" "data"
+sed -i 's/^#define SIDE 16/#define SIDE 20/' game/core/core.c
+made "an edit to the core" "program"
+sed -i 's/GAME_NAME .*/GAME_NAME "another name"/' manifest.h
+made "an edit to the manifest" "program"
+[ "$(cat build/EXAMPLE.DAT)" = shipped ] || fail "it wrote over the data file that ships"
+
+# What does not build does not play, and says why.
+refuses() {
+    ! game/floplib/dev/play > "$dir/said" 2>&1 || fail "it plays with $1"
+    grep -q "$2" "$dir/said" || fail "it does not say why, with $1"
+}
+sed -i 's/^square .*/square red/' look.txt
+refuses "a colour that is none" "look.txt:[0-9]*: not one of"
+sed -i 's/^square .*/square 123456/' look.txt
+echo 'nonsense' >> game/core/core.c
+refuses "a core that does not compile" "core.c:"
+echo "ok   play: an edit to the core makes the program, an edit to what the data is made of the data, by itself; what fails does not play; what ships is not touched"

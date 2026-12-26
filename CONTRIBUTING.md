@@ -71,6 +71,7 @@ tests/nice
 python3 tests/shipped.py
 tests/locket
 tests/marks
+tests/play
 tests/web/check
 example/feel/check
 example/feel/sink
@@ -113,11 +114,12 @@ What each check holds:
 - `example/build`, `example/ui/build` and `example/check/check`: the example game and the interface example for Linux and Windows, and the game's check: a script plays alike from gcc and clang, the keys work, a kept session plays again.
 - `tests/gain`: the game's gain (`base/gain.h`, `GAME_GAIN`): its multiplier held to 10^(dB/20) from -24 to +12 dB, every sample at five gains from gcc and clang, built freestanding for Linux, Windows and the web, and the example's harness at -6 dB, its hashes the core's and its WAV the core's sound at the gain.
 - `tests/clock`: the shells' song clock (`base/clock.h`, for `flop_time`) on made-up sound devices; a timed core's sessions played again; the timed shells and Linux's dev build built.
-- `check/memo/rehearsal`: the store never keeps a step one of whose inputs changed.
+- `check/memo/rehearsal`: the store never keeps a step one of whose inputs changed, and never gives a step that compiles what another compiler, or another front of it (`$FLOPLIB_CC`), made.
 - `tests/nice`: the store's compiler server started by a build under `nice` runs at that nice.
 - `tests/shipped.py`: `check/shipped.py` finds a word in a floppy's programs, core, sections and text, in a page and in a picture's packed note, and none in bytes made at random. After `example/build`.
 - `tests/locket`: the copy of Locket against `locket/locket.sha256`; built by gcc and by clang, each makes the same disk of a folder, track 1 marked bad, and reads it back.
 - `tests/marks`: a dev build's mark (`dev/`) on the example's core, from the keys and from a pad's L3 and R3, and the session played again; the example's dev build links; and the names of the Windows dev build's files (`windows/utf.h`).
+- `tests/play`: a game built to be played (`dev/play`): an edit to the core makes the program again, an edit to anything the data is made of the data, by itself; what fails to build does not play; and what the game's own build left is not touched.
 - `tests/web/check`: builds the example for the web shell (`web/`) and holds the module, played by Node, to gcc's harness on every tick; `base/fix.c`'s square root and `base/rt.c`'s `__multi3` in WebAssembly to BigInt's. Holds Opus decoded in WebAssembly to the reference vectors. Holds the shell's pacing (`tests/web/pace.mjs`) against made-up displays: one tick a frame at the game's rate, a quick core catching up, a slow one that draws in its tick playing one a frame. Holds the maker it reads of a pad (`tests/web/maker.mjs`) to what Chrome, Firefox and Safari call pads. Holds how large it shows a picture of one size (`tests/web/fit.mjs`): the whole steps and the fractions, and in Chrome the page's pixels, alike wherever they stand, and the mouse on them. Where Chrome or Chromium is installed it also checks the page's install and offline files, plays it headless at a phone's size, and runs `web/check.mjs` on the example, on `tests/web/probe.c`, and on three probes broken on purpose, which it must fail; the goals a core names (`flop_goal`), told once each to the page that holds the game, and nothing of them in a Linux build; and the GPU's picture (`web/build --gpu`) of `tests/web/gpu.c`, with every pass of `render/pass.h`, against the core's, and three of it broken on purpose; and the same over a tape, by `web/tape.mjs`, with a second place, `tests/web/shade.c`, for every shadow of `render/shadow.h` and `cast.h` and the materials of `render/tex.h`, and a third, `tests/web/sized.c`, whose picture is the window's size, at three sizes.
 - `example/feel/check`: holds the reports the shells send a DualSense to ds5-native's Rust crate, at the commit `ds5/ds5.sha256` pins, fetched from GitHub into `build/ds5-native` (`DS5_NATIVE` names a checkout to use instead).
 - `example/feel/sink`: plays the Linux shell's DualSense haptics over USB into a stand-in sound card, in a sandboxed sound server; it needs bwrap, PipeWire, WirePlumber, pipewire-pulse and pactl, and CI runs it in a job of its own.
