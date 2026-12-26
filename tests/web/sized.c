@@ -6,7 +6,7 @@
    (draw.h's dr_img_box), their light tinted, cut out rails, posts in the
    ramps' own tones and one that glows, a fog to the far end and the sky; two
    walkers' shadows cast on it and on each other, paint on the floor
-   (decal.h) before and after the first's, smoke (particle.h's PT_MIST) among the posts; and over it, in
+   (decal.h) before and after the first's, more of it turned any way and flat shapes that show through, smoke (particle.h's PT_MIST) among the posts; and over it, in
    the core's ink, words, lines and colour in from the edges. The eye
    walks and turns on its own, ten ticks in twenty the finish is the flat
    one (frame.h's struct look), and by turns, 27 ticks each (PART),
@@ -33,7 +33,8 @@
 
    Broken on purpose, for the check to fail: -DOWN=1 keeps a job among the
    world's, which no list holds; -DFADE=1 says a fade of less than it
-   draws; -DSKIP=1 leaves the second of its passes out of the list. */
+   draws; -DSKIP=1 leaves the second of its passes out of the list, and
+   -DNONE=1 what lies on the place and shows through it. */
 #include "floplib.h"
 #include "render/cast.h"
 #include "render/decal.h"
@@ -55,6 +56,9 @@
 #endif
 #ifndef SKIP
 #define SKIP 0
+#endif
+#ifndef BARE
+#define BARE 0
 #endif
 #define M(x) ((int32_t)((x) * FX_M))
 #define PART 27
@@ -217,6 +221,32 @@ static void rolled(void)               /* a glow, a band of light aslant, and a 
         }
 }
 
+/* what lies on the place and what shows through it, once it is all drawn (decal.h): paint in a streak along the
+   floor, turned as it goes, and leant on a wall; a wide shape before the posts, a ring on the floor whose
+   sides are shared, and a pane that begins behind the eye */
+static void shine(void)
+{
+#if RD_LIST
+    if (BARE && fr_listing)
+        return;
+#endif
+    const uint32_t turn = s.tick * 500;
+    const int32_t c = fx_cos(turn), n = fx_sin(turn), on[3] = { M(-0.8), 0, vw.z + M(5) }, up[3] = { M(-6), M(1.5), vw.z + M(9) };
+    const int32_t along[3] = { c >> 2, 0, n >> 2 }, side[3] = { n >> 5, 0, -c >> 5 }, a[3] = { 0, M(0.4), M(1.6) }, d[3] = { 0, M(-0.8), M(0.3) };
+    decal_on(&vw, on, along, side, M(0.05), paint, 32, 220);
+    decal_on(&vw, up, a, d, M(0.2), paint, 32, 256);
+
+    const int32_t before[4][3] = { { M(-3.5), M(0.2), vw.z + M(7) }, { M(1), M(0.4), vw.z + M(9) }, { M(2), M(2.4), vw.z + M(9) }, { M(-3), M(2), vw.z + M(7) } };
+    decal_veil(&vw, before, (const int[4]){ 40, 160, 120, 0 }, 4, 0xffe0a0, 0);
+    for (uint32_t k = 0; k < 20; k++) {
+        const int32_t r0 = 5 * fx_cos(k * 65536 / 20) / 16, z0 = 5 * fx_sin(k * 65536 / 20) / 16, r1 = 5 * fx_cos((k + 1) * 65536 / 20) / 16, z1 = 5 * fx_sin((k + 1) * 65536 / 20) / 16;
+        const int32_t mid = vw.z + M(4), q[4][3] = { { r0 / 2, 0, mid + z0 / 2 }, { r0, 0, mid + z0 }, { r1, 0, mid + z1 }, { r1 / 2, 0, mid + z1 / 2 } };
+        decal_veil(&vw, q, (const int[4]){ 60, 200, 200, 60 }, 4, 0x40c0ff, 6);
+    }
+    const int32_t past[4][3] = { { M(1.6), 0, vw.z - M(3) }, { M(1.6), 0, vw.z + M(12) }, { M(1.6), M(2.6), vw.z + M(12) }, { M(1.6), M(2.6), vw.z - M(3) } };
+    decal_veil(&vw, past, (const int[4]){ 90, 90, 30, 30 }, 4, 0x80ffb0, 0);
+}
+
 static void world(int part)
 {
     const int32_t at = vw.z / M(4) * M(4);
@@ -262,6 +292,7 @@ static void world(int part)
         rolled();
     else
         sky_draw(&vw);
+    shine();
 }
 
 static void veil_job(const void *arg, uint32_t *px, int y0, int y1)

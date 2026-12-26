@@ -652,7 +652,7 @@ static uint32_t list_sky[FR_MAX_W * FR_MAX_H];
 static struct fr_op list_op[FR_LIST_OPS];
 static struct fr_cut list_cut[FR_LIST_CUTS];
 static uint32_t seg_from;              /* the corners when the segment began */
-static int blended;                    /* the last pass blended a colour (FR_OP_STAMP .. FR_OP_VEIL) */
+static int blended;                    /* the last pass blended a colour (FR_OP_BLENDS) */
 static int list_kind;                  /* FR_CUT_DRAW, _LAY or _SHADE: the triangles' now */
 static uint8_t list_cells[FR_LIST_CELLS];
 static int list_armed;
@@ -743,7 +743,7 @@ uint32_t fr_list_img(const struct dr_img *m)
 
 struct fr_op *fr_list_op(int kind, int x0, int y0, int x1, int y1)
 {
-    const int blends = kind >= FR_OP_STAMP && kind <= FR_OP_VEIL;
+    const int blends = FR_OP_BLENDS(kind);
     if (fr_listing && !(blends && blended && fr_list.nv == seg_from))   /* what was drawn since the last pass, before this one */
         fr_list_seg();
     blended = fr_listing && blends;

@@ -66,7 +66,7 @@
 #define FR_LIST_IMGS 1024
 #endif
 #ifndef FR_LIST_OPS
-#define FR_LIST_OPS (RD_BANDS ? 1024 : 256)
+#define FR_LIST_OPS (RD_BANDS ? 4096 : 256)
 #endif
 #ifndef FR_LIST_CELLS
 #define FR_LIST_CELLS (1 << 20)
@@ -140,8 +140,8 @@ struct fr_limg { const uint8_t *px; const uint32_t *pal, *mip; uint8_t wlog, hlo
 /* A pass over what is drawn (pass.c fills it, and says what v is of each):
    on the pixels from (x0, y0) to before (x1, y1) whose triangle's segment
    is before its own; or, from `finished` on, on the finished picture, in
-   order. The last four are a sized picture's. FR_OP_STAMP, FR_OP_MIST and
-   FR_OP_VEIL blend a colour over the finished colour of what is drawn
+   order. The last five are a sized picture's. FR_OP_STAMP, FR_OP_MIST, FR_OP_VEIL
+   and FR_OP_TRI blend a colour over the finished colour of what is drawn
    there, the sky too, as frame.h's fr_blend does: what is drawn after may
    cover it, and no shadow laid after darkens it.
      FR_OP_STAMP, decal.c's: img its image; v, its rays o, x and y, Q28,
@@ -151,6 +151,9 @@ struct fr_limg { const uint8_t *px; const uint32_t *pal, *mip; uint8_t wlog, hlo
      FR_OP_MIST, particle.c's: img its mask, 128 by 128 bytes; v its x, y,
        r, dx, dy, alpha, front, back and rgb
      FR_OP_VEIL: v its colour and how much of it, of 256
+     FR_OP_TRI, decal.c's struct veil: v its corners from the top down, three
+       x and three y in 1/256 pixel, three depths as fr_z has them, three
+       alphas of 256; and rgb
      FR_OP_BEND, on the finished picture: fr_list_bend's
      FR_OP_GRADE, on the finished picture: fr_grade's struct, v[0] sat |
        contrast << 16; then top | bright << 24, low | bright_span << 24,
@@ -165,7 +168,8 @@ struct fr_limg { const uint8_t *px; const uint32_t *pal, *mip; uint8_t wlog, hlo
        it, as the frame's are, under it; then an FR_OP_SEA_MORE, on no pixels,
        v a, crest, trough, deep, far, glint, fleck, and the eye's x and z */
 enum { FR_OP_LAY, FR_OP_SHADOW, FR_OP_DIM, FR_OP_TOWARD, FR_OP_GLOW, FR_OP_CAST,
-       FR_OP_STAMP, FR_OP_MIST, FR_OP_VEIL, FR_OP_BEND, FR_OP_GRADE, FR_OP_SEA, FR_OP_SEA_MORE };
+       FR_OP_STAMP, FR_OP_MIST, FR_OP_VEIL, FR_OP_BEND, FR_OP_GRADE, FR_OP_SEA, FR_OP_SEA_MORE, FR_OP_TRI };
+#define FR_OP_BLENDS(kind) (((kind) >= FR_OP_STAMP && (kind) <= FR_OP_VEIL) || (kind) == FR_OP_TRI)
 /* Likewise, on the finished picture. fr_light's: v how many lamps, the light
    everywhere, red, green and blue, and `none`, its two. After it its lamps,
    two an op, v from 1 and from 9: right, up and ahead of the eye, the reach, and

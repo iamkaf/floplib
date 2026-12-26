@@ -456,7 +456,7 @@ function flopGpu(X, any = false) {
   const NEAR_F = `${HEAD}
     uniform float z;
     void main() { gl_FragDepth = z / ZONE; }`;
-  /* FR_OP_STAMP, FR_OP_MIST and FR_OP_VEIL, a box each in order, blended on the finished picture; or with PAINT, their segment where there is any */
+  /* FR_OP_STAMP, FR_OP_MIST, FR_OP_VEIL and FR_OP_TRI, a box each in order, blended on the finished picture; or with PAINT, their segment where there is any */
   const BLEND_F = `${HEAD}${DEEP}
     uniform highp isampler2D ops; uniform usampler2D pixels, masks;
     flat in int i;
@@ -501,6 +501,18 @@ function flopGpu(X, any = false) {
         a = a * v5.x >> 8;
         if (z > float(back)) a = int(float(a) * (float(front) - z) / float(front - back));
         rgb = uint(v5.w);
+      } else if (o0.x == 13) {                     /* decal.c's veil_job */
+        vec3 x = vec3(ivec3(o1.w, v1.xy)), y = vec3(ivec3(v1.zw, v5.x)), deeps = vec3(v5.yzw), much = vec3(v9.xyz);
+        float at = float(p.x) * 256.0 + 129.0, row = float(p.y) * 256.0 + 128.0;
+        if (row < y.x || row >= y.z) discard;
+        float k = (row - y.x) / (y.z - y.x);
+        vec3 l = vec3(mix(x.x, x.z, k), mix(deeps.x, deeps.z, k), mix(much.x, much.z, k)), r;
+        if (row < y.y) k = (row - y.x) / (y.y - y.x), r = vec3(mix(x.x, x.y, k), mix(deeps.x, deeps.y, k), mix(much.x, much.y, k));
+        else k = (row - y.y) / (y.z - y.y), r = vec3(mix(x.y, x.z, k), mix(deeps.y, deeps.z, k), mix(much.y, much.z, k));
+        if (min(l.x, r.x) >= at || max(l.x, r.x) < at) discard;
+        l = mix(l, r, (at - 1.0 - l.x) / (r.x - l.x));
+        if (l.y <= z) discard;
+        rgb = uint(v9.w), a = min(256, int(l.z));
       } else rgb = uint(o1.w), a = v1.x;           /* FR_OP_VEIL */
       if (a <= 0) discard;
 #ifdef PAINT
@@ -1342,7 +1354,7 @@ function flopGpu(X, any = false) {
     }
     while (R.sized && left) laid(left -= 3);
   }
-  /* FR_OP_STAMP, FR_OP_MIST and FR_OP_VEIL, n of them from `from` in the ops, in order into f; or the last of them first */
+  /* FR_OP_STAMP, FR_OP_MIST, FR_OP_VEIL and FR_OP_TRI, n of them from `from` in the ops, in order into f; or the last of them first */
   function blends(f, prog, from, n, w, h, back) {
     pass(f, w, h, prog, [R.drawn, R.depth, R.ops, R.words.t, R.bytes.t, R.more.past ? R.more.past.t : R.depth]);
     gl.uniform1i(prog.at.last, back ? from + n - 1 : from), gl.uniform1i(prog.at.way, back ? 1 : -1);
@@ -1356,7 +1368,7 @@ function flopGpu(X, any = false) {
   let glow = null;
   let casts = 0, blend = 0;                        /* where each starts */
   let full = null;                                 /* the store a pass's image found no room in */
-  const blending = kind => kind >= 6 && kind <= 8;
+  const blending = kind => kind >= 6 && kind <= 8 || kind === 13;
   function passes(op, n, finished) {
     if (opTable.length < 24 * n) opTable = new Int32Array(24 * 2 * n);
     if (R.opRows < n) gl.deleteTexture(R.ops), R.ops = texture(gl.RGBA32I, 6, R.opRows = 2 * n);

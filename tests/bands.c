@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "floplib.h"
 #include "render/draw.h"
 #include "render/decal.h"
@@ -230,6 +231,131 @@ static void check_paint(int z, int zoom)
                 return;
             }
         }
+}
+
+/* A stamp turned to any two axes (decal.h's decal_on) and a flat shape
+   (decal_veil) on a blank wall, each pixel held to the same sum in doubles:
+   where the pixel's ray meets the wall, and where that is on the stamp, or
+   whether the ray goes through the shape before it. Pixels too near an
+   edge to say are passed over. */
+static double solve(const double a[3], const double b[3], const double c[3])   /* a . (b x c) */
+{
+    return a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+}
+
+static void wall(struct view *v, int w, int h, int32_t ahead, uint32_t yaw, int32_t pitch)
+{
+    fr_size(w, h);
+    vw_set(v, 700, -300, 0, yaw, pitch);
+    for (int i = 0; i < w * h; i++)
+        fr_g[i] = FR_WORD(RP_STONE, 0, 0, 0), fr_z[i] = (int32_t)(FR_ZK / ahead), fr_iz[i] = 0;
+}
+
+static void ray(const struct view *v, int w, int h, int x, int y, double to[3])   /* one ahead along it is one ahead of the eye */
+{
+    const double k = 4194304.0, r = (x + 0.5 - w / 2.0) / VW_F, u = (h / 2.0 - y - 0.5) / VW_F;
+    const double sy = v->sy22 / k, cy = v->cy22 / k, sp = v->sp22 / k, cp = v->cp22 / k, f = cp - u * sp;
+    to[0] = r * cy + f * sy, to[1] = sp + u * cp, to[2] = f * cy - r * sy;
+}
+
+static void check_turned(int w, int h)
+{
+    static const uint32_t four[4] = { 0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff };
+    static const struct { int32_t across[3], down[3], depth; } at[] = {   /* square to the wall; turned; long and narrow; askew; leant into it; a little one */
+        { { FX_M, 0, 0 }, { 0, -FX_M, 0 }, 40 }, { { 2000, 1500, 0 }, { 1500, -2000, 0 }, 40 }, { { 7000, 5200, 0 }, { 150, -201, 0 }, 40 },
+        { { 5000, 900, 0 }, { 2500, -3000, 0 }, 40 }, { { 3000, 0, 2500 }, { 400, -2600, 300 }, 1500 }, { { 200, 85, 0 }, { 85, -200, 0 }, 40 },
+    };
+    const int32_t ahead = 5 * FX_M;
+    struct view v;
+
+    for (unsigned k = 0; k < sizeof at / sizeof *at; k++) {
+        const int32_t *a = at[k].across, *d = at[k].down;
+        double n[3] = { (double)a[1] * d[2] - (double)a[2] * d[1], (double)a[2] * d[0] - (double)a[0] * d[2], (double)a[0] * d[1] - (double)a[1] * d[0] };
+        const double len = sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]), e1[3] = { a[0], a[1], a[2] }, e2[3] = { d[0], d[1], d[2] };
+        int wrong = 0, seen = 0;
+        wall(&v, w, h, ahead, 0x0500, 0x0300);
+        double mid[3];
+        ray(&v, w, h, w / 2 + 20, h / 2 - 9, mid);
+        const int32_t p[3] = { v.x + (int32_t)(mid[0] * ahead), v.y + (int32_t)(mid[1] * ahead), v.z + (int32_t)(mid[2] * ahead) };
+        decal_on(&v, p, a, d, at[k].depth, four, 2, 256);
+        stages(got, h, 3, 0, 2);
+        for (int i = 0; i < 3; i++)
+            n[i] /= len;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                const int i = y * w + x, on = fr_iz[i] == fr_z[i];
+                double r[3], q[3];
+                ray(&v, w, h, x, y, r);
+                for (int j = 0; j < 3; j++)
+                    q[j] = (&v.x)[j] + r[j] * ahead - p[j];
+                const double s = solve(q, e2, n) / solve(e1, e2, n), t = solve(e1, q, n) / solve(e1, e2, n), off = fabs(q[0] * n[0] + q[1] * n[1] + q[2] * n[2]);
+                const double soft = 0.02 + 25.0 * ahead / (at[k].depth > 1000 ? 3000 : 1 << 30) / FX_M, slack = k == 5 ? 0.1 : k == 2 ? 0.08 : soft;
+                const int in = fabs(s) < 1 - slack && fabs(t) < 1 - slack && off < at[k].depth - 12, out = fabs(s) > 1 + slack || fabs(t) > 1 + slack || off > at[k].depth + 12;
+                seen += in;
+                if (in ? !on : out && on)
+                    wrong++;
+                else if (in && fabs(s) > slack && fabs(t) > slack && (fr_ic[i] & 0xffffff) != (four[(t > 0) * 2 + (s > 0)] & 0xffffff))
+                    wrong++;
+            }
+        if (wrong || seen < 4) {
+            printf("     stamp %u: %d of %d pixels wrong\n", k, wrong, seen);
+            fail("a stamp turned to two axes", w, h);
+        }
+    }
+}
+
+static void check_veil(int w, int h)
+{
+    static const struct { int n; int32_t p[8][3]; } at[] = {
+        { 4, { { -4096, -4096, 13312 }, { 4096, -8192, 16384 }, { 8192, 4096, 21504 }, { -4096, 8192, 16384 } } },   /* leaning, and part of it behind the wall */
+        { 4, { { -3 * FX_M, -FX_M, -9 * FX_M }, { 3 * FX_M, -FX_M, -9 * FX_M }, { 3 * FX_M, -FX_M, 90 * FX_M }, { -3 * FX_M, -FX_M, 90 * FX_M } } },   /* a floor, from behind the eye on */
+        { 8, { { 4096, 0, 9000 }, { 2896, 2896, 9000 }, { 0, 4096, 9000 }, { -2896, 2896, 9000 }, { -4096, 0, 9000 }, { -2896, -2896, 9000 }, { 0, -4096, 9000 }, { 2896, -2896, 9000 } } },
+        { 3, { { -FX_M / 8, FX_M / 4, FX_M / 6 }, { 200 * FX_M, 90 * FX_M, 30 }, { 100 * FX_M, -100 * FX_M, 50 * FX_M } } },   /* its corners far past the picture */
+    };
+    static const int all[8] = { 128, 128, 128, 128, 128, 128, 128, 128 };
+    const int32_t ahead = 9 * FX_M / 2;
+    struct view v;
+
+    for (unsigned k = 0; k < sizeof at / sizeof *at; k++) {
+        const int32_t (*p)[3] = at[k].p;
+        const int n = at[k].n;
+        int wrong = 0, seen = 0;
+        uint32_t half = 0;
+        wall(&v, w, h, ahead, k == 1 ? 0x0100 : 0, k == 1 ? -0x0200 : 0);
+        decal_veil(&v, p, all, n, 0xffffff, 0);
+        stages(got, h, 3, 0, 2);
+        double a[3], b[3];
+        for (int j = 0; j < 3; j++)
+            a[j] = (double)p[1][j] - p[0][j], b[j] = (double)p[2][j] - p[0][j];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                const int i = y * w + x, on = fr_iz[i] == fr_z[i];
+                double r[3], c[3], least = 1e30, to;
+                ray(&v, w, h, x, y, r);
+                for (int j = 0; j < 3; j++)
+                    c[j] = p[0][j] - (double)(&v.x)[j];
+                to = solve(c, a, b) / solve(r, a, b);   /* how far ahead the ray meets the shape's plane */
+                for (int e = 0; e < n; e++) {           /* and the side it is nearest to, as an angle from it: the ray against the plane through the eye and the side */
+                    double s[3], t[3], m[3];
+                    for (int j = 0; j < 3; j++)
+                        s[j] = p[e][j] - (double)(&v.x)[j], t[j] = p[(e + 1) % n][j] - (double)(&v.x)[j];
+                    m[0] = s[1] * t[2] - s[2] * t[1], m[1] = s[2] * t[0] - s[0] * t[2], m[2] = s[0] * t[1] - s[1] * t[0];
+                    const double l = sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]), d = (r[0] * m[0] + r[1] * m[1] + r[2] * m[2]) / l * (solve(c, a, b) > 0 ? 1 : -1);
+                    least = d < least ? d : least;
+                }
+                const double one = 1.2 / VW_F;
+                const int in = to > VW_NEAR + 8 && least > one && to < ahead - 60, out = to < VW_NEAR - 8 || least < -one || to > ahead + 60;
+                seen += in;
+                if (in && !half)
+                    half = fr_ic[i];
+                if (in ? !on || fr_ic[i] != half : out && on)
+                    wrong++;
+            }
+        if (wrong || seen < 100) {
+            printf("     shape %u: %d of %d pixels wrong\n", k, wrong, seen);
+            fail("a flat shape that shows through", w, h);
+        }
+    }
 }
 
 /* A frame drawn only in a window (frame.h's fr_window) is the same picture
@@ -573,6 +699,8 @@ int main(int argc, char **argv)
     tilted = 0;
     check_paint(4 * FX_M, 256);
     check_paint(8 * FX_M, 512);
+    check_turned(640, 360), check_turned(1280, 384);
+    check_veil(640, 360), check_veil(1280, 384);
     check_window();
     check_overlap();
     check_early();
