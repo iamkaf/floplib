@@ -16,7 +16,13 @@
    - at a rate of 50/51 the bed's tone drops by as much;
    - a crossfade leaves only the new piece, and the new piece alone after
      its ticks; a piece that plays once ends, and mu_playing says so;
-   - a stop fades out. */
+   - a stop fades out;
+   - a piece resumed (mu_resume) goes on where it left off, every layer
+     on the one clock and as loud, within 30 dB of a decode from its
+     start until its loop comes round, and from there exactly; one still
+     fading out turns round where it is, exactly; one that plays once
+     goes on to its end; and what the player does not remember starts as
+     mu_play starts it, to the hash. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -157,6 +163,109 @@ static void fresh(void)
     mu_reset();
 }
 
+/* how far n frames from from are from bed and drums on the clock from at, in dB under them */
+static double off(long from, long n, long at, const int16_t *bed, const int16_t *drums)
+{
+    double sig = 0, err = 0;
+    for (long i = from; i < n; i++) {
+        double want = bed[(at + i) % 48000] + drums[(at + i) % 12000], d = lr[2 * i] - want;
+        sig += want * want, err += d * d;
+    }
+    return 10 * __builtin_log10(sig / (err + 1e-9));
+}
+
+static int resumed(int fight, int cue, const int16_t *bed, const int16_t *drums)
+{
+    static int16_t c[24000];
+    long n, at;
+    double db;
+    int ok;
+    uint32_t hash;
+    alone(cue, c, 24000);
+
+    fresh();                                   /* left for another, which ends, then taken up: twice, the drums in */
+    mu_play(fight, 0);
+    mu_fade(1, 4096, 0);
+    play(37);
+    at = 37 * TICK;
+    for (int round = 0; round < 2; round++) {
+        mu_play(cue, 10);
+        play(10);                              /* heard to the end of its fade, and there its clock stops */
+        at += 10 * TICK + 3;                   /* the three frames that were around the clock are not said again */
+        play(60);
+        check(mu_playing() < 0 && !mu_resume(fight, 0) && mu_playing() == fight, "a piece resumed is the one playing");
+        n = play(120);
+        db = off(TICK, n, at, bed, drums);
+        printf("resumed at frame %ld: %.1f dB from its first play\n", at % 48000, db);
+        check(db > 30, "resumed, every layer is where it left off, as loud as it was");
+        ok = 1;
+        for (long i = 48000 - at % 48000; i < n && ok; i++)
+            ok = lr[2 * i] == bed[(at + i) % 48000] + drums[(at + i) % 12000];
+        check(ok, "and from its loop on, exactly as if it had never been left");
+        at += n;
+    }
+
+    mu_play(cue, 20);                          /* back while it is still fading out: its fade turned round, nothing decoded anew */
+    play(5);
+    at += 5 * TICK;
+    mu_resume(fight, 10);
+    n = play(20);
+    at %= 48000;
+    ok = 1;
+    for (long i = 0; i < 100; i++) {           /* no jump where it turns: three parts of it and one of the other */
+        double want = .75 * (bed[(at + i) % 48000] + drums[(at + i) % 12000]) + .25 * c[5 * TICK + i];
+        ok &= lr[2 * i] - want < 200 && want - lr[2 * i] < 200;
+    }
+    check(ok, "still fading out, it turns round from as loud as it is");
+    ok = 1;
+    for (long i = 10 * TICK; i < n && ok; i++)
+        ok = lr[2 * i] == bed[(at + i) % 48000] + drums[(at + i) % 12000];
+    check(ok, "and is exactly the piece as it went on, the other gone");
+
+    mu_resume(cue, 0);                         /* the other way: it played 15 ticks, and plays once */
+    play(1);                                   /* the piece it replaces is gone after a tick */
+    n = play(1);
+    db = 0;
+    for (long i = 0; i < TICK; i++)
+        db += (double)(lr[2 * i] - c[16 * TICK + 3 + i]) * (lr[2 * i] - c[16 * TICK + 3 + i]);
+    /* a tone of 880 Hz a frame out of place is 19 dB from itself */
+    check(db * 100 < energy(0, TICK), "the other piece is remembered too, where its own fade left it");
+    n = play(20);
+    check(mu_playing() < 0 && energy(n - TICK, n) == 0, "a piece that plays once goes on to its end");
+    mu_resume(cue, 0);
+    n = play(5);
+    ok = 1;
+    for (long i = 0; i < n && ok; i++)
+        ok = lr[2 * i] == c[i];
+    check(ok, "and, ended, starts again");
+
+    fresh();                                   /* stopped, and taken up; asked for while it plays, left alone */
+    mu_play(fight, 0);
+    play(20);
+    mu_stop(0);
+    play(3);
+    check(!mu_resume(fight, 0), "a piece stopped is taken up");
+    n = play(60);
+    ok = energy(0, TICK) > 0;
+    for (long i = 48000 - 21 * TICK; i < n && ok; i++)   /* the stop's own tick was its last */
+        ok = lr[2 * i] == bed[(21 * TICK + 3 + i) % 48000];
+    check(ok, "where the stop left it");
+    hash = mu_hash();
+    check(!mu_resume(fight, 7) && mu_hash() == hash, "resumed while it plays, a piece is left as it is");
+    check(mu_resume(SFX_RECORDING + 999, 0) < 0 && mu_resume(0, 0) < 0 && mu_hash() == hash, "nothing changes for what is no piece");
+
+    fresh();
+    mu_play(fight, 5);
+    play(9);
+    hash = mu_hash();
+    fresh();
+    mu_resume(fight, 5);
+    play(9);
+    check(mu_hash() == hash, "a piece not played before starts as mu_play starts it");
+    printf("resumed: %s (%08x, %08x)\n", fails ? "FAILED" : "all held", heard, mu_hash());
+    return fails != 0;
+}
+
 static int run(void)
 {
     static int16_t bed[48000], drums[12000];
@@ -258,7 +367,7 @@ static int run(void)
     n = play(6);
     check(energy(n - TICK, n) == 0, "and is over after its ticks");
     printf("music: %s (%08x, %08x)\n", fails ? "FAILED" : "all held", heard, mu_hash());
-    return fails != 0;
+    return resumed(fight, cue, bed, drums);
 }
 
 int main(int argc, char **argv)

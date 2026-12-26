@@ -155,10 +155,13 @@ static void cancel_pending(void)
 }
 #endif
 
-int mu_play(int n, int ticks)
+/* Piece n in the other slot. was, or 0: its layers as it left off, which it goes on from */
+static int start(int n, int ticks, const struct layer *was)
 {
     const uint8_t *e = sfx_entry(n);
     struct piece *p, *old;
+    uint32_t at[MU_LAYERS] = { 0 };
+    int32_t gain[MU_LAYERS] = { 4096 };
     int k;
 #if MU_TINE
     if (e && e[16] == 3 && tn_want(n))
@@ -177,6 +180,8 @@ int mu_play(int n, int ticks)
         return 0;
     k = 1 - s.newest;
     p = s.p + k;
+    for (int j = 0; was && j < MU_LAYERS; j++)     /* before its slot is cleared */
+        at[j] = was[j].pos, gain[j] = was[j].to;
     zero(p, sizeof *p);
     p->n = n, p->live = 1;
     p->layers = (uint8_t)(1 + (e[17] >> 4) < MU_LAYERS ? 1 + (e[17] >> 4) : MU_LAYERS);
@@ -187,8 +192,8 @@ int mu_play(int n, int ticks)
         struct layer *l = p->l;
         p->layers = 1, p->held = 2, p->fade_step = ticks;
         l->e = (uint16_t)(n - SFX_RECORDING + 1);
-        l->frames = u32(e + 4), l->loops = e[17] & 1;
-        l->gain = l->to = 4096, l->on = 1;
+        l->frames = u32(e + 4), l->loops = e[17] & 1, l->pos = at[0];
+        l->gain = l->to = gain[0], l->on = 1;
         s.newest = k;
         return 0;
     }
@@ -202,14 +207,57 @@ int mu_play(int n, int ticks)
             continue;                  /* not Opus: silent */
         l->e = (uint16_t)(n + j - SFX_RECORDING + 1);
         l->frames = u32(le + 4), l->loop = u32(le + 24), l->loops = le[17] & 1;
-        if (!j) {
-            l->gain = l->to = 4096, l->on = 1;
-            op_seek(&l->op, &dec[k][j], sfx_section() + u32(le), op_packets(l->frames), 1, 0);
+        l->pos = at[j], l->gain = l->to = gain[j];
+        if (!j || gain[j]) {
+            l->on = 1;
+            op_seek(&l->op, &dec[k][j], sfx_section() + u32(le), op_packets(l->frames), 1,
+                    l->pos < l->frames ? l->pos : l->loops ? l->loop : l->frames);
         }
     }
-    for (int i = 1; i < 4; i++)        /* w[1] .. w[3]: frames 0 to 2, every layer alike */
+    for (int i = 1; i < 4; i++)        /* w[1] .. w[3]: frames 0 to 2, or the next three, every layer alike */
         shift(p, k);
     s.newest = k;
+    return 0;
+}
+
+int mu_play(int n, int ticks) { return start(n, ticks, 0); }
+
+/* A slot keeps its piece's layers after it is silent, until another piece takes it. */
+int mu_resume(int n, int ticks)
+{
+    struct piece *p = s.p + s.newest;
+    int more = 0;
+    if (p->n != n)
+        p = s.p + (1 - s.newest);
+    if (p->n != n || played != sfx_section())
+        return start(n, ticks, 0);
+    for (int j = 0; j < p->layers; j++) {
+        const struct layer *l = p->l + j;
+        const uint8_t *e = sfx_entry(n + j);
+        if (!l->e)
+            continue;
+        if (!e || u32(e + 4) != l->frames)
+            return start(n, ticks, 0); /* left by another section */
+        more |= l->loops || l->pos < l->frames;
+    }
+    if (!more)
+        return start(n, ticks, 0);     /* it had ended */
+#if MU_TINE
+    if (p != s.p + s.newest)
+        cancel_pending();              /* and p is the newest again */
+#endif
+    if (!p->live) {                    /* in its own slot again: the other keeps its piece */
+        s.newest = 1 - (int32_t)(p - s.p);
+        return start(n, ticks, p->l);
+    }
+    if (p->fade_to)
+        return 0;                      /* it is the one playing */
+    if (p != s.p + s.newest)
+        fade_out(s.p + s.newest, ticks);
+    p->fade_to = 65536, p->fade_step = step_of(p->fade, 65536, ticks);
+    if (ticks <= 0)
+        p->fade = 65536;
+    s.newest = (int32_t)(p - s.p);
     return 0;
 }
 

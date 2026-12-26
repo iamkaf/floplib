@@ -21,7 +21,7 @@ printf 'fight fight.txt opus class=music kbps=48\ncue cue.txt opus class=music k
 "$out/sounds" --sounds "$out/sounds.txt" > "$out/snds"
 for cc in gcc clang; do
     "$out/music-$cc" run "$out/snds" > "$out/trace-$cc" || { grep FAIL "$out/trace-$cc" >&2; exit 1; }
-    tail -1 "$out/trace-$cc"
+    grep ': all held' "$out/trace-$cc"
 done
 cmp -s "$out/trace-gcc" "$out/trace-clang" || { echo "FAIL tests/music: gcc's and clang's traces differ" >&2; exit 1; }
 san=

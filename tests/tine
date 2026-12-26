@@ -35,7 +35,7 @@ echo 'short short.wav opus class=music' >> "$out/sounds.txt"
 "$out/sounds" --sounds "$out/sounds.txt" > "$out/snds"
 for cc in gcc clang; do
     "$out/tine-$cc" run "$out/snds" > "$out/trace-$cc" || { grep FAIL "$out/trace-$cc" >&2; exit 1; }
-    tail -1 "$out/trace-$cc"
+    grep ': all held' "$out/trace-$cc"
 done
 cmp -s "$out/trace-gcc" "$out/trace-clang" || { echo "FAIL tests/tine: gcc's and clang's traces differ" >&2; exit 1; }
 "$out/tine-keep" run "$out/snds" > "$out/trace-keep" || { grep FAIL "$out/trace-keep" >&2; exit 1; }

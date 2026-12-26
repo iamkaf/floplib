@@ -58,6 +58,17 @@ void mu_reset(void);                   /* silence: nothing playing, at a rate of
    an Opus recording (or a Tine piece, with MU_TINE), when nothing changes. The piece playing already is
    left as it is. */
 int  mu_play(int n, int ticks);
+/* mu_play, but n goes on from where it left off, if it is the piece
+   stopped last or the one that played before this: a level's music after
+   a visit to a menu's, and the menu's at the next. Every layer is where
+   it had got to when it was last heard, on the one clock, as loud as it
+   was or was fading to, and goes round its loop as it would have. Still
+   fading out, it is faded in again from there. Any other piece, one that
+   had played to its end, or one of another section, starts as mu_play
+   starts it. The player remembers those two pieces by itself, until
+   mu_reset: a game keeps nothing. Give it ticks to fade in over, as it
+   starts in the middle of a sound. */
+int  mu_resume(int n, int ticks);
 void mu_stop(int ticks);               /* discard a pending start and fade out the audible piece over ticks */
 /* Piece n once over the music, its first layer from its start at gain
    (Q12) to its end, never round again: the pieces playing go on under it

@@ -19,6 +19,9 @@
    - a piece cued (mu_cue) waits at its start, ready, with the other
      playing on as it was, until mu_go, then plays from that tick, after
      its crossfade exactly the new piece alone;
+   - a piece resumed (mu_resume) goes on exactly where it left off, once
+     what follows is rendered; taken up while the piece that was to
+     replace it waits for its start, it plays on as it was;
    - sfx_start never plays one; a damaged bank never plays, and a bank
      cut short, or an entry Tine's cannot be, is refused, whatever bytes
      it holds. */
@@ -110,6 +113,71 @@ static void reference(int a, int b)
     check(tine_decode(bank + 4, rd32(bank), 0, ra, 48000, work, TN_WORK) == 48000
           && tine_decode(bank + 4, rd32(bank), 1, rb, 24000, work, TN_WORK) == 24000, "tine_decode renders both pieces");
     free(work);
+}
+
+static int resumed(int a, int b)
+{
+    int ok = 1, k;
+    long n, at = 0;
+
+    fresh();                                   /* left as soon as it is heard, much of it not rendered */
+    mu_play(a, 0);
+    for (k = 0; k < 2000; k++) {
+        play(1);
+        if (!silent(0, TICK))
+            break;
+    }
+    play(3);
+    mu_play(b, 0);
+    play(1);
+    check(mu_playing() == b && !mu_resume(a, 0) && mu_playing() == a, "taken up while the next waits for its start");
+    n = play(5);                               /* it never stopped: 10 ticks of it by now */
+    check(!silent(0, TICK) && !silent(n - TICK, n), "it plays on");
+    mu_play(b, 0);
+    for (k = 0; k < 2000; k++) {               /* until the next replaces it */
+        play(1);
+        for (long i = 0; i < TICK && ok; i++)
+            ok = lr[2 * i] == rb[i];
+        if (ok)
+            break;
+        ok = 1, at++;
+    }
+    check(k < 2000, "the next piece starts");
+    at = (10 + at) * TICK + 3;                 /* where a was, past the frames that were around its clock */
+    mu_resume(a, 0);
+    for (k = 0; k < 2000; k++) {
+        n = play(1);
+        if (lr[2 * (TICK - 1)] == ra[(at + TICK - 1) % 48000] && lr[2 * (TICK / 2)] == ra[(at + TICK / 2) % 48000] && !silent(0, TICK))
+            break;
+    }
+    printf("resumed, a piece waited %d ticks\n", k);
+    check(k < 2000, "resumed, it goes on where it left off");
+    at += TICK;
+    n = play(120);
+    ok = 1;
+    for (long i = 0; i < n && ok; i++)
+        if ((at + i) % 48000 > 24000 + 123 || at + i > 48000)
+            ok = lr[2 * i] == ra[(at + i) % 48000];
+    check(ok, "and round its loop, exactly");
+    at += n + 3;
+    mu_play(b, 0);                             /* rendered long ago: it plays at once */
+    play(1);
+    tn_reset();                                /* and every render lost: a is made again up to where it was */
+    mu_resume(a, 0);
+    for (k = 0; k < 2000; k++) {
+        play(1);
+        if (!silent(0, TICK))
+            break;
+    }
+    check(k > 1 && k < 2000, "resumed before it is rendered that far, it waits");
+    ok = lr[2 * (TICK - 1)] == ra[(at + TICK - 1) % 48000];
+    n = play(60);
+    for (long i = 0; i < n && ok; i++)
+        ok = lr[2 * i] == ra[(at + TICK + i) % 48000];
+    printf("resumed at frame %ld, it waited %d ticks\n", at % 48000, k);
+    check(ok, "then goes on from there");
+    printf("resumed: %s (%08x, %08x)\n", fails ? "FAILED" : "all held", heard, mu_hash());
+    return fails != 0;
 }
 
 static int run(void)
@@ -350,7 +418,7 @@ static int run(void)
         check(sfx_load(sec, nsec) == 0, "the section is taken again");
     }
     printf("tine: %s (%08x, %08x)\n", fails ? "FAILED" : "all held", heard, mu_hash());
-    return fails != 0;
+    return resumed(a, b);
 }
 
 int main(int argc, char **argv)
