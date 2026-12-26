@@ -42,8 +42,8 @@ game refuses. Of:
   Pillow's reduction of the master; and the masters both refuse;
 - cards made by card.h (tests/pack/card.c) and by card.py, and those both
   refuse;
-- every section but the core's (--sans-core), of a game whose core is never
-  built;
+- a data file with its core's section empty (--empty-core), of a game whose
+  core is never built;
 - the example built whole (example/build) with no Python on PATH.
 
 A game holds the C to its own files: --made FILE --data FILE packs FILE,
@@ -209,14 +209,15 @@ def example(c):
           r.stderr.strip() or "other bytes")
 
 
-def sans_core(c):
-    """The sections but the core's (--sans-core) by each packer, of a game
-    whose core is never built: neither asks for it, and nothing goes to
-    where what ships does."""
-    game = os.path.join(OUT, "sans")
+def empty_core(c):
+    """The data file with its core's section empty (--empty-core) by each
+    packer, of a game whose core is never built: neither asks for it, the
+    loader finds the section, by which games tell a whole file, and nothing
+    goes to where what ships does."""
+    game = os.path.join(OUT, "empty")
     shutil.rmtree(game, ignore_errors=True)
     os.makedirs(game)
-    for name, text in (("manifest.h", '#define GAME_DATA "SANS.DAT"\n#define GAME_SECTIONS "sections"\n'
+    for name, text in (("manifest.h", '#define GAME_DATA "EMPTY.DAT"\n#define GAME_SECTIONS "sections"\n'
                         '#define GAME_CORE "no/such/core"\n'),
                        ("sections", "one\ncore\ntwo\n"),
                        *((f"{n}.c", f'#include <stdio.h>\nint main(void) {{ return printf("{n.upper()}_ 5\\n{n}{n[:2]}") < 0; }}\n')
@@ -224,17 +225,17 @@ def sans_core(c):
                        *((f"{n}.py", f'def pack(a):\n    return [("{n.upper()}_", b"{n}{n[:2]}")]\n') for n in ("one", "two"))):
         with open(os.path.join(game, name), "w") as f:
             f.write(text)
-    run(sys.executable, os.path.join(ROOT, "pack", "pack"), "--sans-core", "dev/SANS.DAT", cwd=game)
-    names = ["dev/SANS.DAT", "dev/SANS.DAT.parts", "dev/SANS.DAT.index"]
+    run(sys.executable, os.path.join(ROOT, "pack", "pack"), "--empty-core", "dev/EMPTY.DAT", cwd=game)
+    names = ["dev/EMPTY.DAT", "dev/EMPTY.DAT.parts", "dev/EMPTY.DAT.index"]
     for n in names:
         os.replace(os.path.join(game, n), os.path.join(game, n + ".py"))
-    run(c["xz"], "--sans-core", "dev/SANS.DAT", cwd=game)
+    run(c["xz"], "--empty-core", "dev/EMPTY.DAT", cwd=game)
     for n in names:
-        same(f"every section but the core's, {n[12:] or 'the file'}, by each packer", os.path.join(game, n + ".py"),
+        same(f"an empty core, {n[13:] or 'the file'}, by each packer", os.path.join(game, n + ".py"),
              os.path.join(game, n))
-    check("every section but the core's, read by the game's loader",
-          loaded(os.path.join(game, names[0])) == [("ONE_", b"oneon"), ("TWO_", b"twotw")], "other sections")
-    check("--sans-core leaves what ships alone", not os.path.exists(os.path.join(game, "build")), "it made build/")
+    check("an empty core, read by the game's loader",
+          loaded(os.path.join(game, names[0])) == [("ONE_", b"oneon"), ("CORE", b""), ("TWO_", b"twotw")], "other sections")
+    check("--empty-core leaves what ships alone", not os.path.exists(os.path.join(game, "build")), "it made build/")
 
 
 def streams(c):
@@ -751,7 +752,7 @@ def main():
             game_shells(c, shells_dir)
     else:
         example(c)
-        sans_core(c)
+        empty_core(c)
         streams(c)
         far(c)
         refused(c)
