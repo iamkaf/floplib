@@ -15,10 +15,12 @@ trap 'kill $(servers) 2>/dev/null || true; rm -rf "$dir"' EXIT
 echo 'int f(void) { return 1; }' > "$dir/f.c"
 unset FLOP_SLICE FLOP_TRACED 2>/dev/null || true
 export FLOP_STORE="$dir/store"
-said=
-for n in 5 19; do
+said= low=$(nice)          # a nice is only ever raised
+[ "$low" -gt 5 ] || low=5
+[ "$low" -lt 19 ] || { echo "skip nice: this shell is at nice $low, and the check wants one lower"; exit 0; }
+for n in "$low" 19; do
     nice -n "$((n - $(nice)))" check/memo/cc --into "$dir" gcc -O1 -c "$dir/f.c"
     said="$said $(for p in $(servers); do cut -d' ' -f19 "/proc/$p/stat"; done | sort -n | tr '\n' ' ')/"
 done
-[ "$(echo $said)" = "5 / 5 19 /" ] || { echo "FAIL nice: builds at nice 5, then 19, left servers at:$said" >&2; exit 1; }
+[ "$(echo $said)" = "$low / $low 19 /" ] || { echo "FAIL nice: builds at nice $low, then 19, left servers at:$said" >&2; exit 1; }
 echo "ok: nice: the compiler server runs at its build's nice"
