@@ -24,12 +24,16 @@
      9  the last picture behind an edge that crosses this one
     10  a sky of its own, its rows not level (fr_sky)
 
+   And in the later half of each turn that has a world, two passes of the
+   place's own on the finished picture, as shaders (pass.h's fr_paint),
+   before what of the above comes after the finish.
+
    A game draws its own of these by jobs (frame.h's fr_defer) and says
    them to the list in a listed frame: both are here, side by side.
 
    Broken on purpose, for the check to fail: -DOWN=1 keeps a job among the
    world's, which no list holds; -DFADE=1 says a fade of less than it
-   draws. */
+   draws; -DSKIP=1 leaves the second of its passes out of the list. */
 #include "floplib.h"
 #include "render/cast.h"
 #include "render/decal.h"
@@ -38,6 +42,7 @@
 #include "render/ink.h"
 #include "render/list.h"
 #include "render/particle.h"
+#include "render/pass.h"
 #include "render/place.h"
 #include "render/scene.h"
 #include "render/shadow.h"
@@ -47,6 +52,9 @@
 #endif
 #ifndef FADE
 #define FADE 0
+#endif
+#ifndef SKIP
+#define SKIP 0
 #endif
 #define M(x) ((int32_t)((x) * FX_M))
 #define PART 27
@@ -310,6 +318,77 @@ static void bend(void)
         *a = f;
 }
 
+/* two passes of the place's own, the second on what the first made: a haze by the depth, a line down the sides
+   of what is on one of the posts' ramps, and a band of rows a pixel to the right; then the left half of the low
+   rows turned about and coloured */
+static int32_t given[3];
+static uint32_t own_mix(uint32_t c, uint32_t to, int k) { return fr_mix(c, to, k) & 0xffffff; }
+
+static void own_job(const void *arg, uint32_t *px, int y0, int y1)
+{
+    static const int32_t most = 60;
+    const int32_t *in = arg;
+
+    for (int y = y0; y < y1; y++) {
+        uint32_t *p = px + y * fr_w, left = p[0];
+        for (int x = 0; x < fr_w; x++) {
+            const int i = y * fr_w + x;
+            const uint32_t was = p[x];
+            uint32_t c = y < in[1] ? left : was;
+            left = was;
+            if (fr_z[i] > 1) {
+                const int k = ((int)(FR_ZK / fr_z[i]) - in[0]) / 512;
+                c = own_mix(c, 0x8090c0, k < 0 ? 0 : k > most ? most : k);
+            }
+#define POST(i) (fr_z[i] > 1 && (fr_g[i] & 15) == RP_PATH)
+            if (x && POST(i) != POST(i - 1))
+                c = own_mix(c, 0xfff0d0, 90);
+            p[x] = c;
+        }
+    }
+}
+
+static void turn_job(const void *arg, uint32_t *px, int y0, int y1)
+{
+    const int32_t *in = arg;
+
+    for (int y = y0; y < y1; y++) {
+        uint32_t *p = px + y * fr_w;
+        for (int x = 0, e = fr_w / 2 - 1; x <= e; x++, e--) {
+            const uint32_t a = p[x], b = p[e];
+            p[x] = own_mix(b, 0x6020a0, in[2]), p[e] = own_mix(a, 0x6020a0, in[2]);
+        }
+    }
+}
+
+static void own_passes(int part)     /* no turning about in a window: what is outside it is the ink's to cover, not the finish's */
+{
+    const int two = part != WINDOW;
+    int32_t *a;
+
+    given[0] = M(8), given[1] = fr_h / 6, given[2] = 70;
+#if RD_LIST
+    if (fr_list.listed) {
+        fr_paint(
+            "uvec3 own(ivec2 p, uvec3 c) {\n"
+            "  if (p.y < data(1) && p.x > 0) c = seen(p - ivec2(1, 0));\n"
+            "  float z = depth(p);\n"
+            "  if (z > 1.0) c = blend(c, 0x8090c0u, clamp((int(floor(ZK / z)) - data(0)) / 512, 0, 60));\n"
+            "  if (p.x > 0 && ((word(p) & 15u) == 3u) != ((word(p - ivec2(1, 0)) & 15u) == 3u)) c = blend(c, 0xfff0d0u, 90);\n"
+            "  return c;\n"
+            "}\n", given, 3);
+        if (two && !SKIP)
+            fr_paint("uvec3 own(ivec2 p, uvec3 c) { return p.y >= size.y * 3 / 4 && p.x < size.x / 2 ? blend(seen(ivec2(size.x / 2 - 1 - p.x, p.y)), 0x6020a0u, data(2)) : c; }\n",
+                     given, 3);
+        return;
+    }
+#endif
+    if ((a = fr_defer(own_job, 0, fr_h, sizeof given)))
+        __builtin_memcpy(a, given, sizeof given);
+    if (two && (a = fr_defer(turn_job, fr_h * 3 / 4, fr_h, sizeof given)))
+        __builtin_memcpy(a, given, sizeof given);
+}
+
 /* the last picture shown, SNAP_W by SNAP_H of it at most, two of them: one read, one written */
 #define SNAP_W 480
 #define SNAP_H 270
@@ -456,6 +535,8 @@ int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)
             box(M(-0.4), M(-0.4), M(1.4), M(0.1), M(0.3), RP_PATH, 250, 0, 0);
         }
         fr_finish(pixels);
+        if (t % PART > PART / 2)
+            own_passes(part);
         if (part == BEND)
             bend();
     }

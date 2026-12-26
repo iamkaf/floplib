@@ -3,7 +3,8 @@
    frame's list (list.h) for a GPU to do the same sums. A game that calls
    these in place of its own loops over fr_g, fr_z and the finished pixels
    looks the same drawn either way; a floppy's build has the first form
-   alone. For a picture drawn at once (not frame.h's bands).
+   alone. For a picture drawn at once (not frame.h's bands), but fr_paint,
+   which is for either.
 
    In the order a frame is drawn:
 
@@ -171,8 +172,11 @@ void fr_under(uint32_t *px);
    the loops of its own over the finished picture and fr_z that a build
    without the list runs: ask fr_list.listed, and call this or those. After
    fr_finish, before any other call on the finished picture and before the
-   game lays a pixel; more than one are done in order. `glsl` is GLSL ES
-   3.00 that says
+   game lays a pixel; more than one are done in order, each to what the one
+   before it made. In a picture in bands the loops are a job after fr_finish
+   (frame.h's fr_defer), what the finish did to the picture (its edges
+   smoothed, its tilt-shift) is done by then, and a bend or a fade is after
+   (list.h). `glsl` is GLSL ES 3.00 that says
 
      uvec3 own(ivec2 p, uvec3 c)
 

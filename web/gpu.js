@@ -42,7 +42,8 @@
 //   the sky's colour over it by its fog, and the sky where nothing is
 //   drawn.
 // - A pass of the game's own (pass.h's fr_paint) makes the picture again by
-//   the game's GLSL, whose program is made the first time it is asked.
+//   the game's GLSL, whose program is made the first time it is asked; the
+//   next is done to what it made, and so is all that follows.
 // - Then pass.h's calls on the finished picture, its glow gathered and
 //   blurred in two small pictures first, and over it what the game laid,
 //   each pixel's top byte saying how much shows through (FR_CLEAR: all).
@@ -796,25 +797,39 @@ function flopGpu(X, any = false) {
     }`;
   /* FR_OP_PAINT: a game's pass, its GLSL after this (pass.h's fr_paint says what it has) */
   const OWN_F = `${HEAD}
-    uniform usampler2D scene, words, texels, shares, dusks, faces; uniform sampler2D depths; uniform highp isampler2D given;
+    uniform usampler2D words, texels, shares, dusks, faces; uniform sampler2D depths; uniform highp isampler2D given;
     uniform ivec2 size;
+#ifdef SIZED
+    uniform sampler2D scene; uniform uint hard; uniform uvec2 tones;   /* list.h's flat and tones */
+    out vec4 o;
+    uvec3 seen(ivec2 p) { return uvec3(texelFetch(scene, p, 0).rgb * 255.0 + 0.5); }
+    void put(uvec3 c) { o = vec4(vec3(c) / 255.0, 1); }
+#else
+    uniform usampler2D scene;
     out uvec4 o;
+    uvec3 seen(ivec2 p) { return texelFetch(scene, p, 0).rgb; }
+    void put(uvec3 c) { o = uvec4(c, 255); }
+#endif
     float depth(ivec2 p) { return texelFetch(depths, p, 0).r * ZONE; }
     uint word(ivec2 p) { return texelFetch(depths, p, 0).r > 0.0 ? texelFetch(words, p, 0).r : 0u; }
     uint texel(ivec2 p) { return texelFetch(depths, p, 0).r > 0.0 ? texelFetch(texels, p, 0).r : 0u; }
     uint face(ivec2 p) { return texelFetch(depths, p, 0).r > 0.0 ? texelFetch(faces, p, 0).r : 0u; }
     uint level(ivec2 p) {                          /* shadow.c's sh_dark: the light's share off it */
-      uint l = word(p) >> 8 & 255u, s = texelFetch(shares, p, 0).r;
-      return texelFetch(dusks, p, 0).r != 0u ? l - min(l, s == 254u ? 64u : s) : l;
+      uint w = word(p), l = w >> 8 & 255u, s = texelFetch(shares, p, 0).r;
+      s = s == 254u ? 64u : s;
+#ifdef SIZED
+      uint n = tones[w >> 3 & 1u] >> 4u * (w & 7u) & 15u;
+      if (hard != 0u && n > 1u) n = 255u / (n - 1u), s = max((s + n / 2u) / n, 1u) * n;
+#endif
+      return texelFetch(dusks, p, 0).r != 0u ? l - min(l, s) : l;
     }
-    uvec3 seen(ivec2 p) { return texelFetch(scene, p, 0).rgb; }
     int data(int i) { return texelFetch(given, ivec2(i & ${STORE - 1}, i / ${STORE}), 0).r; }
     float real(int i) { return float(data(i)); }
     vec3 real3(int i) { return vec3(data(i), data(i + 1), data(i + 2)); }
     uvec3 rgb(uint c) { return uvec3(c >> 16, c >> 8, c) & 255u; }
     uvec3 blend(uvec3 c, uint to, int k) { return (c * uint(256 - k) + rgb(to) * uint(k)) >> 8; }
     uvec3 own(ivec2 p, uvec3 c);
-    void main() { ivec2 p = ivec2(gl_FragCoord.xy); o = uvec4(own(p, seen(p)), 255); }
+    void main() { ivec2 p = ivec2(gl_FragCoord.xy); put(own(p, seen(p))); }
     `;
   const SHOW_F = `${HEAD}${OPS}
     uniform usampler2D cells, laid;
@@ -1378,24 +1393,25 @@ function flopGpu(X, any = false) {
     return true;
   }
 
-  /* a game's pass, the op at o in u32: R.scene made again by it */
-  function own(o, w, h) {
-    const glsl = u32[o + 6], p = u32[o + 7] >> 2, n = u32[o + 8], rows = Math.ceil(n / STORE), to = extra("own", gl.RGBA8UI);
+  /* a game's pass, the op at o in u32: the picture `from` ({ t, f }: its texture and framebuffer) made again by it, and where that is now */
+  function own(o, w, h, from, hard, tones) {
+    const glsl = u32[o + 6], p = u32[o + 7] >> 2, n = u32[o + 8], rows = Math.ceil(n / STORE);
+    const to = from.t === R.scene ? extra("other", R.sized ? gl.RGBA8 : gl.RGBA8UI) : { t: R.scene, f: R.frames[1] };
     let prog = R.owns.get(glsl);
     if (!prog) {
       const text = new TextDecoder().decode(u8.slice(glsl, u8.indexOf(0, glsl)));
-      R.owns.set(glsl, prog = program(QUAD, OWN_F + text, ["scene", "words", "texels", "depths", "given", "shares", "dusks", "faces"]));
+      R.owns.set(glsl, prog = program(QUAD, OWN_F + text, ["scene", "words", "texels", "depths", "given", "shares", "dusks", "faces"], R.sized ? "SIZED" : ""));
     }
     if (rows > R.givenRows) gl.deleteTexture(R.given), R.given = texture(gl.R32I, STORE, R.givenRows = rows);
     gl.bindTexture(gl.TEXTURE_2D, R.given);
     const all = new Int32Array(mem.buffer, 4 * p, n), whole = Math.floor(n / STORE), left = n % STORE;
     if (whole) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, STORE, whole, gl.RED_INTEGER, gl.INT, all);
     if (left) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, whole, left, 1, gl.RED_INTEGER, gl.INT, all, whole * STORE);
-    const made = pass(to.f, w, h, prog, [R.scene, R.drawn, R.texel, R.depth, R.given, R.share, R.dusk, R.face]);
+    const made = pass(to.f, w, h, prog, [from.t, R.drawn, R.texel, R.depth, R.given, R.share, R.dusk, R.face]);
     gl.uniform2i(prog.at.size, w, h);
+    if (R.sized) gl.uniform1ui(prog.at.hard, hard), gl.uniform2uiv(prog.at.tones, tones);
     made.go();
-    const [t, f] = [R.scene, R.frames[1]];         /* the one made is the picture now */
-    R.frames[R.frames.indexOf(to.f, 2)] = f, R.frames[1] = to.f, R.scene = to.t, to.t = t, to.f = f;
+    return to;
   }
 
   /* ---- a sized picture, from its finish on ---- */
@@ -1413,7 +1429,7 @@ function flopGpu(X, any = false) {
       if (rows > 0) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y, w, rows, gl.RED_INTEGER, gl.UNSIGNED_INT, u32, (pixels >> 2) + y * w);
     }
   }
-  /* what is drawn and finished in R.scene: blended over, its edges smoothed, tilted: where it is now */
+  /* what is drawn and finished in R.scene: blended over, its edges smoothed, tilted: where it is now, { t, f } */
   function finished(w, h, tilt, sat, window, nblend) {
     const P = R.sized, other = extra("other", gl.RGBA8);
     let a = { t: R.scene, f: R.frames[1] }, b = other;
@@ -1442,11 +1458,11 @@ function flopGpu(X, any = false) {
     const edges = pass(b.f, w, h, P.edges, [a.t]);
     gl.uniform4i(P.edges.at.window, ...window);
     edges.go();
-    if (!tilt) return b.t;
+    if (!tilt) return b;
     const over = pass(a.f, w, h, P.tilt, [b.t, blurred]);
     gl.uniform4i(P.tilt.at.lens, ...tilt);
     over.go();
-    return a.t;
+    return a;
   }
   /* the picture whole in `from`, the last one shown over it as the list's fade says, onto the canvas; and kept, for the next */
   function fade(from, w, h, F) {
@@ -1512,8 +1528,13 @@ function flopGpu(X, any = false) {
     if (laid) lay(w, h, laid, X.web_pixels());
     else words(R.laid, w, h, X.web_pixels());
 
-    let seen;                                      /* the world, finished */
+    const painted = i => i < nop && u32[(op >> 2) + 24 * i] === 36;   /* a pass of the game's own */
+    let seen = { t: R.scene, f: R.frames[1] };     /* the picture now: the world, finished */
     if (empty) {
+      if (painted(nfinished)) {                    /* it asks what is drawn: nothing */
+        gl.bindFramebuffer(gl.FRAMEBUFFER, R.frames[0]);
+        gl.clearBufferfi(gl.DEPTH_STENCIL, 0, 0, 0);
+      }
       gl.bindFramebuffer(gl.FRAMEBUFFER, R.frames[1]);
       gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 1]);
     } else {
@@ -1540,7 +1561,7 @@ function flopGpu(X, any = false) {
     gl.clearBufferuiv(gl.COLOR, 0, [0, 0, 0, 0]);
     shadows(sun >> 2, nsun, casts, blend - casts, cells, ncells, w, h, f);
 
-    const nblend = nfinished - blend, painted = [];
+    const nblend = nfinished - blend, blended = [];
     if (isSized) {                                 /* what was blended before a shadow came, or the sky, where anything was */
       const until = Math.max(blend > casts ? opTable[24 * (blend - 1) + 1] : 0, shades.length ? shades[shades.length - 1] : 0, hard[0] ? 0 : skySeg);
       let n = 0;
@@ -1551,9 +1572,9 @@ function flopGpu(X, any = false) {
         gl.clearBufferuiv(gl.COLOR, 0, [0, 0, 0, 0]);
         blends(p.f, R.sized.paint, blend, n, w, h, true);
       }
-      painted.push(p ? p.t : R.none8 ??= texture(gl.R8UI, 1, 1));
+      blended.push(p ? p.t : R.none8 ??= texture(gl.R8UI, 1, 1));
     }
-    const finish = pass(R.frames[1], w, h, R.finish, [R.drawn, R.texel, R.sky, R.lut, R.words.t, R.depth, R.ops, R.rows, R.cols, R.share, R.dusk, ...painted]);
+    const finish = pass(R.frames[1], w, h, R.finish, [R.drawn, R.texel, R.sky, R.lut, R.words.t, R.depth, R.ops, R.rows, R.cols, R.share, R.dusk, ...blended]);
     if (isSized) gl.uniform4i(R.finish.at.window, wx0, wy0, wx1, wy1), gl.uniform1ui(R.finish.at.sky_seg, skySeg), gl.uniform3uiv(R.finish.at.hard, hard.slice(0, 3)), gl.uniform2uiv(R.finish.at.tones, hard.slice(3, 5)), gl.uniform1ui(R.finish.at.sky_over, hard[5]);
     gl.uniform4i(R.finish.at.air, sky ? 1 : 0, row ? 1 : 0, clouds, cloud);
     gl.uniform1ui(R.finish.at.dark, dark);
@@ -1565,10 +1586,9 @@ function flopGpu(X, any = false) {
       seen = finished(w, h, tilted ? [top, bottom, fall, most] : null, sat, [wx0, wy0, wx1, wy1], nblend);
     }
     }
-    for (let i = nfinished; i < nop && u32[(op >> 2) + 24 * i] === 36; i++) own((op >> 2) + 24 * i, w, h);
-    seen ??= R.scene;
+    for (let i = nfinished; painted(i); i++) seen = own((op >> 2) + 24 * i, w, h, seen, hard[0], hard.slice(3, 5));
     if (glow) {
-      const gather = pass(R.frames[2], (w + 7) >> 3, (h + 7) >> 3, R.gather, [R.scene]);
+      const gather = pass(R.frames[2], (w + 7) >> 3, (h + 7) >> 3, R.gather, [seen.t]);
       gl.uniform4ui(R.gather.at.k, ...glow);
       gather.go();
       /* As in fr_glow, leave partial cells as gathered in R.warm. */
@@ -1585,7 +1605,7 @@ function flopGpu(X, any = false) {
       const o = (op >> 2) + 24 * i;
       if (u32[o] === 11) words(below = extra("below", gl.R32UI).t, w, h, u32[o + 6]);
     }
-    const show = pass(whole && whole.f, w, h, R.show, [seen, R.warm, R.laid, R.ops, R.depth, ...isSized ? [] : [R.held, below]]);
+    const show = pass(whole && whole.f, w, h, R.show, [seen.t, R.warm, R.laid, R.ops, R.depth, ...isSized ? [] : [R.held, below]]);
     if (isSized) gl.uniform1i(R.show.at.up, whole ? 0 : 1);
     gl.uniform1i(R.show.at.from, nfinished), gl.uniform1i(R.show.at.to, nop), gl.uniform1f(R.show.at.f, f);
     /* from one picture of one size to the next, the last of its passes (pass.h's fr_hold and fr_held) */

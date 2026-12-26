@@ -229,23 +229,11 @@ void fr_shadows(const struct view *v)
 /* ---- the finished picture ---- */
 
 #if RD_LIST
-/* what comes next is done before anything but a fr_paint is */
+/* what comes next is done before anything but a fr_paint (frame.c's) is */
 static void in_order(void)
 {
     if (fr_list.nop > fr_list.finished && fr_list.op[fr_list.nop - 1].kind != FR_OP_PAINT)
         fr_list.lacks |= FR_LACKS_ORDER;
-}
-
-void fr_paint(const char *glsl, const void *data, int n)
-{
-    struct fr_op *o;
-
-    if (!fr_list.listed)
-        return;
-    in_order();
-    o = fr_list_op(FR_OP_PAINT, 0, 0, 0, 0);
-    if (o)
-        o->img = (const uint32_t *)glsl, o->v[0] = (int32_t)(uintptr_t)data, o->v[1] = n;
 }
 #endif
 

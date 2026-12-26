@@ -271,6 +271,7 @@ static void own_pass(uint32_t *px, uint32_t t)
 {
     static uint32_t was[FR_W * FR_H];
     static int32_t given[6000];
+    static const int32_t again = 70;   /* and a second pass, on what the first made: the left of the low rows turned about */
     given[0] = M(12), given[5999] = 200 + (int32_t)(t % 100), given[4097] = 180;
 #if RD_LIST
     if (fr_list.listed) {
@@ -292,6 +293,7 @@ static void own_pass(uint32_t *px, uint32_t t)
             "  return c;\n"
 #endif
             "}\n", given, 6000);
+        fr_paint("uvec3 own(ivec2 p, uvec3 c) { return p.y >= 300 && p.x < 320 ? blend(seen(ivec2(319 - p.x, p.y)), 0x6020a0u, data(0)) : c; }\n", &again, 1);
         return;
     }
 #endif
@@ -317,6 +319,11 @@ static void own_pass(uint32_t *px, uint32_t t)
                 c = own_mix(c, 0x40ff80, 120);
             px[i] = c;
         }
+    for (int y = 300; y < FR_H; y++) {
+        __builtin_memcpy(was, px + y * FR_W, 320 * sizeof *was);
+        for (int x = 0; x < 320; x++)
+            px[y * FR_W + x] = own_mix(was[319 - x], 0x6020a0, again);
+    }
 }
 
 int flop_tick(const struct flop_input *in, uint32_t *pixels, int16_t *audio)

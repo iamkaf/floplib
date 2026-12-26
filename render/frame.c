@@ -640,6 +640,7 @@ void fr_look(const struct look *g)
 /* ---- the frame as a list (list.h) ---- */
 
 #include "draw.h"
+#include "pass.h"
 
 static struct fr_lv list_v[FR_LIST_VERTS];
 static uint32_t list_tri[3 * FR_LIST_VERTS];
@@ -752,6 +753,20 @@ struct fr_op *fr_list_op(int kind, int x0, int y0, int x1, int y1)
     }
     list_op[fr_list.nop] = (struct fr_op){ .kind = kind, .seg = (int32_t)fr_list.seg, .x0 = x0, .y0 = y0, .x1 = x1, .y1 = y1 };
     return list_op + fr_list.nop++;
+}
+
+/* pass.h's, here for a picture in bands too */
+void fr_paint(const char *glsl, const void *data, int n)
+{
+    struct fr_op *o;
+
+    if (!fr_list.listed || fr_listing)
+        return;
+    if (fr_list.nop > fr_list.finished && list_op[fr_list.nop - 1].kind != FR_OP_PAINT)
+        fr_list.lacks |= FR_LACKS_ORDER;   /* done before anything but another is */
+    o = fr_list_op(FR_OP_PAINT, 0, 0, 0, 0);
+    if (o)
+        o->img = (const uint32_t *)glsl, o->v[0] = (int32_t)(uintptr_t)data, o->v[1] = n;
 }
 
 void fr_list_cut(int kind)

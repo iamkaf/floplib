@@ -338,7 +338,8 @@ for broken in "" -DDEPTH=1 -DRD_TINT=1 "-DRD_TINT=1 -DPALE=1" -DRD_FACE=1 "-DRD_
 done
 # And tests/web/sized.c's, whose picture is the window's size: at its own
 # size, at the most and at an odd one it passes; a job of the world's that no
-# list holds is named, and a fade said wrong fails.
+# list holds is named, and a fade said wrong fails, as does one of its own
+# passes left out.
 z=$o/sized
 mkdir -p "$z"
 printf gpu > "$z/GPU.DAT"
@@ -353,7 +354,7 @@ printf '#include "%s/tests/web/sized.h"\n' "$fl" > "$z/manifest.h"
 } > "$z/core-build"
 chmod +x "$z/core-build"
 asks=$(sed -n 's/^WEB .*\(gpu_[a-z]*\)(.*/--export=\1/p' tests/web/sized.c | tr '\n' ' ')
-for broken in "" -DOWN=1 -DFADE=1; do
+for broken in "" -DOWN=1 -DFADE=1 -DSKIP=1; do
     sizes=640x360
     case $broken in "") sizes="640x360 1280x800 1001x563" want='^ok gpu: 300 ticks alike' ;; *OWN*) want='^FAIL gpu: Error: tick [0-9]*: the frame lacks 256 ' ;; *) want='^FAIL gpu: 300 ticks alike' ;; esac
     rm -rf "$z/tape"
