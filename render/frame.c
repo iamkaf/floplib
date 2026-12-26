@@ -1648,7 +1648,7 @@ static void edges_job(const void *arg, uint32_t *px, int y0, int y1)
         const uint32_t *o = out + y * w;
         uint32_t *d = px + y * w;
         for (int x = wn->x0; x < xe; x++) {
-            /* sixteen at a time where none is an edge, away from the sides */
+            /* sixteen at a time, away from the sides: copied, then those that are an edge's blended */
             while (x > x0 && x + 16 <= fast) {
                 bytes m, n, s, we, e, hi, lo, range;
                 __builtin_memcpy(&m, r + x, 16), __builtin_memcpy(&n, up + x, 16), __builtin_memcpy(&s, dn + x, 16);
@@ -1660,9 +1660,13 @@ static void edges_job(const void *arg, uint32_t *px, int y0, int y1)
                 bytes edge = (bytes)(range >= 8) & (bytes)(range >= (hi >> 3) + ((bytes)((hi & 7) != 0) & 1));
                 uint64_t two[2];
                 __builtin_memcpy(two, &edge, 16);
-                if (two[0] | two[1])
-                    break;
                 __builtin_memcpy(d + x, o + x, 16 * sizeof *d);
+                for (int k = 0; k < 2; k++)
+                    for (uint64_t b = two[k]; b;) {
+                        const int j = 8 * k + (__builtin_ctzll(b) >> 3), i = x + j;
+                        b &= ~((uint64_t)255 << 8 * (j & 7));
+                        d[i] = edge_px(wn, i, y, r[i], up[i], dn[i], r[i - 1], r[i + 1], range[j]);
+                    }
                 x += 16;
             }
             if (x >= xe)

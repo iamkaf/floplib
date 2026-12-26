@@ -729,10 +729,14 @@ static inline uint32_t tinted(uint32_t c, uint64_t tint)
 #define TINT_ARG , uint64_t tint, uint64_t step
 #define TINT_PASS , tint, step
 #define TINT_STEP , tint += step
+#define TINT_WIDE , uint64_t *tint, uint64_t step
+#define TINT_AT , &tint, step
 #else
 #define TINT_ARG
 #define TINT_PASS
 #define TINT_STEP
+#define TINT_WIDE
+#define TINT_AT
 #define tinted(c, tint) (c)
 #endif
 
@@ -1167,6 +1171,86 @@ static inline __attribute__((always_inline)) void fill(uint32_t *g, int32_t *zb,
         }
 }
 
+/* Whether p is in what drawing an image's faces writes: a texel or a colour
+   there may change from a pixel to the next, so is read at each. */
+static int in_picture(const void *p)
+{
+#define IN(a) ((uintptr_t)p - (uintptr_t)(a) < sizeof (a))
+    return IN(fr_ic) || IN(fr_g) || IN(fr_z) || IN(fr_iz)
+#if RD_BANDS
+        || IN(fr_ord)
+#endif
+        ;
+#undef IN
+}
+
+/* The same of one plain colour (a material with no texture), x .. xe - 1:
+   its depth is the image's too, and its colour is kept beside its word with
+   the light's tint in it. od, where the row is drawn out of order
+   (img_smooth), wins a depth's tie for the polygon kept first, sq. It gives
+   where it stopped, the last three left to the caller, and moves what
+   steps on to there. */
+static inline __attribute__((always_inline)) int fill_plain(int y, int x, int xe, uint32_t base, uint32_t col, uint64_t *z, uint64_t dz,
+                                                            uint32_t *l, uint32_t dl, uint32_t *f, uint32_t df, uint16_t *od, uint32_t sq,
+                                                            int *any TINT_WIDE)
+{
+    typedef uint64_t pair_ __attribute__((vector_size(16)));
+    typedef int32_t words __attribute__((vector_size(16)));
+    uint32_t *g = fr_g + y * FR_W, *ic = fr_ic + y * FR_W;
+    int32_t *zb = fr_z + y * FR_W, *iz = fr_iz + y * FR_W;
+    pair_ ze = { *z << 16, (*z + 2 * dz) << 16 }, zo = ze + (dz << 16);
+    __m128i vl = _mm_setr_epi32((int)*l, (int)(*l + dl), (int)(*l + 2 * dl), (int)(*l + 3 * dl));
+    __m128i vf = _mm_setr_epi32((int)*f, (int)(*f + df), (int)(*f + 2 * df), (int)(*f + 3 * df));
+    const __m128i sl = _mm_set1_epi32((int)(4 * dl)), sf = _mm_set1_epi32((int)(4 * df));
+    const __m128i mb = _mm_set1_epi32((int)base), m8 = _mm_set1_epi32(0xff00), m16 = _mm_set1_epi32(0xff0000);
+#if RD_TINT
+    pair_ te = { *tint, *tint + 2 * step }, to = te + step;
+    const __m128i plain = _mm_set1_epi32((int)((col & 0xffffff) ^ 0x88000000u));
+#else
+    const __m128i c = _mm_set1_epi32((int)col);
+#endif
+    const int from = x;
+
+    for (; x + 4 <= xe; x += 4) {
+        const __m128i vz = (__m128i)__builtin_shufflevector((words)ze, (words)zo, 1, 5, 3, 7);
+        const __m128i old = _mm_loadu_si128((const __m128i *)(zb + x));
+        __m128i in = _mm_cmpgt_epi32(vz, old);
+        if (od) {
+            const __m128i was = _mm_setr_epi32(od[x], od[x + 1], od[x + 2], od[x + 3]);
+            in = _mm_or_si128(in, _mm_and_si128(_mm_cmpeq_epi32(vz, old), _mm_cmpgt_epi32(was, _mm_set1_epi32((int)sq))));
+        }
+        const int which = _mm_movemask_epi8(in);
+        if (which) {
+            const __m128i w = _mm_or_si128(mb, _mm_or_si128(_mm_and_si128(_mm_srli_epi32(vl, 8), m8), _mm_and_si128(vf, m16)));
+#if RD_TINT                             /* tinted()'s, a pair at a time */
+            const pair_ be = (te >> 23 & 0xf0000000u) | (te << 5 & 0x0f000000u), bo = (to >> 23 & 0xf0000000u) | (to << 5 & 0x0f000000u);
+            const __m128i c = (__m128i)__builtin_shufflevector((words)be, (words)bo, 0, 4, 2, 6) ^ plain;
+#endif
+#define PUT(p, v) _mm_storeu_si128((__m128i *)((p) + x), which == 0xffff ? (v) \
+        : _mm_or_si128(_mm_and_si128(in, v), _mm_andnot_si128(in, _mm_loadu_si128((const __m128i *)((p) + x)))))
+            PUT(zb, vz);
+            PUT(iz, vz);
+            PUT(g, w);
+            PUT(ic, c);
+#undef PUT
+            for (int k = 0; od && k < 4; k++)
+                if (which >> 4 * k & 1)
+                    od[x + k] = (uint16_t)sq;
+            *any = 1;
+        }
+        ze += dz << 18, zo += dz << 18;
+        vl = _mm_add_epi32(vl, sl), vf = _mm_add_epi32(vf, sf);
+#if RD_TINT
+        te += 4 * step, to += 4 * step;
+#endif
+    }
+    *z += dz * (uint32_t)(x - from), *l += dl * (uint32_t)(x - from), *f += df * (uint32_t)(x - from);
+#if RD_TINT
+    *tint += step * (uint32_t)(x - from);
+#endif
+    return x;
+}
+
 /* Walk an edge in Q40 pixels, rounding its step down, including for
    negative slopes. This keeps exact centre ties on the same side as
    ceil(x - 1/2). The error in FR_H rows is under (FR_H + 1) / 2^40
@@ -1325,6 +1409,7 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
     int32_t gx[4], gy[4];
     int y, mid, end;
     const struct dr_img *solid = MORE && tp && tp->img && !tp->img->wlog && !tp->img->hlog ? tp->img : 0;
+    const int plain = solid && !M_NBUF && !in_picture(solid->px) && !in_picture(solid->pal + solid->px[0]);
 
     if (b->y < a->y) { t = a; a = b; b = t; }
     if (c->y < b->y) { t = b; b = c; c = t; }
@@ -1538,6 +1623,11 @@ static void tri(const struct sv *a, const struct sv *b, const struct sv *c, uint
             uint16_t *od = 0, sq = 0;
 #endif
 
+            if (plain && xe - x >= 4 && solid->pal[solid->px[0]] >> 24 >= solid->cutoff) {
+                const int at = fill_plain(y, x, xe, base, solid->pal[solid->px[0]], &z, (uint64_t)zx, &l, (uint32_t)gx[0], &f, (uint32_t)gx[1],
+                                          od ? od + y * FR_W : 0, sq, &any TINT_AT);
+                i += at - x, x = at;
+            }
             for (; x < xe; x++, i++, z += (uint64_t)zx, l += gx[0], f += gx[1] TINT_STEP)
                 if (ZI(z) > fr_z[i] || (od && ZI(z) == fr_z[i] && sq < od[i])) {
                     /* The texel at each pixel drawn, as img_span() reads

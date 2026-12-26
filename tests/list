@@ -31,6 +31,10 @@ for cc in gcc clang; do
         echo "tests/list: $cc: a sized build without RD_LIST holds the list" >&2
         exit 1
     fi
+    for f in render/draw.c render/frame.c; do   # and with no image on a face (RD_PLAIN)
+        $cc -std=c11 -Os -ffreestanding -fno-builtin -Wall -Wextra -Werror -DRD_PLAIN=1 \
+            -include example/manifest.h -I tests -I . -c "$f" -o "$out/$(basename "$f" .c)-plain.o"
+    done
     for list in 0 1; do
         # shellcheck disable=SC2086
         $cc -O2 -Wall -Wextra -Werror -DRD_CLEAN=1 -DRD_LIST=$list -DRD_FACE=1 -I tests -I . -o "$out/list-$list" tests/list.c $files -lm
