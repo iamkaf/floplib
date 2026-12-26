@@ -29,18 +29,26 @@
 // every program of the person's that keeps to them: a lock file each, and one
 // for the queue, in $XDG_RUNTIME_DIR/flop-browsers; first come, first served.
 // The turn goes with the browser. FLOP_BROWSER_TURN set: one is held already.
+// A program told to stop (a time cap's SIGTERM, Ctrl+C) takes its browser with
+// it; one that is killed outright gives its place in the queue up by itself.
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // Waits its turn, then is the browser, which holds the turn's lock until it ends.
-const TURN = `mkdir -p "$1" && exec 9>>"$1/queue" && flock 9 || exit 1
-while :; do
+/* $1 the turns' folder, $2 how many, $3 the process that asks: with it gone, however it went, its place is given up */
+const TURN = `mkdir -p "$1" && exec 9>>"$1/queue" || exit 1
+flock 9 & place=$!
+{ while kill -0 "$3"; do sleep 0.5; done; kill $place; } 2>/dev/null 9>&- & watch=$!
+wait $place; got=$?
+kill $watch 2>/dev/null; wait $watch
+[ $got = 0 ] || exit 1
+while kill -0 "$3" 2>/dev/null; do
   i=0
   while [ $i -lt "$2" ]; do
     exec 8>>"$1/$i"
-    if flock -n 8; then exec 9>&-; shift 2; exec "$@"; fi
+    if flock -n 8; then exec 9>&-; shift 3; exec "$@"; fi
     i=$((i + 1))
   done
   sleep 0.5
@@ -49,7 +57,7 @@ done`;
 function turned(cmd) {
   if (process.env.FLOP_BROWSER_TURN || process.platform === "win32" || !which(["flock"])) return cmd;
   const dir = join(process.env.XDG_RUNTIME_DIR || tmpdir(), "flop-browsers");
-  return ["sh", "-c", TURN, "turn", dir, process.env.FLOP_BROWSERS || "3", ...cmd];
+  return ["sh", "-c", TURN, "turn", dir, process.env.FLOP_BROWSERS || "3", String(process.pid), ...cmd];
 }
 
 function which(names) {
@@ -104,6 +112,9 @@ export async function chrome({ size = [390, 844], gl = false } = {}) {
       } else for (const h of handlers) h(msg);
     }
   });
+  const kill = () => { try { process.kill(-proc.pid, "SIGKILL"); } catch { proc.kill("SIGKILL"); } };
+  const stop = Object.entries({ SIGHUP: 129, SIGINT: 130, SIGTERM: 143 }).map(([sig, code]) => [sig, () => { kill(); process.exit(code); }]);
+  for (const [sig, f] of stop) process.on(sig, f);
   const gone = new Promise(r => proc.on("exit", r));
   gone.then(() => { for (const [, [, no]] of waiting) no(new Error("Chrome went away")); waiting.clear(); });
   function send(method, params = {}, sessionId) {
@@ -122,7 +133,8 @@ export async function chrome({ size = [390, 844], gl = false } = {}) {
       return s;
     },
     async close() {                    /* Chrome gone first: it writes its profile until it is */
-      try { process.kill(-proc.pid, "SIGKILL"); } catch { proc.kill("SIGKILL"); }
+      for (const [sig, f] of stop) process.off(sig, f);
+      kill();
       await gone;
       await new Promise(r => setTimeout(r, 200));   /* its other processes, gone with the group */
       if (!kept) try { rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
