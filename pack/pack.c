@@ -19,14 +19,15 @@
 
        flop-pack [--manifest MANIFEST] [--into DIR | -o FILE] [--core DIR]
                  [--from FILE] [-v]
-       flop-pack [--manifest MANIFEST] --sans-core FILE [-v]
+       flop-pack [--manifest MANIFEST] --empty-core FILE [-v]
 
    The data file of the sections the manifest's GAME_SECTIONS lists, to
    DIR/GAME_DATA (build/ if not named) or FILE, run from the game's root,
    with FILE.parts and FILE.index beside it, as datafile.py says them, which
    says the file's format too. -v: what each section costs, and what they
-   would as one stream. --sans-core: every section but core's, to FILE: what
-   a program with its core linked in reads (../dev/play).
+   would as one stream. --empty-core: what ships, to FILE, but
+   its core never built, its section there with nothing in it: what a
+   program with its core linked in reads (../dev/play).
 
    Each line of the sections file names a maker, a program run from the
    game's root, in the file's order: NAME beside the sections file, if it is
@@ -574,8 +575,9 @@ static void core(const char *dir)
     free(path), free(parts), free(t.b);
 }
 
-/* The makers the sections file names, each run in order; sans: all but core. */
-static void makers(const char *list, const char *out, const char *core_dir, int sans)
+/* The makers the sections file names, each run in order; empty: but core,
+   whose section is left with nothing in it. */
+static void makers(const char *list, const char *out, const char *core_dir, int empty)
 {
     FILE *f = fopen(list, "r");
     char line[4096], *beside = dir_of(list);
@@ -583,8 +585,17 @@ static void makers(const char *list, const char *out, const char *core_dir, int 
         cant(list);
     while (fgets(line, sizeof line, f)) {
         char name[256];
-        if (line[0] == '#' || sscanf(line, "%255s", name) != 1 || (sans && !strcmp(name, "core")))
+        if (line[0] == '#' || sscanf(line, "%255s", name) != 1)
             continue;
+        if (empty && !strcmp(name, "core")) {
+            if (nsecs == MAX_SECTIONS)
+                stop("more than %d sections", MAX_SECTIONS);
+            section *x = &secs[nsecs++];
+            memset(x, 0, sizeof *x);
+            memcpy(x->tag, "CORE", 5);
+            x->t.stored = 1;
+            continue;
+        }
         char *prog = joined(beside, name), *src = text("%s.c", prog);
         if (is_file(prog, 1))
             run_maker(quoted(prog), name);
@@ -1132,7 +1143,7 @@ static int image(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
-    const char *man = "manifest.h", *into = "build", *out = NULL, *core_dir = "build/core", *from = NULL, *sans = NULL;
+    const char *man = "manifest.h", *into = "build", *out = NULL, *core_dir = "build/core", *from = NULL, *empty = NULL;
     int weigh = 0;
     if (argc > 1 && !strcmp(argv[1], "image")) {
         who = "floplib pack/image";
@@ -1150,26 +1161,26 @@ int main(int argc, char **argv)
         const char **to = !strcmp(argv[i], "--manifest") ? &man : !strcmp(argv[i], "--into") ? &into
                         : !strcmp(argv[i], "-o") ? &out : !strcmp(argv[i], "--core") ? &core_dir
                         : !strcmp(argv[i], "--from") ? &from
-                        : !strcmp(argv[i], "--sans-core") ? &sans : NULL;
+                        : !strcmp(argv[i], "--empty-core") ? &empty : NULL;
         if (!strcmp(argv[i], "-v"))
             weigh = 1;
         else if (to && i + 1 < argc)
             *to = argv[++i];
         else
             stop("usage: flop-pack [--manifest MANIFEST] [--into DIR | -o FILE] [--core DIR] [--from FILE] [-v]\n"
-                 "       flop-pack [--manifest MANIFEST] --sans-core FILE [-v]\n"
+                 "       flop-pack [--manifest MANIFEST] --empty-core FILE [-v]\n"
                  "       flop-pack image CORE.ELF CORE.MAP OUT [--blind] [--entries N]\n"
                  "       flop-pack linux LINKED.ELF LINKED.MAP OUT\n"
                  "       flop-pack windows LINKED.EXE LINKED.MAP OUT.EXE [--icon PNG]");
     }
-    if (sans && (out || from))
-        stop("--sans-core goes with no -o or --from");
+    if (empty && (out || from))
+        stop("--empty-core goes with no -o or --from");
     if (!out || !from)                  /* -o and --from need no manifest */
         manifest(man);
     const char *data = def("DATA"), *list = def("SECTIONS");
     if ((!out && !data) || (!from && !list))
         stop("%s names no GAME_DATA or no GAME_SECTIONS", man);
-    char *file = out || sans ? text("%s", out ? out : sans) : joined(into, data);
+    char *file = out || empty ? text("%s", out ? out : empty) : joined(into, data);
     if (from && !strcmp(from, "-")) {
 #ifdef _WIN32
         _setmode(_fileno(stdin), _O_BINARY);
@@ -1183,7 +1194,7 @@ int main(int argc, char **argv)
         fclose(f);
     } else {
         char *root = dir_of(man), *sections = joined(root, list);
-        makers(sections, file, core_dir, sans != NULL);
+        makers(sections, file, core_dir, empty != NULL);
         free(root), free(sections);
     }
     pack_file(file, weigh);
