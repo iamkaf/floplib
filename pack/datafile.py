@@ -63,6 +63,8 @@ default, into BUILD/GAME_DATA. With -o FILE it packs only what the options
 name, and what is "always": how a game's tests make files of their own.
 --sans-core and --add-core make what ships in two halves, all but the
 core's image and then that added, every other section the same bytes.
+--empty-core makes what ships but its core never built: its section is
+there, by which a game tells a whole file, with nothing in it.
 
 --made FILE writes the sections too, as pack.c's makers write theirs (a
 line, TAG SIZE and stored or how its stream differs, and under=N for a
@@ -84,6 +86,7 @@ import os
 import re
 import struct
 import sys
+import types
 
 sys.dont_write_bytecode = True  # no __pycache__ beside the modules
 
@@ -445,6 +448,8 @@ def main(manifest_path="manifest.h", game=None, apart=None, prog="floplib pack",
                     "for its --from")
     ap.add_argument("--python", action="store_true", help="pack the sections here, not by pack.c")
     ap.add_argument("--sans-core", metavar="FILE", help="what ships but the core's image, to FILE")
+    ap.add_argument("--empty-core", metavar="FILE", help="what ships, its core not built and its section "
+                    "empty, to FILE: for a program with its core linked in (dev/play)")
     ap.add_argument("--add-core", metavar="FILE", help="what ships, of FILE (--sans-core's) and the core's "
                     "image: every other section the same bytes as FILE's")
     ship = {}
@@ -457,9 +462,10 @@ def main(manifest_path="manifest.h", game=None, apart=None, prog="floplib pack",
     a.prog, a.defs = prog, game_def
     if not a.out:
         given = [x for x in rest if x != "-v"]
-        if (a.sans_core or a.add_core) and len(given) != 2:
-            sys.exit(f"{prog}: --sans-core and --add-core take no other option")
-        if given and not (a.sans_core or a.add_core):
+        apart_core = a.sans_core or a.add_core or a.empty_core
+        if apart_core and len(given) != 2:
+            sys.exit(f"{prog}: --sans-core, --add-core and --empty-core take no other option")
+        if given and not apart_core:
             sys.exit(f"{prog}: options need -o")
         a.out = os.path.join(a.into, game_def["DATA"])
         for k, v in ship.items():
@@ -474,6 +480,11 @@ def main(manifest_path="manifest.h", game=None, apart=None, prog="floplib pack",
         mods = [m for m in mods if m.__name__ != "core"]
         hooks = ([game] if game else []) + mods
         a.out = a.sans_core
+    if a.empty_core:
+        mods = [m if m.__name__ != "core" else
+                types.SimpleNamespace(__name__="core", TUNE=m.TUNE, pack=lambda a: [("CORE", b"")]) for m in mods]
+        hooks = ([game] if game else []) + mods
+        a.out = a.empty_core
     a.report = []
     for m in hooks:
         if hasattr(m, "begin"):
