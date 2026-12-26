@@ -4,21 +4,23 @@
 # to mark a moment (mark.c). Run from the game's root, after its data file
 # is built.
 #
-#   floplib/dev/build OBJECTS [MANIFEST [OUT]]
+#   floplib/dev/build OBJECTS [MANIFEST [OUT [DATA]]]
 #
 # OBJECTS is a directory of the core's objects compiled for Linux by gcc,
 # as a game's harness links them (every *.o in it); MANIFEST is the game's
 # manifest.h (./manifest.h), OUT the directory it builds into (build/dev).
-# It makes OUT/GAME_LINUX, and links OUT/GAME_DATA to the data file beside
-# OUT, which the dev build reads as the shipped one reads its own.
+# It makes OUT/GAME_LINUX, and links OUT/GAME_DATA to DATA, a path from OUT
+# (the data file beside OUT, ../GAME_DATA), which the dev build reads as the
+# shipped one reads its own. play, beside this, makes and runs all of it.
 set -eu
 fl=$(dirname "$0")/..
-[ $# -ge 1 ] || { sed -n '2,13s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,15s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 objects=$1 manifest=${2:-manifest.h} out=${3:-build/dev}
 data=$(sed -n 's/^#define[ \t]*GAME_DATA[ \t]*"\([^"]*\)".*/\1/p' "$manifest")
 [ -n "$data" ] || { echo "dev/build: $manifest has no GAME_DATA" >&2; exit 2; }
+file=${4:-../$data}
 set -- "$objects"/*.o
 [ -f "$1" ] || { echo "dev/build: no objects in $objects" >&2; exit 2; }
 mkdir -p "$out"
 "$fl/linux/build" --core "$*" --dev "$manifest" "$out"
-ln -sfn "../$data" "$out/$data"
+ln -sfn "$file" "$out/$data"

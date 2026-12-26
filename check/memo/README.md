@@ -48,8 +48,9 @@ its processor seconds.
   the step wrote it, with what was there: a file's sha256, a directory's
   names, nothing) and outputs (what the step left at each path it wrote under
   the repo). A step that exits 0 is kept by its key (its name, its command and
-  its whole environment, which is fixed apart from the names it is given) and
-  its inputs. A failure is never kept. Next time, an entry whose every input
+  its whole environment, which is fixed apart from the names it is given:
+  `PASS`, among them `FLOPLIB_CC`, the front its own compiles go through) and
+  its inputs, a compiler it runs among them. A failure is never kept. Next time, an entry whose every input
   is as it was is the result.
 - **`cc`** stands in front of the compiler: each C file is compiled alone, side
   by side, and its object kept by the compiler, the flags but -D, -U and -I
