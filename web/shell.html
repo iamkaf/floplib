@@ -225,7 +225,12 @@ function layout() {
   /* upright with the controls shown, centred in the room above them where it fits */
   const room = vh - placeControls(sl, st, vw, vh);
   left = Math.round(sl + (vw - cssW) / 2), topPx = Math.round(st + Math.max(0, Math.min((vh - cssH) / 2, (room - cssH) / 2)));
-  if (canvas.width !== picW || canvas.height !== picH) canvas.width = picW, canvas.height = picH;
+  if (canvas.width !== picW || canvas.height !== picH) {   /* a new size wipes it: the last picture fills it till the next tick, which a held game waits long for */
+    const was = document.createElement("canvas"), w = was.width = canvas.width, h = was.height = canvas.height, k = Math.max(picW / w, picH / h);
+    was.getContext("2d").drawImage(canvas, 0, 0);
+    canvas.width = picW, canvas.height = picH;
+    g.drawImage(was, (picW - w * k) / 2, (picH - h * k) / 2, w * k, h * k);
+  }
   for (const c of [canvas, large]) Object.assign(c.style, { left: left + "px", top: topPx + "px", width: cssW + "px", height: cssH + "px" });
   large.style.display = up ? "block" : "none";
   if (large.width !== (up ? W * up : 1)) large.width = up ? W * up : 1, large.height = up ? H * up : 1;

@@ -7,7 +7,7 @@
 # same of the example's core timed (tests/timed/core.c, GAME_TIME), its
 # session's times changed, so flop_time is given as the harness gives it; and
 # base/fix.c's square root in WebAssembly (tests/web/sqrt.mjs) and Opus's
-# samples (tests/web/opus.mjs), the native builds' own; the shell's pacing against made-up displays (tests/web/pace.mjs) and when a sized picture is drawn smaller (tests/web/ease.mjs), its pads' makers (tests/web/maker.mjs), the turns browsers take on a machine (tests/web/turns.mjs) and how large a picture of one size is shown (tests/web/fit.mjs); a page
+# samples (tests/web/opus.mjs), the native builds' own; the shell's pacing against made-up displays (tests/web/pace.mjs) and when a sized picture is drawn smaller (tests/web/ease.mjs), its pads' makers (tests/web/maker.mjs), the turns browsers take on a machine (tests/web/turns.mjs) and how large a picture of one size is shown (tests/web/fit.mjs), and that a held one keeps its picture at another size (tests/web/held.mjs); a page
 # built with icons (--icons) and with credits (--credits, made by
 # pack/credits) as web/build says, and where Chrome is, served installable
 # and offline (tests/web/offline.mjs). Then,
@@ -379,6 +379,7 @@ for broken in "" -DFADE=1; do
     grep -q "^$got *gpu: .*262 ticks alike" "$o/check.txt" && [ $got = "$([ -n "$broken" ] && echo FAIL || echo ok)" ] ||
         { cat "$o/check.txt"; echo "FAIL web check: the sized place's picture by web/check.mjs, with '$broken'"; exit 1; }
 done
+node tests/web/held.mjs "$z/page/web" || { echo "FAIL web check: a held page made another size"; exit 1; }
 for broken in "" STALE OWN LACK; do
     (cd "$g" && BROKEN=${broken:+-D$broken=1} "$fl/web/build" --game --gpu --data GPU.DAT manifest.h "out$broken" >/dev/null) ||
         { echo "FAIL web check: web/build --gpu did not build tests/web/gpu.c"; exit 1; }
