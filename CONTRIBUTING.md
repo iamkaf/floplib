@@ -90,7 +90,7 @@ What each check holds:
 - `tests/list`: a frame kept as a list for a GPU (`render/list.h`), drawn back in software: the picture, to the pixel; and a build without `RD_LIST` keeps nothing of it, with a picture of one size and with one of the window's.
 - `tests/model`: draws the test kit's models with `render/model.c`, alike from gcc and clang.
 - `tests/skin`: a model bent on its skin by its clip (`MD_POSED`), every vertex and normal held to glTF's skinning in doubles.
-- `tests/cast`: a square's shadow on a floor, held to the square's outline.
+- `tests/cast`: a square's shadow on a floor, held to the square's outline; and the shadows parts lay themselves (`tests/decal.c`), alike whether an image is on for the faces or not.
 - `tests/shore`: a round island's shore as the terrain draws it (`render/terrain.c`): sea, beach (`RD_BEACH`) and grass each where the ground's height says, and the sea by a steep shore lit as the sky.
 - `tests/bands`: a sized picture (`render/frame.h`'s bands) at three sizes, the same with the bands done in order, in reverse and on several threads. Also `MD_BOUNCE`, `RD_TINT` gradients, drawing nearest first (`dr_near_first`, `md_near_first`) and the tilt-shift (`fr_tilt`). Builds the renderer's sized files freestanding.
 - `tests/inked`: ink (`render/ink.h`) on a picture of one size (`ink_onto`): boxes, lines, rings, paths and words drawn at once, a second outline face (`ink_use`), one side darkened (`ink_side`), alike from gcc and clang, and at 1280 pixels wide under the sanitizers; builds `ink.c` freestanding for a one-size core.

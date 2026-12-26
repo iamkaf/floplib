@@ -1967,6 +1967,7 @@ void sh_decal(const int32_t (*w)[3], int n)
 
 void sh_decal_now(const struct view *v, const int32_t (*w)[3], int n)
 {
+    const struct dr_img *img = dr_img;
     struct dv d[DR_MAXN];
     int k;
 
@@ -1977,16 +1978,20 @@ void sh_decal_now(const struct view *v, const int32_t (*w)[3], int n)
         d[k].c = vw_cam(v, w[k][0], w[k][1], w[k][2]);
         d[k].l = d[k].f = 0;
     }
+    dr_img = 0;                        /* the caller's image is not the shadow's */
     dr_decal = 5;                      /* a person's: on what is at its depth, within a 32nd */
     dr_poly(d, n, 0, DR_FLAT);
     dr_decal = 0;
+    dr_img = img;
 }
 
 static void decals(const struct view *v)
 {
+    const struct dr_img *img = dr_img;
     struct dv d[DR_MAXN];
     int i, k;
 
+    dr_img = 0;
     dr_decal = 4;                      /* a part's, laid on a floor: on what lies on it as well, rust and
                                           plates a few centimetres up, within a 16th (a paving's) */
     for (i = 0; i < ndecal; i++) {
@@ -1997,6 +2002,7 @@ static void decals(const struct view *v)
         dr_poly(d, ndecal_c[i], 0, DR_FLAT);
     }
     dr_decal = 0;
+    dr_img = img;
     ndecal = 0;
 }
 
