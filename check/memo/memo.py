@@ -91,7 +91,8 @@ PATH = "/usr/bin:/bin"
 # for anything it runs (the game's share, check/share.py), the user's kept for busctl.
 NO_BUS = {"DBUS_SESSION_BUS_ADDRESS": "disabled:",
           "FLOP_USER_BUS": os.environ.get("FLOP_USER_BUS", "")}
-PASS = ("HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "FLOP_STORE")
+PASS = ("HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "FLOP_STORE",
+        "FLOPLIB_CC")   # the front of the step's own compiles (pack/pack.c's makers): dropped, each ran afresh
 
 
 def git_dir():

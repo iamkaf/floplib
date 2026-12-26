@@ -19,12 +19,14 @@
 
        flop-pack [--manifest MANIFEST] [--into DIR | -o FILE] [--core DIR]
                  [--from FILE] [-v]
+       flop-pack [--manifest MANIFEST] --sans-core FILE [-v]
 
    The data file of the sections the manifest's GAME_SECTIONS lists, to
    DIR/GAME_DATA (build/ if not named) or FILE, run from the game's root,
    with FILE.parts and FILE.index beside it, as datafile.py says them, which
    says the file's format too. -v: what each section costs, and what they
-   would as one stream.
+   would as one stream. --sans-core: every section but core's, to FILE: what
+   a program with its core linked in reads (../dev/play).
 
    Each line of the sections file names a maker, a program run from the
    game's root, in the file's order: NAME beside the sections file, if it is
@@ -572,8 +574,8 @@ static void core(const char *dir)
     free(path), free(parts), free(t.b);
 }
 
-/* The makers the sections file names, each run in order. */
-static void makers(const char *list, const char *out, const char *core_dir)
+/* The makers the sections file names, each run in order; sans: all but core. */
+static void makers(const char *list, const char *out, const char *core_dir, int sans)
 {
     FILE *f = fopen(list, "r");
     char line[4096], *beside = dir_of(list);
@@ -581,7 +583,7 @@ static void makers(const char *list, const char *out, const char *core_dir)
         cant(list);
     while (fgets(line, sizeof line, f)) {
         char name[256];
-        if (line[0] == '#' || sscanf(line, "%255s", name) != 1)
+        if (line[0] == '#' || sscanf(line, "%255s", name) != 1 || (sans && !strcmp(name, "core")))
             continue;
         char *prog = joined(beside, name), *src = text("%s.c", prog);
         if (is_file(prog, 1))
@@ -1130,7 +1132,7 @@ static int image(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
-    const char *man = "manifest.h", *into = "build", *out = NULL, *core_dir = "build/core", *from = NULL;
+    const char *man = "manifest.h", *into = "build", *out = NULL, *core_dir = "build/core", *from = NULL, *sans = NULL;
     int weigh = 0;
     if (argc > 1 && !strcmp(argv[1], "image")) {
         who = "floplib pack/image";
@@ -1147,23 +1149,27 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         const char **to = !strcmp(argv[i], "--manifest") ? &man : !strcmp(argv[i], "--into") ? &into
                         : !strcmp(argv[i], "-o") ? &out : !strcmp(argv[i], "--core") ? &core_dir
-                        : !strcmp(argv[i], "--from") ? &from : NULL;
+                        : !strcmp(argv[i], "--from") ? &from
+                        : !strcmp(argv[i], "--sans-core") ? &sans : NULL;
         if (!strcmp(argv[i], "-v"))
             weigh = 1;
         else if (to && i + 1 < argc)
             *to = argv[++i];
         else
             stop("usage: flop-pack [--manifest MANIFEST] [--into DIR | -o FILE] [--core DIR] [--from FILE] [-v]\n"
+                 "       flop-pack [--manifest MANIFEST] --sans-core FILE [-v]\n"
                  "       flop-pack image CORE.ELF CORE.MAP OUT [--blind] [--entries N]\n"
                  "       flop-pack linux LINKED.ELF LINKED.MAP OUT\n"
                  "       flop-pack windows LINKED.EXE LINKED.MAP OUT.EXE [--icon PNG]");
     }
+    if (sans && (out || from))
+        stop("--sans-core goes with no -o or --from");
     if (!out || !from)                  /* -o and --from need no manifest */
         manifest(man);
     const char *data = def("DATA"), *list = def("SECTIONS");
     if ((!out && !data) || (!from && !list))
         stop("%s names no GAME_DATA or no GAME_SECTIONS", man);
-    char *file = out ? text("%s", out) : joined(into, data);
+    char *file = out || sans ? text("%s", out ? out : sans) : joined(into, data);
     if (from && !strcmp(from, "-")) {
 #ifdef _WIN32
         _setmode(_fileno(stdin), _O_BINARY);
@@ -1177,7 +1183,7 @@ int main(int argc, char **argv)
         fclose(f);
     } else {
         char *root = dir_of(man), *sections = joined(root, list);
-        makers(sections, file, core_dir);
+        makers(sections, file, core_dir, sans != NULL);
         free(root), free(sections);
     }
     pack_file(file, weigh);

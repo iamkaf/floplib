@@ -130,6 +130,8 @@ jobs:
         run: tests/locket
       - name: A mark in a dev build
         run: tests/marks
+      - name: A game built to be played, and only what changed
+        run: tests/play
       # The DualSense reports held to ds5-native's Rust crate, at the commit
       # ds5/ds5.sha256 pins, which the check fetches.
       - run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
