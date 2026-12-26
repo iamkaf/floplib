@@ -7,7 +7,10 @@ alone, in every worktree, for an hour), with a store of its own and
 this checkout's memo.py and tracer, a step that is a subject's check in
 small: its test script, a script that reads, a data file the build made and
 a program the build made, which it runs. Kept once, then each input changed
-in turn: each time the step must run again, and be kept again after. The
+in turn: each time the step must run again, and be kept again after. And a
+step that compiles through $FLOPLIB_CC, as the packer does a game's makers:
+it is given it, and what one front or one compiler made is never given for
+another's. The
 share is floplib's own, which touches no slice. Standard
 library only."""
 import importlib.util
@@ -126,6 +129,33 @@ def main():
             subprocess.run(["gcc", "choice.o", "-o", "choice"], check=True)
             if subprocess.run(["./choice"]).returncode != expected:
                 bad.append(f"earlier include candidate: expected {expected}")
+        # A step that compiles what it runs, through the front the build names
+        # ($FLOPLIB_CC), by a compiler of its own here, so that it can change.
+        put("maker.c", "#include <stdio.h>\nint main(void) { return !printf(\"%d\\n\", MADE_BY); }\n")
+        put("make", "#!/bin/sh\nset -eu\necho \"by ${FLOPLIB_CC:-no front}\"\n"
+            "$FLOPLIB_CC build/compiler -O1 -o build/maker maker.c\nbuild/maker\n", 0o755)
+
+        def compiler(n):
+            put("build/compiler", f'#!/bin/sh\nexec gcc -DMADE_BY={n} "$@"\n', 0o755)
+
+        def make(front, want, kept):
+            os.environ["FLOPLIB_CC"] = front
+            memo.forget()
+            was, code, said, note = memo.Step("make", ["./make"], memo.env()).run()
+            if code or said.split("\n")[:2] != [f"by {front}", str(want)]:
+                bad.append(f"a step's compile through {front}, by compiler {want}: it said {said.strip()[-200:]!r}")
+            elif was != kept:
+                bad.append(f"a step that compiles through {front} was {'kept' if was else 'run again'}")
+        front = f"{sys.executable} check/memo/cc.py"
+        compiler(1)
+        make(front, 1, False)
+        make(front, 1, True)
+        compiler(2)                     # another compiler of the same name
+        make(front, 2, False)
+        make(front, 2, True)
+        make("env", 2, False)           # another front, the same compiler
+        make(front, 2, True)
+        del os.environ["FLOPLIB_CC"]
         # The store's cap takes the least recently used first, whatever it is:
         # an old compiled object goes before a fresh one, and before the entry
         # a step held a moment ago (which is still kept after).
@@ -153,7 +183,8 @@ def main():
     if not bad:
         print("ok   in a repository under /tmp: a step kept, then run again whenever its script, a script it reads, "
               "a data file the build made, a program it made, a function a program's run entered, or an object "
-              "a program was linked with ready-made changed; and the store's cap takes the least recently used first")
+              "a program was linked with ready-made changed; what one compiler, or one front of it, made never given "
+              "for another's; and the store's cap takes the least recently used first")
     return 1 if bad else 0
 
 
