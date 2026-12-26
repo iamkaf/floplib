@@ -48,8 +48,9 @@
      web_tick(w, h, skip) a tick: flop_tick, and for a sized game first
                           flop_size(w, h) and after it every band of every
                           stage on this one thread, but none where skip is
-                          1 (a tick the page will not show); flop_tick's
-                          result
+                          1 (a tick the page will not show, which the game
+                          is told) or 2 (the same, and it is not told:
+                          web/check.mjs); flop_tick's result
    and in a module made to draw on a GPU too (web/build --gpu):
      web_arm(on)          the ticks from here keep their frames as a list
                           (render/list.h) in place of drawing them, or draw
@@ -223,7 +224,7 @@ WEB int web_tick(uint32_t w, uint32_t h, uint32_t skip)
     w = w < 16 ? 16 : w > FLOP_MAX_W ? FLOP_MAX_W : w;
     h = h < 16 ? 16 : h > FLOP_MAX_H ? FLOP_MAX_H : h;
     flop_size(w, h);
-    input.unseen = skip != 0;          /* behind: this one's picture is not even worked out */
+    input.unseen = skip == 1;          /* behind: this one's picture is not even worked out; 2, a check's: worked out as ever, its bands left out */
     int quit = flop_tick(&input, pixels, audio);
     if (skip)
         return quit;

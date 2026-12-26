@@ -1136,14 +1136,15 @@ function frame(now) {
 /* for a check (web/check.mjs) and a harness: the module, the ticks' times,
    what flop_load and flop_keep said, the sound's last node and a tick's
    samples played as the game's are (play), a tick by hand
-   while held, where a pixel of the picture is on the page, the mouse let
+   while held, its picture shown or left for show(), the GPU's last picture forgotten (gpu.js), where a pixel of the picture is on the page, the mouse let
    go as the shell lets it go, and the on-screen controls, where each is on
    the page, and shown or not */
 window.flop = { exports: X, times, get fps() { return fps; }, name: NAME, id: ID, save: saveKey, bad, kept: X.web_kept(),
   get audio() { return audio; }, get out() { return out; }, get node() { return node; }, play: f => node && play(f),
   get drawn() { return drawnBy; },
   get hold() { return hold; }, set hold(v) { hold = !!v; musicAway(); },
-  tick: n => { wasHeld = 0; musicHere(); for (let i = 0; i < (n || 1) && !ended; i++) tick(false); draw(); cursor(); },
+  tick: (n, shown = true) => { wasHeld = 0; musicHere(); for (let i = 0; i < (n || 1) && !ended; i++) tick(false); if (shown) draw(); cursor(); },
+  show: draw, forget: () => gpu && gpu.forget(),
   at: (x, y) => [left + (x + 0.5) * scale, topPx + (y + 0.5) * scale], get size() { return [picW, picH]; }, release,
   get controls() { return controls.map(c => ({ kind: c.kind, label: c.label, x: c.x, y: c.y, r: c.r, on: c.on })); },
   get shown() { return shown; }, set shown(v) { showControls(!!v); } };

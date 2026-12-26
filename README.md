@@ -161,7 +161,7 @@ A manifest may include the game's own and change `GAME_W` and `GAME_H` (and `RD_
 - it opens with the server gone, installs where it has a manifest, and goes full screen on Alt+Enter;
 - a page built with `--gpu` shows the picture the core draws, and plays alike.
 
-`--needs` says which must pass; the rest are reported. `--keep` passes a build that passed before without playing it. A game runs it after its quick check.
+`--needs` says which must pass; the rest are reported, but the GPU's picture, the longest of them, is played only when it is asked for. Asked for alone (`--needs gpu`) it is all that is played, so a game can run it beside the rest. `--times` says how long each part took. `--keep` passes a build that passed before without playing it. A game runs it after its quick check.
 
 **4. Pack the data file.** List your sections in the file your manifest names as `GAME_SECTIONS`, one maker per line. A maker is a program in any language, or a C file the packer compiles. It prints each section as a `TAG SIZE` line followed by its bytes.
 

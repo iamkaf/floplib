@@ -368,6 +368,17 @@ for broken in "" -DOWN=1 -DFADE=1 -DSKIP=1; do
         case $want in *ok*) echo "$size: $(cat "$o/check.txt")"; keep "sized-$size" "$z/tape/web/websized.wasm" "$z/GPU.DAT" "$z/play.tape" --every 17 --size "$size" ;; esac
     done
 done
+# The sized place by web/check.mjs too, whose pictures between those it
+# compares are not drawn: its last picture fading into this one all the same,
+# and that said wrong failed.
+printf '[{"tick": 200, "key": "KeyW"}]\n' > "$z/steps.json"
+for broken in "" -DFADE=1; do
+    (cd "$z" && BROKEN=$broken "$fl/web/build" --game --gpu --data GPU.DAT manifest.h page >/dev/null) ||
+        { echo "FAIL web check: web/build --gpu did not build the sized place with '$broken'"; exit 1; }
+    if chk "$z/page/web" --needs gpu --steps "$z/steps.json" --size 640x360; then got=ok; else got=FAIL; fi
+    grep -q "^$got *gpu: .*262 ticks alike" "$o/check.txt" && [ $got = "$([ -n "$broken" ] && echo FAIL || echo ok)" ] ||
+        { cat "$o/check.txt"; echo "FAIL web check: the sized place's picture by web/check.mjs, with '$broken'"; exit 1; }
+done
 for broken in "" STALE OWN LACK; do
     (cd "$g" && BROKEN=${broken:+-D$broken=1} "$fl/web/build" --game --gpu --data GPU.DAT manifest.h "out$broken" >/dev/null) ||
         { echo "FAIL web check: web/build --gpu did not build tests/web/gpu.c"; exit 1; }
