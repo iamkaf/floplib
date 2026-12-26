@@ -8,7 +8,7 @@
 # The game's own two scripts make its parts:
 #
 #   game/core/build --objects DIR        its core's objects, by $CC, in DIR
-#   game/pack/build --sans-core FILE     its data file, all but the core
+#   game/pack/build --empty-core FILE    its data file, the core's section empty
 #
 # Both run every time, and each does only what changed: a compile is kept by
 # its source and every header (../check/memo/cc), the data file by every
@@ -33,7 +33,7 @@ mkdir -p "$o/data"
 export FLOPLIB_CC="$fl/check/memo/cc"
 
 pack() {                       # quiet, unless it fails
-    said=$(nice -n 19 "$fl/check/memo/memo.py" game/pack/build --sans-core "$o/data/$data") ||
+    said=$(nice -n 19 "$fl/check/memo/memo.py" game/pack/build --empty-core "$o/data/$data") ||
         { echo "$said" >&2; return 1; }
 }
 pack & packed=$!
